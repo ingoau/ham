@@ -137,6 +137,21 @@ export class AccountService {
     return { serverSignedOut, removed: true }
   }
 
+  /**
+   * Sign every account out and clear its data (the app lock's password was
+   * forgotten). The list, names, groups and tags stay, so each can sign in again.
+   */
+  async signOutAll(): Promise<void> {
+    for (const a of [...this.store.accounts]) {
+      this.queue.forget(a.id)
+      this.slack.forget(a.id)
+      const backend = this.records.backend(a.partition)
+      if (a.status === 'signed-in') await backend.signOut().catch(() => false)
+      await backend.clearLocalData().catch(() => undefined)
+      this.update(a.id, { status: 'signed-out', pending: null, attemptPath: null, slack: { ...a.slack, session: false } })
+    }
+  }
+
   // --- profiles ------------------------------------------------------------
 
   async refresh(id: string): Promise<RefreshResult> {

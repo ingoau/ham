@@ -434,11 +434,19 @@ export class SignInQueue {
     if (!a) return
     const backend = this.records.backend(a.partition)
     const read = await backend.readProfile()
-    if (read.kind !== 'ok') {
+    const slack = read.kind === 'ok' ? await this.hooks.slackStatus(id, backend) : null
+    // Cancelled while the code was checked (removed, or every account signed out
+    // after a forgotten app lock password): end the new session instead.
+    const now = this.store.find(id)
+    if (!now || (now.status !== 'waiting' && now.status !== 'needs2fa')) {
+      await backend.signOut().catch(() => false)
+      await backend.clearLocalData().catch(() => undefined)
+      return
+    }
+    if (read.kind !== 'ok' || !slack) {
       this.update(id, { status: 'failed', attemptPath: null, pending: { ...freshPending(), message: "Signed in, but HAM couldn't read the account details." } })
       return
     }
-    const slack = await this.hooks.slackStatus(id, backend)
     this.inbox?.forget(id)
     this.update(id, {
       ...read.profile,

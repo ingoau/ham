@@ -25,7 +25,7 @@ export function routeMenuCommand(command: MenuCommand, focus: MenuFocus, byShort
   return command.type === 'refresh' ? 'reload' : 'ignore'
 }
 
-export function buildMenu(send: (command: MenuCommand) => void, mainWindow: () => BrowserWindow | null) {
+export function buildMenu(send: (command: MenuCommand) => void, mainWindow: () => BrowserWindow | null, lockNow: () => void) {
   const isMac = process.platform === 'darwin'
 
   // On macOS the focused page can sit in a window that isn't the active one, so
@@ -102,6 +102,8 @@ export function buildMenu(send: (command: MenuCommand) => void, mainWindow: () =
         { type: 'separator' },
         { label: 'Import Accounts…', click: run({ type: 'import-accounts' }) },
         { label: 'Export Accounts…', click: run({ type: 'export-accounts' }) },
+        { type: 'separator' },
+        { label: 'Lock HAM', accelerator: 'CmdOrCtrl+L', click: () => lockNow() },
         ...(isMac ? [] : [{ type: 'separator' as const }, { label: 'Settings…', accelerator: 'Ctrl+,', click: run({ type: 'open-settings' }) }]),
         { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit' }

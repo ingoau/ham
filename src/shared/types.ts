@@ -219,7 +219,32 @@ export interface AppState {
   inbox: InboxStatus
   /** Sign accounts that are on Slack in to Slack automatically, in the background. */
   autoSlack: boolean
+  lock: LockStatus
 }
+
+/** The system's own unlock that HAM can use: Touch ID on macOS, Windows Hello on Windows. */
+export type BiometryKind = 'touch-id' | 'windows-hello'
+
+/** Minutes without input before HAM locks itself; 0 is never. */
+export const IDLE_MINUTES = [1, 5, 15, 30, 60, 0] as const
+
+/** The shortest app lock password. */
+export const MIN_LOCK_PASSWORD = 4
+
+export interface LockStatus {
+  /** A password is set, so HAM locks. */
+  enabled: boolean
+  locked: boolean
+  /** The system unlock this computer offers, or null if none is set up. */
+  biometry: BiometryKind | null
+  /** Unlocking with `biometry` is on (and it's available). */
+  biometrics: boolean
+  idleMinutes: number
+  /** After too many wrong passwords: when the next try is allowed (ms since epoch). */
+  retryAt: number | null
+}
+
+export type LockResult = { ok: true } | { ok: false; message: string; retryAt?: number | null }
 
 /** One entry in a native context menu built by the renderer. */
 export type ContextMenuItem =
@@ -333,3 +358,5 @@ export type HamEvent =
   | { type: 'dashboard-state'; state: DashboardState }
   | { type: 'dashboard-notice'; notice: DashboardNotice }
   | { type: 'toast'; text: string; kind: 'success' | 'error' | 'info' }
+  /** The app lock changed: while locked, this is the only event the window gets. */
+  | { type: 'lock'; status: LockStatus }

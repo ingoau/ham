@@ -138,6 +138,13 @@ export class DashboardManager {
     if (pop && !pop.isDestroyed()) pop.close()
   }
 
+  /** Close every view and popped-out window at once (HAM is locking, or its window closed). A page can't hold them open. */
+  closeAll() {
+    for (const id of [...this.views.keys()]) this.destroyView(id)
+    for (const pop of [...this.popouts.values()]) if (!pop.isDestroyed()) pop.destroy()
+    this.popouts.clear()
+  }
+
   /** Close views for accounts that no longer exist. */
   prune(accountIds: Set<string>) {
     for (const id of [...this.views.keys(), ...this.popouts.keys()]) {

@@ -11,6 +11,7 @@ import { BrowserWindow, nativeTheme, shell, type WebContents } from 'electron'
 import { AUTH_ORIGIN } from './auth/flow'
 import { isSafeExternalUrl } from './lockdown'
 import { installPermissions, slackContents } from './permissions'
+import { markBackground } from './windows'
 
 export const SLACK_CLIENT_URL = 'https://app.slack.com/client'
 
@@ -178,7 +179,7 @@ export function signInSlackHidden(partition: string, timeoutMs = HIDDEN_SIGN_IN_
   if (running) return running.promise
   let cancel = () => {}
   const promise = new Promise<HiddenSlackResult>((resolve) => {
-    const win = new BrowserWindow({
+    const win = markBackground(new BrowserWindow({
       show: false,
       width: 1240,
       height: 840,
@@ -191,7 +192,7 @@ export function signInSlackHidden(partition: string, timeoutMs = HIDDEN_SIGN_IN_
         // A hidden window's timers are throttled, which would stall Slack's redirects.
         backgroundThrottling: false
       }
-    })
+    }))
     const wc = win.webContents
     const ses = wc.session
     let done = false
@@ -235,6 +236,12 @@ export function signInSlackHidden(partition: string, timeoutMs = HIDDEN_SIGN_IN_
 /** Stop every hidden sign-in (when the main window closes, so they don't keep the app open). */
 export function cancelHiddenSlack() {
   for (const h of [...hidden.values()]) h.cancel()
+}
+
+/** Close every Slack window (HAM is locking). Hidden sign-ins carry on: nobody can see them. */
+export function closeAllSlack() {
+  for (const win of [...open.values()]) if (!win.isDestroyed()) win.destroy()
+  open.clear()
 }
 
 /** Close the partition's Slack window and stop any hidden sign-in (before signing out of Slack). */

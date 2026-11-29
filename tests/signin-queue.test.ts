@@ -232,6 +232,25 @@ describe('removing during a sign-in', () => {
 })
 
 describe('attempts', () => {
+  it('doesn’t sign in an account that was signed out while its code was checked', async () => {
+    const { store, be, service } = setup([account('a', { status: 'signed-out' }), account('b')])
+    service.signInAgain(['a'])
+    await settle()
+    expect(store.find('a')!.status).toBe('waiting')
+    const check = deferred<VerifyOutcome>()
+    be.verifyEmailCode.mockReturnValueOnce(check.promise)
+    const submitted = service.submitEmailCode('a', '123456')
+    await settle()
+    await service.signOutAll()
+    expect(store.find('b')!.status).toBe('signed-out')
+    be.signOut.mockClear()
+    check.resolve({ kind: 'done' })
+    await submitted
+    expect(store.find('a')).toMatchObject({ status: 'signed-out', pending: null })
+    // The session the code made is ended too.
+    expect(be.signOut).toHaveBeenCalledTimes(1)
+  })
+
   it('expire after 15 minutes without an inbox', async () => {
     const { store, service } = setup()
     await service.resume()

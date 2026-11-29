@@ -3,6 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { Check, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { AppState, Theme } from '@shared/types'
+import { AppLockSettings } from './AppLockSettings'
 
 const THEMES: [Theme, string][] = [
   ['system', 'System'],
@@ -136,6 +137,11 @@ export function SettingsDialog({ open = true, app, onClose }: { open?: boolean; 
                 </div>
               </form>
             )}
+          </section>
+
+          <section className="settings-section" aria-labelledby="set-lock">
+            <h3 id="set-lock">App lock</h3>
+            <AppLockSettings lock={app.lock} />
           </section>
 
           <section className="settings-section" aria-labelledby="set-slack">

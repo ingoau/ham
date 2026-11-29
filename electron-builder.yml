@@ -41,6 +41,12 @@ dmg:
 
 win:
   icon: build/icon.ico
+  # The Windows Hello add-on for the app lock, built by scripts/build-native.mjs.
+  # Both architectures go in each installer; HAM loads the one it runs as.
+  extraResources:
+    - from: native/hello/dist
+      to: hello
+      filter: ['hello-win32-*.node']
   target:
     - target: nsis
       arch: [x64, arm64]

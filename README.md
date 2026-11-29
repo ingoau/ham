@@ -28,6 +28,7 @@ HAM signs in to [Hack Club Auth](https://auth.hackclub.com) with your email, kee
 - **Launch Slack** for any account in its own window, signed in through Hack Club. Sign a whole selection or group in to Slack at once from the right-click menu (hidden windows finish Hack Club's Slack sign-in, then close), or turn on **Sign in to Slack automatically** in Settings for every account that's on Slack. Sign out of Slack on one account without signing out of Hack Club.
 - **Slack tokens:** sign an account in to Slack afresh and copy its `xoxd` cookie and workspace and enterprise `xoxc` tokens, one at a time or all at once as a `.env` (`SLACK_XOXD`, `SLACK_TEAM_XOXC`, `SLACK_ENTERPRISE_XOXC`, the same names as [hc-slack-auth](https://github.com/ingoau/hc-slack-auth)).
 - **The Hack Club Auth dashboard, embedded** for each account and already signed in, or popped out into its own window. It's locked to auth.hackclub.com: it can't be used to sign in to other apps, and other links open in your browser.
+- **App lock:** set a password in Settings and HAM locks when idle (after 1 to 60 minutes, or never), when the computer sleeps or its screen locks, and with Cmd+L. Unlock with the password, or with Touch ID on macOS and Windows Hello on Windows. Locking closes every Slack, dashboard and pop-out window. Forgot the password? Reset signs every account out and unlinks the inbox, but keeps the account list.
 - **Light and dark** themes that follow your system, plus keyboard shortcuts.
 
 | | |
@@ -58,6 +59,7 @@ Cmd on macOS, Ctrl on Windows and Linux. Alt is Option on macOS.
 | Esc | Revert unsaved changes, or close a dialog |
 | Cmd+R | Refresh the account (or reload the dashboard) |
 | Cmd+Shift+D | Switch between Profile and Hack Club Auth |
+| Cmd+L | Lock HAM (with an app lock password set) |
 | Cmd+1 to Cmd+9 | Switch to account 1 to 9 |
 | Up / Down | Move through the account list |
 | Shift+Up / Down | Extend the selection |
@@ -81,6 +83,7 @@ Hack Club Auth has no API for editing a profile, so HAM uses the same form endpo
 - **Profiles:** read from `/identity/edit` and saved with `PATCH /identity` plus the Rails CSRF token. All HTML parsing lives in [`src/main/auth/pages.ts`](src/main/auth/pages.ts) and is tested against saved fixtures.
 - **Slack profiles:** with the Slack session the account got from Launch Slack, HAM reads the web client's token from `app.slack.com/auth` and calls Slack's API the way its web client does: `users.profile.getSections` for the workspace's fields and values, `users.profile.setSections` to save them a section at a time, `users.profile.set` for names, pronouns and status, and `users.prefs.set` for the timezone. The token is never stored. Signing out of Slack calls `auth.signout`, then wipes Slack's cookies and storage from the partition. See [`src/main/slack-profile.ts`](src/main/slack-profile.ts).
 - **Slack tokens:** HAM copies the account's Hack Club Auth cookies into a throwaway in-memory partition, runs the same Slack SSO as Launch Slack in a hidden window there, then reads both `xoxc` tokens from `app.slack.com/auth` and the `d` cookie (as Slack set it, URL-encoded). The partition is wiped afterwards, so the tokens belong to a Slack session of their own, separate from the one HAM uses. HAM doesn't keep them. See [`src/main/slack-tokens.ts`](src/main/slack-tokens.ts).
+- **App lock:** a gate, not encryption: sessions stay encrypted with the OS keychain as above. `accounts.json` keeps only a salted scrypt hash of the password. While locked, the main process answers just the lock's own IPC calls, sends the window nothing but lock events, and closes every window and view that shows an account; the renderer unmounts the app until it's unlocked. Five wrong passwords in a row start a wait (30 s, doubling up to 15 min) that survives restarts. Touch ID uses Electron's `systemPreferences.promptTouchID`; Windows Hello is a small Rust add-on ([`native/hello`](native/hello), Node-API via napi-rs) that calls `UserConsentVerifier` for HAM's window. Either only confirms it's the person; the password stays the real unlock. See [`src/main/lock.ts`](src/main/lock.ts).
 - **Dashboard:** a sandboxed `WebContentsView`. [`src/main/lockdown.ts`](src/main/lockdown.ts) blocks pages on other hosts and the SSO paths `/oauth/authorize` and `/saml/*`.
 
 ## Development
@@ -96,6 +99,7 @@ pnpm test            # unit tests (parsers, lockdown rules, versions)
 pnpm build && node scripts/smoke.mjs  # UI smoke test in demo mode
 pnpm screenshots     # regenerate docs/screenshots (demo mode)
 pnpm dist            # package for the current platform into dist/
+pnpm native          # Windows only: build the Windows Hello add-on (needs Rust and MSVC)
 ```
 
 In demo mode:
