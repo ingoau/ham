@@ -81,6 +81,14 @@ describe('loading', () => {
     expect(withDefaults({}).columns).toEqual(DEFAULT_VIEW.columns)
   })
 
+  it('keeps column widths and the panel size within limits', () => {
+    const view = withDefaults({ colWidths: { email: 9999, name: 10, bad: 'wide' }, panelWidth: 50, panelHeight: 500.4 } as unknown as Partial<typeof DEFAULT_VIEW>)
+    expect(view.colWidths).toEqual({ email: 800, name: 60 })
+    expect(view.panelWidth).toBe(240)
+    expect(view.panelHeight).toBe(500)
+    expect(withDefaults({})).toMatchObject({ colWidths: {}, panelWidth: 360, panelHeight: 320 })
+  })
+
   it('carries a template first line over as a template column, once', () => {
     const old = { ...DEFAULT_VIEW, line1: 'tpl' as const, line1Tpl: '{{ account.email }}' }
     const v = linesToColumns(old)

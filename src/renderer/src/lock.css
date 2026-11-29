@@ -79,7 +79,7 @@
   height: 20px;
   display: grid;
   place-items: center;
-  border-radius: 50%;
+  border-radius: 28%;
   background: hsl(var(--lf-hue) var(--lf-avatar-s) var(--lf-avatar-l));
   color: var(--text);
   font-size: 9px;

@@ -151,8 +151,18 @@ input:focus-visible { outline-offset: 0; }
 .app.panel-bottom .workspace { flex-direction: column; }
 .grid-area { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .panel { flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
-.app.panel-right .panel { width: 360px; border-left: 1px solid var(--border); }
-.app.panel-bottom .panel { height: 320px; border-top: 1px solid var(--border); }
+.app.panel-right .panel { width: 360px; }
+.app.panel-bottom .panel { height: 320px; }
+/* The border between grid and panel, which drags to resize the panel. */
+.panel-splitter { position: relative; flex: none; z-index: 3; background: var(--border); touch-action: none; }
+.panel-splitter.right { width: 1px; cursor: col-resize; }
+.panel-splitter.bottom { height: 1px; cursor: row-resize; }
+.panel-splitter::before { content: ''; position: absolute; inset: 0; }
+.panel-splitter.right::before { left: -4px; right: -4px; }
+.panel-splitter.bottom::before { top: -4px; bottom: -4px; }
+.panel-splitter:hover, .panel-splitter:active, .panel-splitter:focus-visible { background: var(--accent); outline: none; }
+.panel-splitter.right:hover, .panel-splitter.right:active, .panel-splitter.right:focus-visible { box-shadow: 0 0 0 1px var(--accent); }
+.panel-splitter.bottom:hover, .panel-splitter.bottom:active, .panel-splitter.bottom:focus-visible { box-shadow: 0 0 0 1px var(--accent); }
 .panel-header { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 8px 6px 14px; }
 .panel-header .who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .panel-header h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -311,7 +321,8 @@ html.platform-darwin .toolbar { padding-left: 80px; }
   position: relative;
   overflow: hidden;
   flex: none;
-  border-radius: 50%;
+  /* A rounded square, like an app icon. */
+  border-radius: 28%;
   display: flex;
   align-items: center;
   justify-content: center;

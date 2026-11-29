@@ -215,6 +215,47 @@ describe('grid focus and selection', () => {
   })
 })
 
+describe('resizing', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  const lastView = (ham: Awaited<ReturnType<typeof mount>>) => ham.settings.setView.mock.calls.at(-1)?.[0] as ViewSettings | undefined
+
+  it('drags a column header’s edge to resize it, and saves the width on release', async () => {
+    const a = acct()
+    const ham = await mount([a])
+    const handle = document.querySelector('[data-col="email"] .col-resize')!
+    fireEvent.pointerDown(handle, { button: 0, clientX: 100, pointerId: 1 })
+    fireEvent.pointerMove(handle, { clientX: 160, pointerId: 1 })
+    // Live while dragging, saved only on release.
+    expect(document.querySelector('.grid-head')!.getAttribute('style')).toContain('280px')
+    expect(ham.settings.setView).not.toHaveBeenCalled()
+    fireEvent.pointerUp(handle, { clientX: 160, pointerId: 1 })
+    expect(lastView(ham)?.colWidths).toEqual({ email: 280 })
+  })
+
+  it('resizes a column from the keyboard, within limits', async () => {
+    const ham = await mount([acct()])
+    const handle = document.querySelector('[data-col="f:first"] .col-resize')!
+    fireEvent.keyDown(handle, { key: 'ArrowRight' })
+    expect(lastView(ham)?.colWidths['f:first']).toBe(140)
+  })
+
+  it('resizes the panel from its border with the arrow keys', async () => {
+    const a = acct()
+    const ham = await mount([a])
+    fireEvent.mouseDown(cell(a, 'name'), { button: 0 })
+    const border = screen.getByRole('separator', { name: 'Resize the account panel' })
+    expect(border.getAttribute('aria-valuenow')).toBe('360')
+    fireEvent.keyDown(border, { key: 'ArrowLeft' })
+    expect(lastView(ham)?.panelWidth).toBe(376)
+    fireEvent.doubleClick(border)
+    expect(lastView(ham)).toMatchObject({ panelWidth: 360, panelHeight: 320 })
+  })
+})
+
 describe('grid apply', () => {
   afterEach(() => {
     cleanup()

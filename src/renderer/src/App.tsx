@@ -14,7 +14,8 @@ import {
   type SaveResult,
   type SlackFieldDef,
   type TemplateColumn,
-  type ViewSettings
+  type ViewSettings,
+  DEFAULT_VIEW
 } from '@shared/types'
 import { contextFor, linkProblem, setTemplateFields, type BulkPlan } from './bulk'
 import { allColumns, needsAttention, pendingKey, splitPendingKey, visibleColumns, type CellContext, type Column } from './columns'
@@ -49,6 +50,7 @@ import { SignOutDialog } from './components/SignOutDialog'
 import { TagDot } from './components/Tags'
 import { TemplateColumnDialog } from './components/TemplateColumnDialog'
 import { Toolbar } from './components/Toolbar'
+import { PanelSplitter, clampPanel } from './components/PanelSplitter'
 
 const NO_ACCOUNTS: Account[] = []
 const NO_GROUPS: AccountGroup[] = []
@@ -133,6 +135,15 @@ export function App() {
   const [nameDialog, setNameDialog] = useState<NameDialog | null>(null)
   const [tplDialog, setTplDialog] = useState<TplDialog | null>(null)
   const [reviewOpen, setReviewOpen] = useState(false)
+  // The panel's size while its border is being dragged.
+  const [livePanel, setLivePanel] = useState<number | null>(null)
+  // Keep the panel inside the window as it's resized.
+  const [, setWindowSize] = useState(0)
+  useEffect(() => {
+    const onResize = () => setWindowSize((n) => n + 1)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
   // Dialogs keep their content while they animate closed.
   const sheetLatch = useLatched(sheet)
   const signOutLatch = useLatched(confirmSignOut)
@@ -533,10 +544,12 @@ export function App() {
     if (!app) return
     const items = [
       { id: 'hide', label: 'Hide column', enabled: column.id !== 'name' },
+      { id: 'reset-width', label: 'Reset width', enabled: app.view.colWidths[column.id] !== undefined },
       ...(column.kind === 'template' ? [{ id: 'edit', label: 'Edit template…' }] : [])
     ]
     const choice = await window.ham.ui.contextMenu(items)
     if (choice === 'hide') setView({ ...app.view, columns: app.view.columns.filter((c) => c !== column.id) })
+    else if (choice === 'reset-width') setView({ ...app.view, colWidths: Object.fromEntries(Object.entries(app.view.colWidths).filter(([c]) => c !== column.id)) })
     else if (choice === 'edit' && column.template) setTplDialog({ column: column.template })
   }
 
@@ -1130,6 +1143,7 @@ export function App() {
   const pickedAccounts = accounts.filter((a) => picked.has(a.id))
   const attention = accounts.filter(needsAttention).length
   const showPanel = bulkMode || !!selected
+  const panelSize = livePanel ?? clampPanel(view.panel, view.panel === 'right' ? view.panelWidth : view.panelHeight)
 
   const empty =
     accounts.length === 0 ? (
@@ -1381,7 +1395,20 @@ export function App() {
           )}
         </div>
         {showPanel && (
-          <aside className={`panel${bulkMode ? ' bulk' : ''}`} aria-label={bulkMode ? 'Bulk edit' : 'Account'}>
+          <PanelSplitter
+            side={view.panel}
+            size={panelSize}
+            onLive={setLivePanel}
+            onSize={(n) => setView(view.panel === 'right' ? { ...view, panelWidth: n } : { ...view, panelHeight: n })}
+            onReset={() => setView({ ...view, panelWidth: DEFAULT_VIEW.panelWidth, panelHeight: DEFAULT_VIEW.panelHeight })}
+          />
+        )}
+        {showPanel && (
+          <aside
+            className={`panel${bulkMode ? ' bulk' : ''}`}
+            aria-label={bulkMode ? 'Bulk edit' : 'Account'}
+            style={view.panel === 'right' ? { width: panelSize } : { height: panelSize }}
+          >
             {panel}
           </aside>
         )}

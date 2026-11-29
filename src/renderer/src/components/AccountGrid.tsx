@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers'
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
@@ -6,7 +6,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Check, ChevronDown, GripVertical, Lock, Pin } from 'lucide-react'
 import { checkValue } from '@shared/fields'
-import type { Account, AccountTag, Density, SortBy, ViewSettings } from '@shared/types'
+import { COLUMN_WIDTH, type Account, type AccountTag, type Density, type SortBy, type ViewSettings } from '@shared/types'
 import { cellText, isEditable, pendingKey, readOnlyReason, type CellContext, type Column } from '../columns'
 import { fillDownTargets, fillTargets, inRange, moveBy, parseTsv, pasteTargets, rangeOf, rangeSize, toTsv, type CellPos, type CellRange } from '../grid'
 import { useStableCallback } from '../hooks'
@@ -102,6 +102,8 @@ export function AccountGrid(props: Props) {
   const [anchor, setAnchor] = useState<{ id: string | null; col: string }>({ id: start, col: 'name' })
   const [editing, setEditing] = useState<Editing | null>(null)
   const [fillTo, setFillTo] = useState<number | null>(null)
+  // A column being resized, before the width is saved.
+  const [resizing, setResizing] = useState<{ id: string; width: number } | null>(null)
   const dragSelect = useRef(false)
   const [dragging, setDragging] = useState(false)
   const sinkRef = useRef<HTMLTextAreaElement>(null)
@@ -447,8 +449,50 @@ export function AccountGrid(props: Props) {
   }
 
   // ---------- rendering ----------
-  const template = columns.map((c) => `${c.width}px`).join(' ') + ' minmax(0, 1fr)'
-  const width = columns.reduce((n, c) => n + c.width, 0)
+  const widthOf = (c: Column) => (resizing?.id === c.id ? resizing.width : (view.colWidths[c.id] ?? c.width))
+  const template = columns.map((c) => `${widthOf(c)}px`).join(' ') + ' minmax(0, 1fr)'
+  const width = columns.reduce((n, c) => n + widthOf(c), 0)
+  const clampWidth = (w: number) => Math.round(Math.min(COLUMN_WIDTH.max, Math.max(COLUMN_WIDTH.min, w)))
+  const setWidth = (c: Column, w: number) => props.onView({ ...view, colWidths: { ...view.colWidths, [c.id]: clampWidth(w) } })
+
+  /** Drag a header's right edge; the width is saved when you let go. */
+  const startResize = (e: ReactPointerEvent<HTMLElement>, c: Column) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const el = e.currentTarget
+    el.setPointerCapture?.(e.pointerId)
+    const x0 = e.clientX
+    const w0 = widthOf(c)
+    let w = w0
+    const move = (ev: PointerEvent) => {
+      w = clampWidth(w0 + ev.clientX - x0)
+      setResizing({ id: c.id, width: w })
+    }
+    const up = () => {
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', up)
+      setResizing(null)
+      if (w !== w0) setWidth(c, w)
+    }
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', up)
+  }
+
+  /** Double-click a header's edge: as wide as its widest cell (or its title). */
+  const fitWidth = (c: Column) => {
+    const suffix = `-${c.id.replace(/[^\w-]/g, '_')}`
+    const cells = [...(scrollRef.current?.querySelectorAll<HTMLElement>(`[id$="${suffix}"]`) ?? [])]
+    const head = scrollRef.current?.querySelector<HTMLElement>(`[data-col="${c.id}"]`)
+    const contentOf = (el: HTMLElement) => {
+      const kids = [...el.children].filter((k) => !k.classList.contains('pending-mark') && !k.classList.contains('fill-handle') && !k.classList.contains('col-resize')) as HTMLElement[]
+      return kids.reduce((n, k) => n + k.scrollWidth, 0) + Math.max(0, kids.length - 1) * 8 + 24
+    }
+    const widest = Math.max(head ? contentOf(head) : 0, ...cells.map(contentOf))
+    if (widest > 0) setWidth(c, widest)
+  }
   const multi = rangeSize(range) > 1
   const fillRange: CellRange | null = fillTo !== null && fillTo > range.r1 ? { r0: range.r1 + 1, r1: fillTo, c0: range.c0, c1: range.c1 } : null
   const rangeEditable = columns.slice(range.c0, range.c1 + 1).some((c) => c.kind === 'field')
@@ -549,7 +593,8 @@ export function AccountGrid(props: Props) {
             key={c.id}
             role="columnheader"
             aria-sort={sorted ? (view.sortDir === 'desc' ? 'descending' : 'ascending') : undefined}
-            className={`grid-head-cell${i === 0 ? ' first' : ''}`}
+            data-col={c.id}
+            className={`grid-head-cell${i === 0 ? ' first' : ''}${resizing?.id === c.id ? ' resizing' : ''}`}
             onContextMenu={(e) => {
               e.preventDefault()
               props.onHeaderMenu(c)
@@ -565,6 +610,30 @@ export function AccountGrid(props: Props) {
             ) : (
               label
             )}
+            <span
+              className="col-resize"
+              role="separator"
+              aria-orientation="vertical"
+              // Inside its column header, which names the column.
+              aria-label="Resize column"
+              aria-valuenow={widthOf(c)}
+              aria-valuemin={COLUMN_WIDTH.min}
+              aria-valuemax={COLUMN_WIDTH.max}
+              tabIndex={0}
+              title="Drag to resize, double-click to fit"
+              onPointerDown={(e) => startResize(e, c)}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => {
+                e.stopPropagation()
+                fitWidth(c)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  e.preventDefault()
+                  setWidth(c, widthOf(c) + (e.key === 'ArrowRight' ? 10 : -10))
+                }
+              }}
+            />
           </div>
         )
       })}

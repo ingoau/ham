@@ -25,12 +25,24 @@ export function viewChoices(view: ViewSettings): ViewChoice[] {
 export function applyChoice(view: ViewSettings, choice: ViewChoice): ViewSettings {
   if (!choice.saved) return { ...view, filter: choice.filter, activeView: choice.id }
   const s = choice.saved
-  return { ...view, filter: s.filter, sortBy: s.sortBy, sortDir: s.sortDir, groupBy: s.groupBy, groupTpl: s.groupTpl, columns: s.columns, activeView: s.id }
+  return {
+    ...view,
+    filter: s.filter,
+    sortBy: s.sortBy,
+    sortDir: s.sortDir,
+    groupBy: s.groupBy,
+    groupTpl: s.groupTpl,
+    columns: s.columns,
+    colWidths: s.colWidths ? { ...view.colWidths, ...s.colWidths } : view.colWidths,
+    activeView: s.id
+  }
 }
 
 /** What saving the current view as `name` (or over `id`) keeps. */
 export function snapshot(view: ViewSettings, id: string, name: string): SavedView {
-  return { id, name, filter: view.filter, sortBy: view.sortBy, sortDir: view.sortDir, groupBy: view.groupBy, groupTpl: view.groupTpl, columns: view.columns }
+  // Widths go along for the columns it shows, but resizing doesn't count as changing the view.
+  const colWidths = Object.fromEntries(Object.entries(view.colWidths).filter(([c]) => view.columns.includes(c)))
+  return { id, name, filter: view.filter, sortBy: view.sortBy, sortDir: view.sortDir, groupBy: view.groupBy, groupTpl: view.groupTpl, columns: view.columns, colWidths }
 }
 
 const sameFilter = (a: AccountFilter, b: AccountFilter) =>

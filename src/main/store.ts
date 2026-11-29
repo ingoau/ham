@@ -7,7 +7,7 @@ import { app } from 'electron'
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { migrateTemplate } from '@shared/fields'
-import { DEFAULT_COLUMNS, DEFAULT_VIEW, GROUP_BYS, LINE_KINDS, NO_TAGS, SORT_BYS, STATUS_FILTERS, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type SlackFieldDef, type Theme, type ViewSettings } from '@shared/types'
+import { COLUMN_WIDTH, DEFAULT_COLUMNS, DEFAULT_VIEW, PANEL_SIZE, GROUP_BYS, LINE_KINDS, NO_TAGS, SORT_BYS, STATUS_FILTERS, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type SlackFieldDef, type Theme, type ViewSettings } from '@shared/types'
 
 export interface StoredAccount extends Account {
   /** Electron session partition holding this account's cookies. */
@@ -251,7 +251,8 @@ export function withDefaults(view: Partial<ViewSettings>): ViewSettings {
             sortDir: oneOf(s.sortDir, ['asc', 'desc'] as const, DEFAULT_VIEW.sortDir),
             groupBy: oneOf(s.groupBy, GROUP_BYS, DEFAULT_VIEW.groupBy),
             groupTpl: tpl(s.groupTpl, DEFAULT_VIEW.groupTpl),
-            columns: columnsOf(s.columns)
+            columns: columnsOf(s.columns),
+            ...(isObj(s.colWidths) ? { colWidths: widthsOf(s.colWidths) } : {})
           }
         ]
       : []
@@ -268,8 +269,11 @@ export function withDefaults(view: Partial<ViewSettings>): ViewSettings {
     collapsed,
     filter: filterOf(v.filter),
     columns: columnsOf(v.columns),
+    colWidths: widthsOf(v.colWidths),
     density: oneOf(v.density, ['compact', 'comfortable'] as const, DEFAULT_VIEW.density),
     panel: oneOf(v.panel, ['right', 'bottom'] as const, DEFAULT_VIEW.panel),
+    panelWidth: size(v.panelWidth, PANEL_SIZE, DEFAULT_VIEW.panelWidth),
+    panelHeight: size(v.panelHeight, PANEL_SIZE, DEFAULT_VIEW.panelHeight),
     templateColumns: v.templateColumns === true,
     tplColumns,
     savedViews,
@@ -292,6 +296,21 @@ function filterOf(raw: unknown): ViewSettings['filter'] {
     tagMode: f.tagMode === 'all' ? 'all' : 'any',
     status: Array.isArray(f.status) ? f.status.filter((s): s is ViewSettings['filter']['status'][number] => STATUS_FILTERS.includes(s)) : []
   }
+}
+
+/** A whole number of px within limits, or the fallback. */
+function size(v: unknown, limits: { min: number; max: number }, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(limits.max, Math.max(limits.min, v))) : fallback
+}
+
+/** Column widths by column id: sizes only, within limits. */
+function widthsOf(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (!isObj(raw)) return out
+  for (const [id, w] of Object.entries(raw).slice(0, MAX_COLUMNS)) {
+    if (id.length <= 200 && typeof w === 'number' && Number.isFinite(w)) out[id] = size(w, COLUMN_WIDTH, 0)
+  }
+  return out
 }
 
 /** A column list: strings, no repeats, always starting with the name. Missing: the default columns. */

@@ -150,9 +150,14 @@ export interface ViewSettings {
   filter: AccountFilter
   /** The grid's columns, left to right (see COLUMN ids in the renderer's columns.ts). */
   columns: string[]
+  /** Column widths the user dragged, in px, by column id (others keep their own width). */
+  colWidths: Record<string, number>
   density: Density
   /** Where the account panel sits next to the grid. */
   panel: PanelSide
+  /** The panel's size when it's on the right (width) and along the bottom (height), in px. */
+  panelWidth: number
+  panelHeight: number
   /** Advanced: columns computed from a template. */
   templateColumns: boolean
   tplColumns: TemplateColumn[]
@@ -182,10 +187,17 @@ export interface SavedView {
   groupBy: GroupBy
   groupTpl: string
   columns: string[]
+  colWidths?: Record<string, number>
 }
 
 /** Views every list has: everything, and the accounts that need you. */
 export const BUILTIN_VIEWS = ['all', 'attention'] as const
+
+/** Column and panel sizes are kept within these. */
+export const COLUMN_WIDTH = { min: 60, max: 800 } as const
+export const PANEL_WIDTH = 360
+export const PANEL_HEIGHT = 320
+export const PANEL_SIZE = { min: 240, max: 1400 } as const
 
 export const DEFAULT_COLUMNS = ['name', 'email', 'f:display_name', 'f:title', 'f:pronouns', 'status', 'expires']
 
@@ -224,7 +236,10 @@ export const DEFAULT_VIEW: ViewSettings = {
   templateColumns: false,
   tplColumns: [],
   savedViews: [],
-  activeView: 'all'
+  activeView: 'all',
+  colWidths: {},
+  panelWidth: PANEL_WIDTH,
+  panelHeight: PANEL_HEIGHT
 }
 
 export interface InboxStatus {
