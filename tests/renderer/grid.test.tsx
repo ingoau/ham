@@ -40,6 +40,7 @@ function state(accounts: Account[], view: Partial<ViewSettings> = {}): AppState 
     theme: 'light',
     view: { ...DEFAULT_VIEW, sortBy: 'manual', columns: COLUMNS, ...view },
     inbox: { state: 'off', email: null, host: null, error: null },
+    inboxes: [],
     autoSlack: false,
     lock: { enabled: false, locked: false, biometry: null, biometrics: false, idleMinutes: 15, retryAt: null }
   }
@@ -209,7 +210,7 @@ describe('grid focus and selection', () => {
     pick(list[2], 'f:last', true)
     expect(document.querySelectorAll('.grid-cell.in-range')).toHaveLength(3)
     // Sort by name: C, A, B becomes A, B, C.
-    fireEvent.click(screen.getByRole('columnheader', { name: /Name/ }).querySelector('button')!)
+    fireEvent.click(screen.getByRole('columnheader', { name: /Name/ }).querySelector('.grid-sort')!)
     expect(document.querySelectorAll('.grid-cell.in-range')).toHaveLength(0)
     expect(cell(list[2], 'f:last').classList.contains('active')).toBe(true)
   })
@@ -237,9 +238,82 @@ describe('sorting', () => {
 
   it('offers the columns on show in the sort menu', async () => {
     await mount([acct()])
-    fireEvent.click(screen.getByRole('button', { name: 'Sort and group' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sort' }))
     const options = [...(document.getElementById('view-sort') as HTMLSelectElement).options].map((o) => o.textContent)
     expect(options).toEqual(expect.arrayContaining(['Name', 'First name', 'Last name']))
+  })
+})
+
+describe('selection', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  it('treats a range over several rows as selecting those accounts, once the mouse is let go', async () => {
+    const list = [acct(), acct(), acct()]
+    await mount(list)
+    pick(list[0], 'email')
+    fireEvent.mouseEnter(cell(list[2], 'email'))
+    // Still dragging: the panel doesn't flip to the bulk editor yet.
+    expect(screen.queryByText('3 accounts selected')).toBeNull()
+    act(() => void window.dispatchEvent(new MouseEvent('mouseup')))
+    expect(screen.getByText('3 accounts selected')).toBeTruthy()
+    // No ticks: the range is the selection.
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(0)
+    pick(list[1], 'email')
+    expect(screen.queryByText('3 accounts selected')).toBeNull()
+  })
+
+  it('selects the cell you right-click, and leaves ticked accounts alone', async () => {
+    const list = [acct(), acct(), acct()]
+    const ham = await mount(list)
+    fireEvent.click(cell(list[0], 'name').querySelector('.row-check')!)
+    fireEvent.contextMenu(cell(list[2], 'email'))
+    expect(cell(list[2], 'email').classList.contains('active')).toBe(true)
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(1)
+    await act(async () => {})
+    expect(ham.ui.contextMenu).toHaveBeenCalled()
+  })
+
+  it('selects and deselects every account on show from the header checkbox', async () => {
+    const list = [acct(), acct()]
+    await mount(list)
+    const all = screen.getByRole('checkbox', { name: 'Select all accounts' })
+    fireEvent.click(all)
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(2)
+    expect(all.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Deselect all accounts' }))
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(0)
+  })
+
+  it('clears the selection when you click empty space', async () => {
+    const list = [acct(), acct()]
+    await mount(list)
+    fireEvent.click(cell(list[0], 'name').querySelector('.row-check')!)
+    fireEvent.mouseDown(document.querySelector('.grid-scroll')!, { button: 0 })
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(0)
+  })
+})
+
+describe('columns menu', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  it('keeps every row in place while it’s open, however boxes are ticked', async () => {
+    const ham = await mount([acct()])
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }))
+    const menu = () => document.querySelector('.columns-menu')!
+    const labels = () => [...menu().querySelectorAll('.col-label')].map((l) => l.textContent)
+    const before = labels()
+    fireEvent.click(within(menu() as HTMLElement).getByRole('checkbox', { name: 'Email' }))
+    fireEvent.click(within(menu() as HTMLElement).getByRole('checkbox', { name: 'Phone number' }))
+    expect(labels()).toEqual(before)
+    expect(within(menu() as HTMLElement).getByRole('checkbox', { name: 'Email' }).getAttribute('aria-checked')).toBe('false')
+    const saved = ham.settings.setView.mock.calls.at(-1) as unknown[]
+    expect((saved[0] as ViewSettings).columns).toContain('f:phone')
   })
 })
 

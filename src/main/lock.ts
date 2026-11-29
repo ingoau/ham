@@ -34,7 +34,7 @@ export interface LockHooks {
   onLock(): void
   /** The lock's status changed (tell the window). */
   onChange(): void
-  /** The password was forgotten: sign every account out and unlink the inbox. */
+  /** The password was forgotten: sign every account out and unlink every inbox. */
   forget(): Promise<void>
 }
 
@@ -241,7 +241,7 @@ export class LockService {
     return { ok: true }
   }
 
-  /** Forgot the password: every account signs out and the inbox unlinks, then the lock is off. */
+  /** Forgot the password: every account signs out and every inbox unlinks, then the lock is off. */
   async reset(): Promise<void> {
     const reset = this.store.lock
     if (!reset) return

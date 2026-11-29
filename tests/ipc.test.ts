@@ -245,3 +245,55 @@ describe('importing a file', () => {
     expect(await call('accounts.importFile')).toMatchObject({ status: 'error' })
   })
 })
+
+describe('inbox calls', () => {
+  function setup() {
+    const wc = {}
+    const inbox = {
+      link: vi.fn(async () => ({ ok: true, id: 'new' })),
+      unlink: vi.fn(async () => undefined),
+      findAddresses: vi.fn(async () => ({ ok: true, addresses: [{ email: 'a@example.com', sources: ['hca'], hasAccount: true }] }))
+    }
+    const broadcastState = vi.fn()
+    const ctx = {
+      mock: true,
+      store: {},
+      accounts: {},
+      inbox,
+      lock: { isLocked: () => false },
+      mainWindow: () => ({ webContents: wc }),
+      dashboard: () => null,
+      state: () => ({}),
+      send: vi.fn(),
+      broadcastState
+    } as unknown as IpcContext
+    registerIpc(ctx)
+    const handle = electron.handlers.get(IPC.invoke)!
+    return { call: (method: string, ...args: unknown[]) => handle({ sender: wc }, method, ...args) as Promise<unknown>, inbox, broadcastState }
+  }
+
+  it('links with a known provider only', async () => {
+    const { call, inbox, broadcastState } = setup()
+    expect(await call('inbox.link', { email: 'me@example.com', password: 'pw', host: 'imap.example.com', provider: 'gmail' })).toEqual({ ok: true, id: 'new' })
+    expect(inbox.link).toHaveBeenLastCalledWith({ email: 'me@example.com', password: 'pw', host: 'imap.example.com', provider: 'gmail' })
+    await call('inbox.link', { email: 'me@example.com', password: 'pw', host: 'h', provider: 'evil' })
+    expect(inbox.link).toHaveBeenLastCalledWith({ email: 'me@example.com', password: 'pw', host: 'h', provider: undefined })
+    expect(broadcastState).toHaveBeenCalledTimes(2)
+  })
+
+  it('unlinks the inbox it names', async () => {
+    const { call, inbox } = setup()
+    await call('inbox.unlink', 'abc')
+    expect(inbox.unlink).toHaveBeenCalledWith('abc')
+  })
+
+  it('searches the chosen inboxes, or every one', async () => {
+    const { call, inbox } = setup()
+    expect(await call('inbox.findAddresses', ['a', null, 'b'])).toMatchObject({ ok: true, addresses: [{ email: 'a@example.com' }] })
+    expect(inbox.findAddresses).toHaveBeenLastCalledWith(['a', 'b'])
+    await call('inbox.findAddresses')
+    expect(inbox.findAddresses).toHaveBeenLastCalledWith(undefined)
+    await call('inbox.findAddresses', 'a')
+    expect(inbox.findAddresses).toHaveBeenLastCalledWith(undefined)
+  })
+})

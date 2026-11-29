@@ -14,7 +14,9 @@
   --pop: #ffffff;
   --row-line: #f1f0ee;
   --group-bg: #fafaf9;
-  --range: rgba(204, 42, 67, 0.14);
+  /* Selection is blue, so red only means errors and the main action. */
+  --select: #2563eb;
+  --range: rgba(37, 99, 235, 0.12);
   --pending-bg: #ffeeb8;
   --pending-mark: #a86f00;
   --text: #1c1917;
@@ -31,7 +33,7 @@
   --accent-text: #ffffff;
   --accent-soft: #fdecee;
   --link: #b3243b;
-  --focus: #cc2a43;
+  --focus: #2563eb;
   --danger: #b3243b;
   --danger-border: #e8b9c1;
   --warn-bg: #fff4e0;
@@ -47,7 +49,7 @@
   --tab-bg: #f0efed;
   --tab-active: #ffffff;
   --pending-avatar: #a8a29e;
-  --pick-tint: #fbe3e7;
+  --pick-tint: #e8effd;
   --violet-bg: #f0e7fa;
   --violet-text: #5b2a86;
   --neutral-bg: #ecebe9;
@@ -72,7 +74,8 @@
     --pop: #292524;
     --row-line: #27231f;
     --group-bg: #211e1b;
-    --range: rgba(211, 58, 80, 0.2);
+    --select: #4f8ff7;
+  --range: rgba(79, 143, 247, 0.22);
     --pending-bg: #3a2f14;
     --pending-mark: #e0a92e;
     --text: #f5f5f4;
@@ -89,7 +92,7 @@
     --accent-text: #ffffff;
     --accent-soft: rgba(211, 58, 80, 0.16);
     --link: #ff8a9b;
-    --focus: #ff6b80;
+    --focus: #6ea2ff;
     --danger: #ff8a9b;
     --danger-border: #6b2b35;
     --warn-bg: #33260f;
@@ -105,7 +108,7 @@
     --tab-bg: #292524;
     --tab-active: #44403c;
     --pending-avatar: #57534e;
-    --pick-tint: rgba(211, 58, 80, 0.18);
+    --pick-tint: rgba(79, 143, 247, 0.16);
     --violet-bg: #2c1f3d;
     --violet-text: #d6bdf5;
     --neutral-bg: #292524;
@@ -191,7 +194,7 @@ input:focus-visible { outline-offset: 0; }
   -webkit-app-region: drag;
 }
 /* Clear room after the macOS traffic lights. */
-html.platform-darwin .toolbar { padding-left: 80px; }
+html.platform-darwin .toolbar { padding-left: 88px; }
 .toolbar > * { -webkit-app-region: no-drag; }
 .toolbar .brand { margin-right: 8px; -webkit-app-region: drag; }
 .toolbar-space { flex: 1; align-self: stretch; -webkit-app-region: drag; }
@@ -211,7 +214,7 @@ html.platform-darwin .toolbar { padding-left: 80px; }
 }
 .view-button:hover { background: var(--hover); }
 .view-count { font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
-.view-edited { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.view-edited { width: 6px; height: 6px; border-radius: 50%; background: var(--select); }
 .attention-chip {
   height: 20px;
   display: inline-flex;
@@ -303,7 +306,7 @@ html.platform-darwin .toolbar { padding-left: 80px; }
   justify-content: center;
   color: #ffffff;
 }
-.checkbox.on { background: var(--accent); border-color: var(--accent); display: flex; }
+.checkbox.on { background: var(--select); border-color: var(--select); display: flex; }
 
 .selection-bar {
   position: absolute;
@@ -543,7 +546,10 @@ html.platform-darwin .toolbar { padding-left: 80px; }
 }
 
 /* ---------- popovers & selects ---------- */
-.popover { z-index: 30; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); padding: 14px; animation: fade 0.12s ease-out; }
+/* Popovers grow out of the button that opened them (Radix gives the origin). */
+.popover { z-index: 30; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); padding: 14px; transform-origin: var(--radix-popover-content-transform-origin); animation: pop-in 0.16s cubic-bezier(0.2, 0.9, 0.3, 1); }
+@keyframes pop-in { from { opacity: 0; transform: scale(0.92); } }
+@keyframes pop-out { to { opacity: 0; transform: scale(0.95); } }
 .popover:focus { outline: none; }
 .view-options { width: 320px; display: flex; flex-direction: column; gap: 14px; }
 .view-row { display: flex; flex-direction: column; gap: 6px; }
@@ -671,7 +677,7 @@ textarea {
 .sheet[data-state='closed'] { animation: sink 0.14s ease-in forwards; }
 /* The command palette opens and closes instantly. */
 .overlay.instant, .overlay.instant[data-state='closed'] { animation: none; }
-.popover[data-state='closed'] { animation: fade-out 0.1s ease-in forwards; }
+.popover[data-state='closed'] { animation: pop-out 0.1s ease-in forwards; }
 @keyframes fade-out { to { opacity: 0; } }
 @keyframes sink { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, 6px) scale(0.98); } }
 

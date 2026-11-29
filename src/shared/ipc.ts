@@ -100,9 +100,11 @@ export interface HamApi {
   }
 
   inbox: {
-    link(input: ImapLinkInput): Promise<{ ok: true } | { ok: false; message: string }>
-    unlink(): Promise<void>
-    findAddresses(): Promise<FindResult>
+    /** Link another inbox, or relink one with the same address (a new password, say). */
+    link(input: ImapLinkInput): Promise<{ ok: true; id: string } | { ok: false; message: string }>
+    unlink(id: string): Promise<void>
+    /** Search the given linked inboxes (every connected one when left out) and merge what they find. */
+    findAddresses(ids?: string[]): Promise<FindResult>
   }
 
   /** Hack Club Auth for an account, in its own window. */
@@ -116,7 +118,7 @@ export interface HamApi {
     unlock(password: string): Promise<LockResult>
     /** Ask for Touch ID or Windows Hello. A cancel comes back with an empty message. */
     unlockBiometric(): Promise<LockResult>
-    /** Forgot the password: sign every account out, unlink the inbox and turn the lock off. */
+    /** Forgot the password: sign every account out, unlink every inbox and turn the lock off. */
     reset(): Promise<void>
     lock(): Promise<void>
     enable(password: string, idleMinutes: number): Promise<LockResult>

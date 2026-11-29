@@ -40,6 +40,7 @@ function state(accounts: Account[]): AppState {
     theme: 'light',
     view: { ...DEFAULT_VIEW, sortBy: 'manual' },
     inbox: { state: 'off', email: null, host: null, error: null },
+    inboxes: [],
     autoSlack: false,
     lock: { enabled: false, locked: false, biometry: null, biometrics: false, idleMinutes: 15, retryAt: null }
   }

@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { Check, Ellipsis, Plus } from 'lucide-react'
-import { EMPTY_FILTER, NO_TAGS, type Account, type AccountFilter, type AccountTag, type StatusFilter } from '@shared/types'
+import { EMPTY_FILTER, NO_TAGS, type Account, type AccountFilter, type AccountTag, type GroupBy, type StatusFilter } from '@shared/types'
 import { STATUS_FILTERS, filterActive, statusBucket } from '../view'
 import { TagDot } from './Tags'
+import { GROUPS, TemplateRow } from './ViewOptions'
 
 interface Props {
   open: boolean
@@ -15,6 +16,10 @@ interface Props {
   onNewTag(): void
   /** Edit or delete a tag (a native menu). */
   onTagMenu(tag: AccountTag): void
+  /** How the list is grouped (shown here with the filter: both decide which rows show where). */
+  groupBy: GroupBy
+  groupTpl: string
+  onGroup(patch: { groupBy?: GroupBy; groupTpl?: string }): void
   children: ReactNode
 }
 
@@ -36,7 +41,7 @@ function CheckRow({ checked, onToggle, children, count, extra }: { checked: bool
 const toggle = <T,>(list: T[], value: T) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value])
 
 /** The sidebar's filter: by tags (any or all) and by status. */
-export function FilterMenu({ open, onOpenChange, filter, tags, accounts, onChange, onNewTag, onTagMenu, children }: Props) {
+export function FilterMenu({ open, onOpenChange, filter, tags, accounts, onChange, onNewTag, onTagMenu, groupBy, groupTpl, onGroup, children }: Props) {
   const set = (patch: Partial<AccountFilter>) => onChange({ ...filter, ...patch })
   const known = new Set(tags.map((t) => t.id))
   const withTag = (id: string) => accounts.filter((a) => a.tagIds.includes(id)).length
@@ -101,6 +106,22 @@ export function FilterMenu({ open, onOpenChange, filter, tags, accounts, onChang
                 {label}
               </CheckRow>
             ))}
+          </section>
+          <section className="filter-section" aria-labelledby="filter-group">
+            <div className="filter-head">
+              <h3 id="filter-group">Group by</h3>
+            </div>
+            <div role="radiogroup" aria-labelledby="filter-group">
+              {GROUPS.map(([g, label]) => (
+                <div key={g} className="filter-item">
+                  <button className="filter-check" role="radio" aria-checked={groupBy === g} onClick={() => onGroup({ groupBy: g })}>
+                    <span className={`radio${groupBy === g ? ' on' : ''}`} aria-hidden />
+                    <span className="filter-label">{label}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+            {groupBy === 'tpl' && <TemplateRow id="view-group-tpl" label="Group template" value={groupTpl} onChange={(v) => onGroup({ groupTpl: v })} />}
           </section>
           <div className="view-foot">
             <button className="btn-link strong inline" disabled={!filterActive(filter, known)} onClick={() => onChange(EMPTY_FILTER)}>

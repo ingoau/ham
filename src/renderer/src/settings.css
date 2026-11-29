@@ -70,6 +70,7 @@
 .st-form { display: flex; flex-direction: column; gap: 12px; }
 .st-group.st-form { padding: 14px; }
 .st-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.st-actions { display: flex; gap: 8px; }
 
 .st-about { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .st-wordmark { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
@@ -183,10 +184,12 @@
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.16);
   font-size: 13px;
   color: var(--text);
-  animation: st-fade 0.12s ease-out;
+  /* Grows out of the gear. */
+  transform-origin: var(--radix-popover-content-transform-origin);
+  animation: pop-in 0.16s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 .st-quick:focus { outline: none; }
-.st-quick[data-state='closed'] { animation: st-fade-out 0.1s ease-in forwards; }
+.st-quick[data-state='closed'] { animation: pop-out 0.1s ease-in forwards; }
 .st-quick-field { display: flex; flex-direction: column; gap: 5px; }
 .st-quick .st-caption { font-size: 11px; }
 .st-quick .st-seg { height: 26px; padding: 0 6px; }

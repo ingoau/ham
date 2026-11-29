@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Check, Loader2, X } from 'lucide-react'
-import type { Account, FoundAddress } from '@shared/types'
+import type { Account, FoundAddress, LinkedInbox } from '@shared/types'
 import { isEmail, parseEmailList } from '../emails'
 
 export type AddMode = 'one' | 'paste' | 'inbox'
@@ -11,40 +11,69 @@ const TABS: [AddMode, string][] = [
   ['paste', 'Paste a list'],
   ['inbox', 'Find in inbox']
 ]
-
+/** With one inbox linked, the search starts straight away and covers it. */
+const SEARCH_ALL: { ids?: string[] } = {}
 
 interface Props {
   open?: boolean
   mode: AddMode
   accounts: Account[]
   inboxOn: boolean
+  /** With two or more, the user picks which to search first. */
+  inboxes?: LinkedInbox[]
   onMode(mode: AddMode): void
   onClose(): void
   onAdd(emails: string[]): void
   onOpenSettings(): void
 }
 
-export function AddAccountsDialog({ open = true, mode, accounts, inboxOn, onMode, onClose, onAdd, onOpenSettings }: Props) {
+export function AddAccountsDialog({ open = true, mode, accounts, inboxOn, inboxes = [], onMode, onClose, onAdd, onOpenSettings }: Props) {
   const [email, setEmail] = useState('')
   const [paste, setPaste] = useState('')
   const [found, setFound] = useState<FoundAddress[] | null>(null)
   const [findError, setFindError] = useState<string | null>(null)
+  const [failed, setFailed] = useState<{ email: string; message: string }[]>([])
   const [foundSel, setFoundSel] = useState<Set<string> | null>(null)
+  /** The inboxes ticked to search; null is every connected one. */
+  const [chosen, setChosen] = useState<Set<string> | null>(null)
+  /** The search asked for, once the user has picked inboxes. */
+  const [query, setQuery] = useState<{ ids?: string[] } | null>(null)
   const emailRef = useRef<HTMLInputElement>(null)
   const have = useMemo(() => new Set(accounts.map((a) => a.email.toLowerCase())), [accounts])
+  const pick = inboxes.length >= 2
+  const usable = inboxes.filter((i) => i.state === 'connected').map((i) => i.id)
+  const ticked = usable.filter((id) => (chosen ? chosen.has(id) : true))
+  const search = query ?? (inboxOn && !pick ? SEARCH_ALL : null)
 
   useEffect(() => {
-    if (mode !== 'inbox' || !inboxOn || found !== null) return
+    if (mode !== 'inbox' || !search || found !== null || findError !== null) return
     let live = true
-    void window.ham.inbox.findAddresses().then((r) => {
+    void window.ham.inbox.findAddresses(search.ids).then((r) => {
       if (!live) return
-      if (r.ok) setFound(r.addresses)
-      else setFindError(r.message)
+      if (r.ok) {
+        setFound(r.addresses)
+        setFailed(r.failed ?? [])
+      } else setFindError(r.message)
     })
     return () => {
       live = false
     }
-  }, [mode, inboxOn, found])
+  }, [mode, search, found, findError])
+
+  const toggleInbox = (id: string) => {
+    const next = new Set(ticked)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setChosen(next)
+  }
+  const changeInboxes = () => {
+    setQuery(null)
+    setFound(null)
+    setFindError(null)
+    setFailed([])
+    setFoundSel(null)
+  }
+  const searching = search?.ids?.length ?? 1
 
   const pasted = parseEmailList(paste)
   const pastedNew = pasted.filter((e, i) => !have.has(e) && pasted.indexOf(e) === i)
@@ -109,6 +138,40 @@ export function AddAccountsDialog({ open = true, mode, accounts, inboxOn, onMode
               </div>
             )}
 
+            {mode === 'inbox' && inboxOn && pick && !query && (
+              <div className="found">
+                <div className="found-head">
+                  <span className="muted small" id="inbox-pick-label">
+                    Inboxes to search
+                  </span>
+                </div>
+                <ul className="found-list inbox-pick" aria-labelledby="inbox-pick-label">
+                  {inboxes.map((i) => {
+                    const ok = i.state === 'connected'
+                    const on = ok && ticked.includes(i.id)
+                    return (
+                      <li key={i.id}>
+                        <button type="button" role="checkbox" aria-checked={on} disabled={!ok} className={`found-item${ok ? '' : ' dim'}`} onClick={() => toggleInbox(i.id)}>
+                          <span className={`checkbox${on ? ' on' : ''}`} aria-hidden>
+                            {on && <Check size={13} strokeWidth={3} />}
+                          </span>
+                          <span className="found-text">
+                            <span className="found-email">{i.email}</span>
+                            <span className="found-source">{ok ? i.host : i.state === 'connecting' ? 'Connecting…' : i.error}</span>
+                          </span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+                <div>
+                  <button type="button" className="btn" disabled={ticked.length === 0} onClick={() => setQuery({ ids: ticked })}>
+                    {ticked.length === 1 ? 'Search 1 inbox' : `Search ${ticked.length} inboxes`}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {mode === 'inbox' &&
               (!inboxOn ? (
                 <div className="inbox-needed">
@@ -117,13 +180,13 @@ export function AddAccountsDialog({ open = true, mode, accounts, inboxOn, onMode
                     Open Settings
                   </button>
                 </div>
-              ) : findError ? (
+              ) : !search ? null : findError ? (
                 <p className="error-text">{findError}</p>
               ) : found === null ? (
                 <div className="loading-list" role="status" aria-live="polite">
                   <span className="loading-head">
                     <Loader2 size={15} className="spin" aria-hidden />
-                    Searching your inbox for Hack Club emails…
+                    {searching > 1 ? `Searching ${searching} inboxes for Hack Club emails…` : 'Searching your inbox for Hack Club emails…'}
                   </span>
                   <ul className="skeleton-list" aria-hidden>
                     {[68, 52, 74, 46, 60].map((w, i) => (
@@ -185,6 +248,23 @@ export function AddAccountsDialog({ open = true, mode, accounts, inboxOn, onMode
                   </ul>
                 </div>
               ))}
+
+            {mode === 'inbox' && inboxOn && search && (findError !== null || found !== null) && (failed.length > 0 || pick) && (
+              <div className="found">
+                {failed.map((f) => (
+                  <p key={f.email} className="error-text">
+                    Couldn’t search {f.email}: {f.message}
+                  </p>
+                ))}
+                {pick && (
+                  <div>
+                    <button type="button" className="btn-link strong inline" onClick={changeInboxes}>
+                      Change inboxes
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="form-actions">
               <button type="submit" className="btn btn-primary" disabled={toAdd.length === 0}>

@@ -236,7 +236,7 @@ export const DEFAULT_VIEW: ViewSettings = {
   columns: DEFAULT_COLUMNS,
   density: 'compact',
   panel: 'right',
-  templateColumns: false,
+  templateColumns: true,
   tplColumns: [],
   savedViews: [],
   activeView: 'all',
@@ -250,6 +250,15 @@ export interface InboxStatus {
   email: string | null
   host: string | null
   error: string | null
+}
+
+export const INBOX_PROVIDERS = ['gmail', 'icloud', 'fastmail', 'other'] as const
+export type InboxProvider = (typeof INBOX_PROVIDERS)[number]
+
+/** One linked inbox and its connection. */
+export interface LinkedInbox extends InboxStatus {
+  id: string
+  provider: InboxProvider
 }
 
 /** A group the user made to organise accounts. */
@@ -280,7 +289,10 @@ export interface AppState {
   update: UpdateInfo | null
   theme: Theme
   view: ViewSettings
+  /** Every linked inbox, summed up: connected if any is, with the connected ones' addresses. */
   inbox: InboxStatus
+  /** Each linked inbox, in the order they were linked. */
+  inboxes: LinkedInbox[]
   /** Sign accounts that are on Slack in to Slack automatically, in the background. */
   autoSlack: boolean
   lock: LockStatus
@@ -364,6 +376,7 @@ export interface ImapLinkInput {
   email: string
   password: string
   host: string
+  provider?: InboxProvider
 }
 
 /** Where an address turned up: Hack Club Auth emails, or Hack Club Slack emails. */
@@ -376,7 +389,10 @@ export interface FoundAddress {
   hasAccount: boolean | null
 }
 
-export type FindResult = { ok: true; addresses: FoundAddress[] } | { ok: false; message: string }
+export type FindResult =
+  /** `failed`: inboxes that couldn't be searched while others could. */
+  | { ok: true; addresses: FoundAddress[]; failed?: { email: string; message: string }[] }
+  | { ok: false; message: string }
 
 export interface Bounds {
   x: number

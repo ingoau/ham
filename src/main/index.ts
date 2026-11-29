@@ -96,6 +96,7 @@ function state(): AppState {
     theme: store.theme,
     view: store.view,
     inbox: inbox.status(),
+    inboxes: inbox.list(),
     autoSlack: store.autoSlack,
     lock: lock.status()
   }
@@ -162,13 +163,16 @@ function createWindow() {
     show: false,
     title: 'HAM',
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1917' : '#ffffff',
-    ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 18 } } : { autoHideMenuBar: true }),
+    // On macOS the traffic lights sit centred in the 40px toolbar.
+    ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 13 } } : { autoHideMenuBar: true }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      spellcheck: true
+      spellcheck: true,
+      // macOS's rubber-band scrolling at the ends of the grid and the panel.
+      scrollBounce: isMac
     }
   })
   if (saved?.maximized) mainWindow.maximize()
@@ -285,9 +289,9 @@ function start() {
         send({ type: 'lock', status: lock.status() })
         broadcastState()
       },
-      // The inbox first, so no code fills in while accounts sign out.
+      // The inboxes first, so no code fills in while accounts sign out.
       forget: async () => {
-        await inbox.unlink()
+        await inbox.unlinkAll()
         await accounts.signOutAll()
       }
     })

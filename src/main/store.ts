@@ -1,13 +1,16 @@
 // Persists accounts, settings and window state as JSON in the app's data
 // folder. Session cookies never live here: Chromium keeps those (encrypted) in
-// each account's partition. The only secret is the linked inbox's app
-// password, which is encrypted with safeStorage before it's written. The app
+// each account's partition. The only secrets are the linked inboxes' app
+// passwords, each encrypted with safeStorage before it's written. The app
 // lock's password is only kept as a salted scrypt hash.
 import { app } from 'electron'
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { migrateTemplate } from '@shared/fields'
-import { COLUMN_WIDTH, DEFAULT_COLUMNS, DEFAULT_VIEW, PANEL_SIZE, GROUP_BYS, LINE_KINDS, NO_TAGS, STATUS_FILTERS, isSortBy, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type SlackFieldDef, type Theme, type ViewSettings } from '@shared/types'
+import { COLUMN_WIDTH, DEFAULT_COLUMNS, DEFAULT_VIEW, PANEL_SIZE, GROUP_BYS, LINE_KINDS, NO_TAGS, STATUS_FILTERS, isSortBy, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type InboxProvider, type SlackFieldDef, type Theme, type ViewSettings } from '@shared/types'
+import { INBOX_PROVIDERS } from '@shared/types'
+import { providerForHost } from './inbox-match'
 
 export interface StoredAccount extends Account {
   /** Electron session partition holding this account's cookies. */
@@ -25,6 +28,8 @@ export interface WindowState {
 }
 
 export interface InboxSettings {
+  id: string
+  provider: InboxProvider
   email: string
   host: string
   port: number
@@ -52,8 +57,8 @@ export interface LockSettings {
 }
 
 /** The newest file format this build reads and writes. */
-/** v4: the app lock. Older builds open it read-only rather than drop the lock. */
-export const STORE_VERSION = 4
+/** v4: the app lock. v5: several linked inboxes. Older builds open it read-only rather than drop them. */
+export const STORE_VERSION = 5
 /** Changes come in bursts (a bulk tag, a queue tick): write once they settle. */
 const WRITE_DELAY = 250
 
@@ -65,7 +70,7 @@ export type StoreProblem =
   | { kind: 'read-only'; reason: 'newer' | 'unreadable' }
 
 interface StoreFile {
-  version: 4
+  version: 5
   accounts: StoredAccount[]
   groups: AccountGroup[]
   tags: AccountTag[]
@@ -75,7 +80,8 @@ interface StoreFile {
   dismissedUpdate?: string
   theme: Theme
   view: ViewSettings
-  inbox: InboxSettings | null
+  /** Linked inboxes, in the order they were linked. */
+  inboxes: InboxSettings[]
   /** Sign accounts on Slack in to Slack automatically. */
   autoSlack: boolean
   lock: LockSettings | null
@@ -86,7 +92,7 @@ interface StoreFile {
 
 const EMPTY_PENDING = null
 
-/** Bring an older store up to v4 (v2: pending accounts, v3: best-name first line, v4: app lock) and fill in newer fields. */
+/** Bring an older store up to v5 (v2: pending accounts, v3: best-name first line, v4: app lock, v5: several inboxes) and fill in newer fields. */
 function migrate(raw: Record<string, unknown>): StoreFile {
   const version = typeof raw.version === 'number' ? raw.version : 1
   const view = withDefaults((raw.view as Partial<ViewSettings>) ?? {})
@@ -94,7 +100,7 @@ function migrate(raw: Record<string, unknown>): StoreFile {
   if (version < 3 && view.line1 === 'hca') view.line1 = 'best'
   const accounts = (Array.isArray(raw.accounts) ? raw.accounts : []) as (Partial<StoredAccount> | null)[]
   return {
-    version: 4,
+    version: 5,
     // A row without these can't be shown or signed in: drop it rather than crash on it.
     accounts: accounts.filter(isUsable).map((a) => ({
       id: a.id!,
@@ -127,7 +133,8 @@ function migrate(raw: Record<string, unknown>): StoreFile {
     dismissedUpdate: raw.dismissedUpdate as string | undefined,
     theme: (raw.theme as Theme) ?? 'system',
     view: migrateView(view),
-    inbox: (raw.inbox as InboxSettings | null) ?? null,
+    // Up to v4 there was one linked inbox, as `inbox`.
+    inboxes: Array.isArray(raw.inboxes) ? inboxesFrom(raw.inboxes) : inboxesFrom([raw.inbox]),
     autoSlack: raw.autoSlack === true,
     lock: lockFrom(raw.lock),
     loginLog: (raw.loginLog as number[]) ?? [],
@@ -155,6 +162,28 @@ function lockFrom(raw: unknown): LockSettings | null {
     failures: count(l.failures, 0),
     retryAt: count(l.retryAt, 0)
   }
+}
+
+/** Saved inboxes that can be connected to, each with an id and a provider. */
+function inboxesFrom(list: unknown[]): InboxSettings[] {
+  const out: InboxSettings[] = []
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue
+    const i = raw as Partial<InboxSettings>
+    if (typeof i.email !== 'string' || !i.email || typeof i.host !== 'string' || !i.host || typeof i.passwordEnc !== 'string') continue
+    const port = count(i.port, 993) || 993
+    const id = typeof i.id === 'string' && i.id && !out.some((o) => o.id === i.id) ? i.id : randomUUID()
+    out.push({
+      id,
+      provider: INBOX_PROVIDERS.includes(i.provider as InboxProvider) ? (i.provider as InboxProvider) : providerForHost(i.host),
+      email: i.email,
+      host: i.host,
+      port,
+      passwordEnc: i.passwordEnc,
+      folders: Array.isArray(i.folders) ? i.folders.filter((f): f is string => typeof f === 'string') : []
+    })
+  }
+  return out
 }
 
 function isUsable(a: Partial<StoredAccount> | null): a is Partial<StoredAccount> {
@@ -274,7 +303,8 @@ export function withDefaults(view: Partial<ViewSettings>): ViewSettings {
     panel: oneOf(v.panel, ['right', 'bottom'] as const, DEFAULT_VIEW.panel),
     panelWidth: size(v.panelWidth, PANEL_SIZE, DEFAULT_VIEW.panelWidth),
     panelHeight: size(v.panelHeight, PANEL_SIZE, DEFAULT_VIEW.panelHeight),
-    templateColumns: v.templateColumns === true,
+    // On unless turned off.
+    templateColumns: v.templateColumns !== false,
     tplColumns,
     savedViews,
     activeView: typeof v.activeView === 'string' && v.activeView.length <= 100 ? v.activeView : DEFAULT_VIEW.activeView
@@ -521,11 +551,11 @@ export class Store {
     this.save()
   }
 
-  get inbox(): InboxSettings | null {
-    return this.data.inbox
+  get inboxes(): InboxSettings[] {
+    return this.data.inboxes
   }
-  set inbox(inbox: InboxSettings | null) {
-    this.data.inbox = inbox
+  set inboxes(inboxes: InboxSettings[]) {
+    this.data.inboxes = inboxes
     this.save()
   }
 

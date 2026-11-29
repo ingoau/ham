@@ -1,6 +1,6 @@
 // Pure helpers for reading Hack Club Auth emails out of a linked inbox.
 
-import type { FoundAddress, MailSource } from '@shared/types'
+import type { FoundAddress, InboxProvider, MailSource } from '@shared/types'
 
 export const HCA_SENDER = 'auth@hackclub.com'
 
@@ -128,4 +128,13 @@ export function parseHostPort(input: string): { host: string; port: number } | n
   const port = m[2] ? Number(m[2]) : 993
   if (port < 1 || port > 65535) return null
   return { host: m[1].toLowerCase(), port }
+}
+
+/** The provider an IMAP server belongs to, for inboxes linked before HAM stored one. */
+export function providerForHost(host: string): InboxProvider {
+  const h = host.trim().toLowerCase().replace(/:\d+$/, '')
+  if (h === 'imap.gmail.com' || h === 'imap.googlemail.com') return 'gmail'
+  if (h === 'imap.mail.me.com') return 'icloud'
+  if (h === 'imap.fastmail.com') return 'fastmail'
+  return 'other'
 }

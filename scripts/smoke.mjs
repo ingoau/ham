@@ -47,7 +47,7 @@ try {
   // The name column is the best name: Slack display name over the Hack Club name.
   if (!(await names()).includes('fiona-leads')) throw new Error(`best name not shown: ${(await names()).join()}`)
   await page.getByRole('button', { name: 'Columns' }).click()
-  await page.locator('.columns-menu .col-check', { hasText: /^First name$/ }).locator('input').check()
+  await page.locator('.columns-menu').getByRole('checkbox', { name: 'First name', exact: true }).click()
   await page.keyboard.press('Escape')
   await page.getByRole('columnheader', { name: 'First name' }).waitFor({ timeout: 5_000 })
   if (!(await row('fiona-leads').locator('[id$="-f_first"]').textContent()).includes('Fiona')) throw new Error('first name column empty')
@@ -93,14 +93,27 @@ try {
   await page.locator('#imap-pass').fill('app-password')
   await page.getByRole('button', { name: 'Link inbox' }).click()
   await page.getByRole('button', { name: 'Unlink' }).waitFor({ timeout: 10_000 })
+  // A second inbox: the form collapsed to Add another inbox; each Unlink is then named for its address.
+  await page.getByRole('button', { name: 'Add another inbox' }).click()
+  await page.locator('#imap-email').fill('me2@example.com')
+  await page.locator('#imap-pass').fill('app-password')
+  await page.getByRole('button', { name: 'Link inbox' }).click()
+  await page.getByRole('button', { name: 'Unlink me2@example.com' }).waitFor({ timeout: 10_000 })
+  await page.getByRole('button', { name: 'Unlink me@example.com' }).waitFor()
   await page.keyboard.press('Escape')
-  step('links an inbox')
+  step('links two inboxes')
 
-  // Find in inbox: Slack-only addresses are checked against HCA.
+  // Find in inbox: pick the inboxes, then Slack-only addresses are checked against HCA.
   await page.locator('.search-button').click()
   await page.locator('.cmdk-input').fill('find accounts in my inbox')
   await page.keyboard.press('Enter')
+  const pickBoxes = page.locator('.inbox-pick [role="checkbox"][aria-checked="true"]')
+  await pickBoxes.nth(1).waitFor({ timeout: 10_000 })
+  await page.getByRole('button', { name: 'Search 2 inboxes' }).click()
   const item = (email) => page.locator('.found-item', { hasText: email })
+  // Only the second inbox has this one; one both have is listed once.
+  await item('me2+hc@example.com').waitFor({ timeout: 10_000 })
+  if ((await item('2fa.robotics@example.com').count()) !== 1) throw new Error('an address in both inboxes was listed twice')
   await item('no.account@example.com').waitFor({ timeout: 10_000 })
   if ((await item('no.account@example.com').getAttribute('aria-checked')) !== 'false') throw new Error('no-account address was ticked')
   await item('no.account@example.com').getByText('No Hack Club account').waitFor()
@@ -108,7 +121,7 @@ try {
   await item('orpheus.slack@example.com').locator('.found-source', { hasText: /^Slack$/ }).waitFor()
   await item('fiona.leads@example.org').locator('.found-source', { hasText: 'Hack Club Auth · Slack' }).waitFor()
   await page.keyboard.press('Escape')
-  step('finds Hack Club Auth and Slack addresses in the inbox')
+  step('finds Hack Club Auth and Slack addresses across both inboxes')
 
   await page.getByRole('button', { name: 'Add account' }).click()
   await page.getByRole('tab', { name: 'Paste a list' }).click()
@@ -318,9 +331,9 @@ try {
   await row('Sam main').waitFor({ timeout: 5_000 })
   step('sets a local name and shows it as the best name')
 
-  // Sort and group: group by status; save it as a view, then switch views.
-  await page.getByRole('button', { name: 'Sort and group' }).click()
-  await page.locator('#view-group').selectOption('status')
+  // Group by status (in the Filter menu); save it as a view, then switch views.
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await page.getByRole('radio', { name: 'Status' }).click()
   await page.keyboard.press('Escape')
   await page.locator('.group-header', { hasText: 'Signed out' }).waitFor()
   await page.locator('.view-button').click()

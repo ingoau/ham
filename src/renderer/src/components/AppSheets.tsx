@@ -48,6 +48,7 @@ export function AppSheets({ latch, app, inboxOn, onSheet, onAddEmails, onCreateG
           mode={sheet.mode}
           accounts={app.accounts}
           inboxOn={inboxOn}
+          inboxes={app.inboxes}
           onMode={(mode) => onSheet({ kind: 'add', mode })}
           onClose={close}
           onAdd={onAddEmails}

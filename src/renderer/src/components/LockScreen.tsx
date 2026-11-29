@@ -263,7 +263,7 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
               Reset the app lock?
             </h1>
             <p id="reset-body" className="lf-confirm-body">
-              Every account signs out and the linked inbox is unlinked. Your account list, names, groups and tags stay.
+              Every account signs out and every linked inbox is unlinked. Your account list, names, groups and tags stay.
             </p>
             <div className="lf-confirm-actions">
               <button type="button" className="lf-btn" autoFocus disabled={resetting} onClick={() => setForgot(false)}>

@@ -1,8 +1,8 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Info, Inbox, Keyboard, Lock, MessageSquare, SlidersHorizontal, SunMoon, X, type LucideIcon } from 'lucide-react'
+import { Info, Inbox, Keyboard, Lock, MessageSquare, Plus, SlidersHorizontal, SunMoon, X, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import type { AppState, Density, PanelSide, Theme, ViewSettings } from '@shared/types'
+import type { AppState, Density, InboxProvider, LinkedInbox, PanelSide, Theme, ViewSettings } from '@shared/types'
 import { SHORTCUTS, keyLabel } from '../shortcuts'
 import { AppLockSettings, Switch } from './AppLockSettings'
 import '../settings.css'
@@ -33,7 +33,7 @@ export const PANELS: { id: PanelSide; label: string }[] = [
   { id: 'bottom', label: 'Bottom' }
 ]
 
-const PROVIDERS = [
+const PROVIDERS: { id: InboxProvider; name: string; host: string; note: string }[] = [
   { id: 'gmail', name: 'Gmail', host: 'imap.gmail.com:993', note: 'Needs 2-Step Verification and an app password.' },
   { id: 'icloud', name: 'iCloud', host: 'imap.mail.me.com:993', note: 'Make an app-specific password at account.apple.com.' },
   { id: 'fastmail', name: 'Fastmail', host: 'imap.fastmail.com:993', note: 'Make an app password in Fastmail Settings › Privacy & Security.' },
@@ -132,6 +132,27 @@ function ThemeTiles({ theme }: { theme: Theme }) {
   )
 }
 
+/** One linked inbox: its status and Unlink (named for the address once there are several). */
+function InboxRow({ inbox: i, only }: { inbox: LinkedInbox; only: boolean }) {
+  return (
+    <li className="st-row">
+      <span className={`st-dot st-dot-${i.state}`} aria-hidden />
+      <span className="st-row-label st-linked">
+        <strong>{i.email}</strong>
+        <span className="st-sub">{i.state === 'connected' ? i.host : i.state === 'connecting' ? 'Connecting…' : i.error}</span>
+      </span>
+      <button
+        type="button"
+        className="st-btn"
+        aria-label={only ? undefined : `Unlink ${i.email}`}
+        onClick={() => void window.ham.inbox.unlink(i.id).then(() => toast('Inbox unlinked'))}
+      >
+        Unlink
+      </button>
+    </li>
+  )
+}
+
 interface Props {
   open?: boolean
   app: AppState
@@ -151,16 +172,17 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
     setSeen(request)
     setSection(initial)
   }
-  const [provider, setProvider] = useState<string | null>(PROVIDERS[0].id)
+  const [provider, setProvider] = useState<InboxProvider>(PROVIDERS[0].id)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [host, setHost] = useState(PROVIDERS[0].host)
   const [linking, setLinking] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** The form for another inbox is open (it always is with none linked). */
+  const [adding, setAdding] = useState(false)
   const [checking, setChecking] = useState(false)
   const navRefs = useRef<Partial<Record<SettingsSection, HTMLButtonElement | null>>>({})
-  const inbox = app.inbox
-  const linked = inbox.state !== 'off'
+  const inboxes = app.inboxes
   const prov = PROVIDERS.find((p) => p.id === provider)
   const mac = app.info.platform === 'darwin'
   const view = app.view
@@ -171,9 +193,11 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
     setLinking(true)
     setError(null)
     try {
-      const r = await window.ham.inbox.link({ email, password, host })
+      const r = await window.ham.inbox.link({ email, password, host, provider })
       if (r.ok) {
+        setEmail('')
         setPassword('')
+        setAdding(false)
         toast.success('Inbox linked')
       } else setError(r.message)
     } finally {
@@ -232,56 +256,78 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
           </div>
         )
       case 'inbox':
-        return linked ? (
-          <div className="st-group">
-            <div className="st-row">
-              <span className={`st-dot st-dot-${inbox.state}`} aria-hidden />
-              <span className="st-row-label st-linked">
-                <strong>{inbox.email}</strong>
-                <span className="st-sub">{inbox.state === 'connected' ? inbox.host : inbox.state === 'connecting' ? 'Connecting…' : inbox.error}</span>
-              </span>
-              <button type="button" className="st-btn" onClick={() => void window.ham.inbox.unlink().then(() => toast('Inbox unlinked'))}>
-                Unlink
-              </button>
-            </div>
-          </div>
-        ) : (
-          <form className="st-form st-narrow" onSubmit={link}>
-            <div className="st-stack-tight">
-              <Segmented
-                label="Provider"
-                value={provider ?? ''}
-                options={PROVIDERS.map((p) => ({ id: p.id, label: p.name }))}
-                onChange={(id) => {
-                  setProvider(id)
-                  setHost(PROVIDERS.find((p) => p.id === id)?.host ?? '')
-                }}
-              />
-              {prov && <span className="st-sub">{prov.note}</span>}
-            </div>
-            <div className="st-field">
-              <label htmlFor="imap-email">Email address</label>
-              <input id="imap-email" className="st-input" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
-            </div>
-            <div className="st-field">
-              <label htmlFor="imap-pass">App password</label>
-              <input id="imap-pass" className="st-input" type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
-            </div>
-            <div className="st-field">
-              <label htmlFor="imap-host">IMAP server</label>
-              <input id="imap-host" className="st-input" value={host} placeholder="imap.example.com:993" onChange={(e) => setHost(e.target.value)} />
-            </div>
-            {error && (
-              <p className="st-error" role="alert">
-                {error}
-              </p>
+        return (
+          <div className="st-stack">
+            {inboxes.length > 0 && (
+              <ul className="st-group" aria-label="Linked inboxes">
+                {inboxes.map((i) => (
+                  <InboxRow key={i.id} inbox={i} only={inboxes.length === 1} />
+                ))}
+              </ul>
             )}
-            <div>
-              <button type="submit" className="st-btn st-btn-primary" disabled={!canLink}>
-                {linking ? 'Connecting…' : 'Link inbox'}
-              </button>
-            </div>
-          </form>
+            {inboxes.length > 0 && !adding ? (
+              <div>
+                <button type="button" className="st-btn" onClick={() => setAdding(true)}>
+                  <Plus size={13} aria-hidden />
+                  Add another inbox
+                </button>
+              </div>
+            ) : (
+              <form className="st-form st-narrow" onSubmit={link} aria-labelledby={inboxes.length > 0 ? 'st-add-inbox' : undefined}>
+                {inboxes.length > 0 && (
+                  <h3 className="st-caption" id="st-add-inbox">
+                    Add inbox
+                  </h3>
+                )}
+                <div className="st-stack-tight">
+                  <Segmented
+                    label="Provider"
+                    value={provider}
+                    options={PROVIDERS.map((p) => ({ id: p.id, label: p.name }))}
+                    onChange={(id) => {
+                      setProvider(id)
+                      setHost(PROVIDERS.find((p) => p.id === id)?.host ?? '')
+                    }}
+                  />
+                  {prov && <span className="st-sub">{prov.note}</span>}
+                </div>
+                <div className="st-field">
+                  <label htmlFor="imap-email">Email address</label>
+                  <input id="imap-email" className="st-input" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
+                </div>
+                <div className="st-field">
+                  <label htmlFor="imap-pass">App password</label>
+                  <input id="imap-pass" className="st-input" type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
+                </div>
+                <div className="st-field">
+                  <label htmlFor="imap-host">IMAP server</label>
+                  <input id="imap-host" className="st-input" value={host} placeholder="imap.example.com:993" onChange={(e) => setHost(e.target.value)} />
+                </div>
+                {error && (
+                  <p className="st-error" role="alert">
+                    {error}
+                  </p>
+                )}
+                <div className="st-actions">
+                  <button type="submit" className="st-btn st-btn-primary" disabled={!canLink}>
+                    {linking ? 'Connecting…' : 'Link inbox'}
+                  </button>
+                  {inboxes.length > 0 && (
+                    <button
+                      type="button"
+                      className="st-btn"
+                      onClick={() => {
+                        setAdding(false)
+                        setError(null)
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
+          </div>
         )
       case 'lock':
         return <AppLockSettings lock={app.lock} mac={mac} />

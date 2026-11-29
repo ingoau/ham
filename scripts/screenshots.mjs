@@ -90,7 +90,7 @@ const open = (page, text) => row(page, text).locator('.kind-name .name').first()
   await row(page, '2fa.two@example.com').locator('.badge', { hasText: '2FA' }).waitFor({ timeout: 15_000 })
   await toastsGone(page)
   await page.getByRole('button', { name: 'Columns' }).click()
-  for (const label of ['First name', 'Last name', 'Tags']) await page.locator('.columns-menu .col-check', { hasText: new RegExp(`^${label}$`) }).locator('input').check()
+  for (const label of ['First name', 'Last name', 'Tags']) await page.locator('.columns-menu').getByRole('checkbox', { name: label, exact: true }).click()
   await page.keyboard.press('Escape')
 
   await open(page, 'fiona@example.com')
