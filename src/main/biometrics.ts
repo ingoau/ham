@@ -60,9 +60,24 @@ function windowsHello(window: () => BrowserWindow | null): Biometrics | null {
   }
 }
 
+/**
+ * One prompt at a time: a second ask while one is open shares its answer. (A
+ * second Windows Hello request would fail as busy, and each open one holds a
+ * libuv worker thread until it's answered.)
+ */
+export function oneAtATime(bio: Biometrics): Biometrics {
+  let open: Promise<boolean> | null = null
+  return {
+    ...bio,
+    verify: (reason) => {
+      open ??= bio.verify(reason).finally(() => (open = null))
+      return open
+    }
+  }
+}
+
 /** This platform's system unlock, or null where HAM has none (Linux, or Windows without the add-on). */
 export function systemBiometrics(window: () => BrowserWindow | null): Biometrics | null {
-  if (process.platform === 'darwin') return touchId()
-  if (process.platform === 'win32') return windowsHello(window)
-  return null
+  const bio = process.platform === 'darwin' ? touchId() : process.platform === 'win32' ? windowsHello(window) : null
+  return bio && oneAtATime(bio)
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Fingerprint, LockKeyhole } from 'lucide-react'
 import type { BiometryKind, LockStatus } from '@shared/types'
+import { forgetAvatars } from './Avatar'
 
 export const biometryName = (kind: BiometryKind) => (kind === 'touch-id' ? 'Touch ID' : 'Windows Hello')
 
@@ -8,6 +9,8 @@ export const biometryName = (kind: BiometryKind) => (kind === 'touch-id' ? 'Touc
 function useNow(until: number | null): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
+    // A new deadline may already be past the last tick.
+    setNow(Date.now())
     if (until === null || until <= Date.now()) return
     const t = setInterval(() => {
       setNow(Date.now())
@@ -37,6 +40,8 @@ export function LockGate({ children }: { children: ReactNode }) {
     const take = (s: LockStatus) => {
       setStatus(s)
       if (!s.locked) setWasUnlocked(true)
+      // Profile pictures are cached for the session: drop them with the rest.
+      else forgetAvatars()
     }
     // An event that comes before the answer is newer than it.
     let evented = false
@@ -64,6 +69,7 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
   const [busy, setBusy] = useState(false)
   const [forgot, setForgot] = useState(false)
   const [resetting, setResetting] = useState(false)
+  const [asking, setAsking] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const now = useNow(status.retryAt)
   const wait = status.retryAt !== null && status.retryAt > now ? status.retryAt - now : 0
@@ -71,19 +77,40 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
 
   const unlockBiometric = async () => {
     setError(null)
-    const r = await window.ham.lock.unlockBiometric()
-    if (!r.ok && r.message) setError(r.message)
-    if (!r.ok) inputRef.current?.focus()
+    setAsking(true)
+    try {
+      const r = await window.ham.lock.unlockBiometric()
+      if (!r.ok && r.message) setError(r.message)
+      if (!r.ok) inputRef.current?.focus()
+    } catch {
+      // HAM unlocked some other way meanwhile, or the window is going.
+    } finally {
+      setAsking(false)
+    }
   }
 
+  // When HAM opens locked, ask once by itself, as soon as the system unlock is
+  // known to be on (that check is async) and the window has focus.
   const prompted = useRef(false)
   useEffect(() => {
-    if (!autoPrompt || !bio || prompted.current || !document.hasFocus()) return
-    prompted.current = true
-    void unlockBiometric()
-    // Once, when the lock screen first shows.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    if (!autoPrompt || !bio || prompted.current) return
+    const ask = () => {
+      if (prompted.current) return
+      prompted.current = true
+      void unlockBiometric()
+    }
+    if (document.hasFocus()) return ask()
+    window.addEventListener('focus', ask, { once: true })
+    return () => window.removeEventListener('focus', ask)
+  }, [autoPrompt, bio])
+
+  // The field is disabled while waiting: give it focus back when the wait ends.
+  const waiting = wait > 0
+  const wasWaiting = useRef(waiting)
+  useEffect(() => {
+    if (wasWaiting.current && !waiting) inputRef.current?.focus()
+    wasWaiting.current = waiting
+  }, [waiting])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -93,10 +120,13 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
     try {
       const r = await window.ham.lock.unlock(password)
       if (!r.ok) {
-        setError(r.message)
+        // A wait shows its own countdown, which shouldn't come back as an error when it ends.
+        setError(r.retryAt ? null : r.message)
         setPassword('')
         inputRef.current?.focus()
       }
+    } catch {
+      setError('Couldn’t unlock. Try again.')
     } finally {
       setBusy(false)
     }
@@ -119,13 +149,21 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
       <div className="lock-drag" aria-hidden />
       <span className="brand lock-brand">HAM</span>
       {forgot ? (
-        <div className="lock-panel" role="alertdialog" aria-labelledby="reset-title" aria-describedby="reset-body">
+        <div
+          className="lock-panel"
+          role="alertdialog"
+          aria-labelledby="reset-title"
+          aria-describedby="reset-body"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !resetting) setForgot(false)
+          }}
+        >
           <h1 id="reset-title">Reset the app lock?</h1>
           <p id="reset-body" className="lead">
             Every account signs out and the linked inbox is unlinked. Your account list, names, groups and tags stay.
           </p>
           <div className="form-actions">
-            <button className="btn" disabled={resetting} onClick={() => setForgot(false)}>
+            <button className="btn" autoFocus disabled={resetting} onClick={() => setForgot(false)}>
               Cancel
             </button>
             <button className="btn btn-danger" disabled={resetting} onClick={() => void reset()}>
@@ -154,8 +192,8 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
             />
           </div>
           {wait > 0 ? (
-            <p className="error-text" role="alert">
-              Too many tries. Try again in {clock(wait)}.
+            <p className="error-text">
+              <span role="alert">Too many tries.</span> Try again in <span role="timer">{clock(wait)}</span>.
             </p>
           ) : (
             error && (
@@ -168,7 +206,7 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
             {busy ? 'Unlocking…' : 'Unlock'}
           </button>
           {bio && (
-            <button type="button" className="btn" onClick={() => void unlockBiometric()}>
+            <button type="button" className="btn" disabled={asking} onClick={() => void unlockBiometric()}>
               <Fingerprint size={16} aria-hidden />
               Unlock with {bio}
             </button>

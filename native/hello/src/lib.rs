@@ -19,7 +19,7 @@ impl Task for Availability {
     type JsValue = bool;
 
     fn compute(&mut self) -> Result<bool> {
-        imp::available().map_err(to_napi)
+        guarded(imp::available).map_err(to_napi)
     }
 
     fn resolve(&mut self, _env: Env, output: bool) -> Result<bool> {
@@ -37,7 +37,8 @@ impl Task for Verify {
     type JsValue = String;
 
     fn compute(&mut self) -> Result<String> {
-        imp::verify(self.hwnd, &self.message)
+        let (hwnd, message) = (self.hwnd, self.message.clone());
+        guarded(move || imp::verify(hwnd, &message))
             .map(str::to_owned)
             .map_err(to_napi)
     }
@@ -45,6 +46,15 @@ impl Task for Verify {
     fn resolve(&mut self, _env: Env, output: String) -> Result<String> {
         Ok(output)
     }
+}
+
+/// napi-rs runs `compute` on a libuv thread without catching panics, and a panic
+/// crossing that boundary would abort Electron's main process: turn it into an error.
+fn guarded<T>(
+    f: impl FnOnce() -> std::result::Result<T, String>,
+) -> std::result::Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err("The Windows Hello add-on failed".to_owned()))
 }
 
 fn to_napi(message: String) -> Error {
@@ -77,7 +87,11 @@ pub fn verify(hwnd: Buffer, message: String) -> Result<AsyncTask<Verify>> {
 
 #[cfg(windows)]
 mod imp {
-    use windows::core::{factory, HSTRING};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+    use windows::core::{factory, w, HSTRING};
     use windows::Security::Credentials::UI::{
         UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
     };
@@ -85,6 +99,25 @@ mod imp {
     use windows::Win32::System::WinRT::{
         IUserConsentVerifierInterop, RoInitialize, RO_INIT_MULTITHREADED,
     };
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow};
+
+    /// The Windows Hello prompt often opens behind HAM or without focus. Bring
+    /// it forward once it appears (as Bitwarden does), for up to a few seconds.
+    fn raise_prompt(done: Arc<AtomicBool>) {
+        thread::spawn(move || {
+            let start = Instant::now();
+            while !done.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(5) {
+                if let Ok(prompt) = unsafe { FindWindowW(w!("Credential Dialog Xaml Host"), None) }
+                {
+                    if !prompt.is_invalid() {
+                        let _ = unsafe { SetForegroundWindow(prompt) };
+                        return;
+                    }
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+    }
     use windows_future::IAsyncOperation;
 
     /// WinRT calls need the thread in an apartment. libuv's pool threads may not
@@ -109,7 +142,11 @@ mod imp {
             interop.RequestVerificationForWindowAsync(HWND(hwnd as *mut _), &HSTRING::from(message))
         }
         .map_err(|e| e.message())?;
-        let result = op.join().map_err(|e| e.message())?;
+        let done = Arc::new(AtomicBool::new(false));
+        raise_prompt(done.clone());
+        let result = op.join();
+        done.store(true, Ordering::Relaxed);
+        let result = result.map_err(|e| e.message())?;
         Ok(match result {
             UserConsentVerificationResult::Verified => "verified",
             UserConsentVerificationResult::Canceled => "canceled",

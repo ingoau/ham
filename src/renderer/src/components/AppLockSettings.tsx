@@ -20,7 +20,21 @@ function IdleSelect({ value, onChange }: { value: number; onChange(minutes: numb
   )
 }
 
-function PasswordField({ id, label, value, onChange, autoFocus, autoComplete }: { id: string; label: string; value: string; onChange(v: string): void; autoFocus?: boolean; autoComplete: string }) {
+function PasswordField({
+  id,
+  label,
+  value,
+  onChange,
+  autoFocus,
+  autoComplete
+}: {
+  id: string
+  label: string
+  value: string
+  onChange(v: string): void
+  autoFocus?: boolean
+  autoComplete: string
+}) {
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
@@ -37,6 +51,12 @@ export function AppLockSettings({ lock }: { lock: LockStatus }) {
   const [idle, setIdle] = useState(lock.idleMinutes)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [asking, setAsking] = useState(false)
+  // Typing again clears the last error from the main process.
+  const edit = (set: (v: string) => void) => (v: string) => {
+    set(v)
+    setError(null)
+  }
   const bio = lock.biometry ? biometryName(lock.biometry) : null
 
   const open = (m: Mode) => {
@@ -57,6 +77,8 @@ export function AppLockSettings({ lock }: { lock: LockStatus }) {
         open(null)
         toast.success(done)
       } else setError(r.message || null)
+    } catch {
+      setError('Something went wrong. Try again.')
     } finally {
       setBusy(false)
     }
@@ -69,8 +91,15 @@ export function AppLockSettings({ lock }: { lock: LockStatus }) {
 
   const toggleBiometrics = async () => {
     setError(null)
-    const r = await window.ham.lock.setBiometrics(!lock.biometrics)
-    if (!r.ok && r.message) setError(r.message)
+    setAsking(true)
+    try {
+      const r = await window.ham.lock.setBiometrics(!lock.biometrics)
+      if (!r.ok && r.message) setError(r.message)
+    } catch {
+      // HAM locked meanwhile.
+    } finally {
+      setAsking(false)
+    }
   }
 
   if (mode === 'enable' || mode === 'change') {
@@ -85,9 +114,9 @@ export function AppLockSettings({ lock }: { lock: LockStatus }) {
           )
         }
       >
-        {mode === 'change' && <PasswordField id="lock-current" label="Current password" value={current} onChange={setCurrent} autoFocus autoComplete="current-password" />}
-        <PasswordField id="lock-new" label={mode === 'change' ? 'New password' : 'Password'} value={next} onChange={setNext} autoFocus={mode === 'enable'} autoComplete="new-password" />
-        <PasswordField id="lock-confirm" label="Confirm password" value={confirm} onChange={setConfirm} autoComplete="new-password" />
+        {mode === 'change' && <PasswordField id="lock-current" label="Current password" value={current} onChange={edit(setCurrent)} autoFocus autoComplete="current-password" />}
+        <PasswordField id="lock-new" label={mode === 'change' ? 'New password' : 'Password'} value={next} onChange={edit(setNext)} autoFocus={mode === 'enable'} autoComplete="new-password" />
+        <PasswordField id="lock-confirm" label="Confirm password" value={confirm} onChange={edit(setConfirm)} autoComplete="new-password" />
         {mode === 'enable' && (
           <div className="field">
             <label htmlFor="lock-idle">Lock when idle</label>
@@ -114,7 +143,7 @@ export function AppLockSettings({ lock }: { lock: LockStatus }) {
   if (mode === 'disable') {
     return (
       <form className="lock-form" onSubmit={(e) => void run(e, () => window.ham.lock.disable(current), 'App lock off')}>
-        <PasswordField id="lock-current" label="Current password" value={current} onChange={setCurrent} autoFocus autoComplete="current-password" />
+        <PasswordField id="lock-current" label="Current password" value={current} onChange={edit(setCurrent)} autoFocus autoComplete="current-password" />
         {formError && (
           <p className="error-text" role="alert">
             {formError}
@@ -146,10 +175,10 @@ export function AppLockSettings({ lock }: { lock: LockStatus }) {
     <div className="lock-form">
       <div className="lock-row">
         <label htmlFor="lock-idle">Lock when idle</label>
-        <IdleSelect value={lock.idleMinutes} onChange={(m) => void window.ham.lock.setIdle(m)} />
+        <IdleSelect value={lock.idleMinutes} onChange={(m) => void window.ham.lock.setIdle(m).catch(() => {})} />
       </div>
       {bio && (
-        <button className="setting-check" role="checkbox" aria-checked={lock.biometrics} onClick={() => void toggleBiometrics()}>
+        <button className="setting-check" role="checkbox" aria-checked={lock.biometrics} disabled={asking} onClick={() => void toggleBiometrics()}>
           <span className={`checkbox${lock.biometrics ? ' on' : ''}`} aria-hidden>
             {lock.biometrics && <Check size={12} strokeWidth={3} />}
           </span>
@@ -162,7 +191,7 @@ export function AppLockSettings({ lock }: { lock: LockStatus }) {
         </p>
       )}
       <div className="lock-actions">
-        <button className="btn" onClick={() => void window.ham.lock.lock()}>
+        <button className="btn" onClick={() => void window.ham.lock.lock().catch(() => {})}>
           Lock now
         </button>
         <button className="btn" onClick={() => open('change')}>

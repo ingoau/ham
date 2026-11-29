@@ -13,6 +13,13 @@ const pictures = new Map<string, Promise<string | null>>()
 const loadedUrls = new Set<string>()
 const broken = new Set<string>()
 
+/** Forget every cached picture (HAM is locking). */
+export function forgetAvatars() {
+  pictures.clear()
+  loadedUrls.clear()
+  broken.clear()
+}
+
 let active = 0
 const waiting: (() => void)[] = []
 async function limited<T>(task: () => Promise<T>): Promise<T> {

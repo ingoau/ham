@@ -72,7 +72,8 @@ describe('the lock gate', () => {
 
   it('counts down after too many tries', async () => {
     await mount(status({ retryAt: Date.now() + 65_000 }))
-    expect(screen.getByRole('alert').textContent).toMatch(/Try again in 1:0[45]/)
+    expect(screen.getByRole('alert').textContent).toBe('Too many tries.')
+    expect(screen.getByRole('timer').textContent).toMatch(/^1:0[45]$/)
     expect((screen.getByLabelText('Password') as HTMLInputElement).disabled).toBe(true)
   })
 
@@ -85,6 +86,37 @@ describe('the lock gate', () => {
     })
     expect(api.unlockBiometric).toHaveBeenCalled()
     // A cancel says nothing.
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('asks for Touch ID by itself once, when HAM opens locked and it turns out to be on', async () => {
+    const api = await mount(status())
+    expect(api.unlockBiometric).not.toHaveBeenCalled()
+    // The main process finds out about Touch ID after the first status.
+    await act(async () => emit({ type: 'lock', status: status({ biometry: 'touch-id', biometrics: true }) }))
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(api.unlockBiometric).toHaveBeenCalledTimes(1)
+    await act(async () => emit({ type: 'lock', status: status({ biometry: 'touch-id', biometrics: true, idleMinutes: 5 }) }))
+    window.dispatchEvent(new Event('focus'))
+    expect(api.unlockBiometric).toHaveBeenCalledTimes(1)
+  })
+
+  it('doesn’t ask by itself after locking while open', async () => {
+    const api = await mount(status({ locked: false, biometry: 'touch-id', biometrics: true }))
+    await act(async () => emit({ type: 'lock', status: status({ biometry: 'touch-id', biometrics: true }) }))
+    window.dispatchEvent(new Event('focus'))
+    expect(api.unlockBiometric).not.toHaveBeenCalled()
+  })
+
+  it('doesn’t bring the wait back as an error once it ends', async () => {
+    const api = await mount(status(), { unlock: vi.fn(async () => ({ ok: false, message: 'Wrong password. Too many tries: wait, then try again.', retryAt: 1 })) })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'guess' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Unlock' }))
+    })
+    expect(api.unlock).toHaveBeenCalled()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
