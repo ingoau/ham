@@ -179,13 +179,17 @@ export function AccountGrid(props: Props) {
   // While the mouse is still dragging it out, the last settled range stands (no flicker on a shift-click).
   const liveKey = range.r1 > range.r0 ? order.slice(range.r0, range.r1 + 1).join('\n') : ''
   const rangeRowsKey = selecting ? settledKey.current : liveKey
+  const rangeOrder = useRef(orderKey)
   useEffect(() => {
-    // Rows just moved: the effect below turns the range into ticks instead.
-    if (lastOrder.current !== orderKey) return
+    // Rows just moved: the effect above has turned the range into ticks and collapses it, so these rows aren't the range's accounts.
+    if (rangeOrder.current !== orderKey) {
+      rangeOrder.current = orderKey
+      return
+    }
     settledKey.current = rangeRowsKey
     props.onRangeRows(rangeRowsKey ? rangeRowsKey.split('\n') : [])
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rangeRowsKey])
+  }, [rangeRowsKey, orderKey])
 
   // Asked to drop the selection (the × on the selection bar, a click on empty space).
   useEffect(() => {

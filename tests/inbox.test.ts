@@ -16,6 +16,9 @@ const imap = vi.hoisted(() => {
     /** Resolves connect(); replace to hold it open. */
     static connectGate: () => Promise<void> = async () => {}
     static searchGate: () => Promise<void> = async () => {}
+    /** Runs on every mailbox lock; throw to refuse a folder. */
+    static lockGate: (path: string) => Promise<void> = async () => {}
+    usable = true
     private listeners = new Map<string, (() => void)[]>()
     closed = false
     loggedOut = false
@@ -35,7 +38,8 @@ const imap = vi.hoisted(() => {
     connect() {
       return FakeImap.connectGate()
     }
-    async getMailboxLock() {
+    async getMailboxLock(path: string) {
+      await FakeImap.lockGate(path)
       return { release() {} }
     }
     async list() {
@@ -51,6 +55,7 @@ const imap = vi.hoisted(() => {
     close() {
       if (this.closed) return
       this.closed = true
+      this.usable = false
       this.emit('close')
     }
     async logout() {
@@ -103,6 +108,7 @@ beforeEach(() => {
   FakeImap.byHost = new Map()
   FakeImap.connectGate = async () => {}
   FakeImap.searchGate = async () => {}
+  FakeImap.lockGate = async () => {}
 })
 afterEach(async () => {
   for (const s of services.splice(0)) await s.stop()
@@ -178,6 +184,37 @@ describe('connection', () => {
     await vi.advanceTimersByTimeAsync(10_000)
     expect(FakeImap.all.length).toBeGreaterThan(1)
     expect(onCode).toHaveBeenCalledWith('acct-a', '123456', 'one/INBOX:1')
+  })
+})
+
+describe('remembered folders', () => {
+  const filed = { ...saved, folders: ['Hack Club', 'INBOX'] }
+
+  it('forgets a folder the server says is gone and watches INBOX', async () => {
+    FakeImap.lockGate = async (path) => {
+      if (path === 'Hack Club') throw Object.assign(new Error('Mailbox doesn’t exist'), { responseStatus: 'NO' })
+    }
+    const { store, inbox } = setup([filed])
+    await inbox.start()
+    await settle(20)
+    expect(store.inboxes[0].folders).toEqual(['INBOX'])
+    expect(inbox.status().state).toBe('connected')
+  })
+
+  it('keeps the folder when the connection drops while opening it', async () => {
+    let drop = true
+    FakeImap.lockGate = async (path) => {
+      if (path === 'Hack Club' && drop) {
+        drop = false
+        const conn = FakeImap.all.at(-1)!
+        conn.usable = false
+        throw new Error('Connection closed')
+      }
+    }
+    const { store, inbox } = setup([filed])
+    await inbox.start()
+    await settle(20)
+    expect(store.inboxes[0].folders).toEqual(['Hack Club', 'INBOX'])
   })
 })
 

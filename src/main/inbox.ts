@@ -151,7 +151,9 @@ class InboxConnection {
         await this.idleOnPrimary(client)
       } catch (err) {
         // A remembered folder that's gone (deleted or renamed): forget it and watch INBOX instead.
-        if (this.primary === 'INBOX') throw err
+        // Only when the server said no to it: a dropped connection or a timeout says nothing about the folder.
+        const refused = (err as { responseStatus?: string }).responseStatus === 'NO' && client.usable
+        if (this.primary === 'INBOX' || !refused) throw err
         debug(this.id, 'folder gone', this.primary, err)
         this.hub.saveFolders(this.id, settings.folders.filter((f) => f !== this.primary))
         this.primary = 'INBOX'
@@ -312,7 +314,11 @@ class InboxConnection {
             const key = this.key(path, msg.uid)
             // The same email in another inbox (a forwarded copy) shares its Message-ID: once used, it's used everywhere.
             const mid = msg.envelope?.messageId
-            if (mid && this.hub.used.has(`mid:${mid}`)) continue
+            if (mid && this.hub.used.has(`mid:${mid}`)) {
+              // Remembered by its own key too, so it isn't fetched again on every poll.
+              this.hub.used.add(key)
+              continue
+            }
             if (mid) this.hub.messageIds.set(key, mid)
             pathOf.set(key, path)
             mails.push({ key, code, recipients: recipientsOf(msg.envelope, msg.headers?.toString('utf8') ?? ''), receivedAt: at })
@@ -501,6 +507,7 @@ export class InboxService {
       folders: before && before.host === hp.host ? before.folders : []
     }
     await this.conns.get(settings.id)?.disconnect(true)
+    if (resets !== this.resets) return { ok: false, message: 'Linking was cancelled.' }
     this.store.inboxes = before ? this.store.inboxes.map((i) => (i.id === before.id ? settings : i)) : [...this.store.inboxes, settings]
     await this.open(settings.id)
     return { ok: true, id: settings.id }
@@ -522,6 +529,7 @@ export class InboxService {
     this.conns.clear()
     await Promise.all(conns.map((c) => c.disconnect(true)))
     this.store.inboxes = []
+    this.hub.messageIds.clear()
     this.onStatus()
   }
 
@@ -548,6 +556,7 @@ export class InboxService {
     this.hub.used.add(key)
     const mid = this.hub.messageIds.get(key)
     if (mid) this.hub.used.add(`mid:${mid}`)
+    this.hub.messageIds.delete(key)
   }
 
   // --- finding accounts ----------------------------------------------------

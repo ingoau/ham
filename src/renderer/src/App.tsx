@@ -244,6 +244,14 @@ export function App() {
   }, [viewModel.visible, picked])
 
   /** Run something that takes the profile form away (another account, the selection), asking first if it has unsaved edits. */
+  /** Drop every selected account: ticks and a cell range. */
+  const clearSelection = () => {
+    setPicked(new Set())
+    setAnchor(null)
+    setRangeRows([])
+    setCollapse((n) => n + 1)
+  }
+
   const leaveProfile = (fn: () => void) => {
     if (formRef.current?.isDirty() || slackRef.current?.isDirty()) setDiscard({ run: fn })
     else fn()
@@ -1159,12 +1167,6 @@ export function App() {
   // The selection the bulk panel works on: ticked accounts, or the rows a cell range covers.
   const selectionIds = picked.size > 0 ? picked : new Set(rangeRows)
   const pickedAccounts = accounts.filter((a) => selectionIds.has(a.id))
-  const clearSelection = () => {
-    setPicked(new Set())
-    setAnchor(null)
-    setRangeRows([])
-    setCollapse((n) => n + 1)
-  }
   const attention = accounts.filter(needsAttention).length
   const showPanel = bulkMode || !!selected
   // A drag can't outlive the panel.
@@ -1423,8 +1425,13 @@ export function App() {
             onToggleAll={() => (viewModel.order.length > 0 && viewModel.order.every((id) => picked.has(id)) ? clearSelection() : changePicked(() => setPicked(new Set(viewModel.order))))}
             onRangeToPicks={(ids) => {
               // Rows moved (a pin, a re-sort): the range's accounts stay selected, as ticks.
-              setPicked(new Set(ids))
-              setRangeRows([])
+              // A range still waiting on the discard prompt becomes ticks only if the edits are discarded.
+              const run = () => {
+                setPicked(new Set(ids))
+                setRangeRows([])
+              }
+              if (picked.size > 0 || rangeRows.length > 1) run()
+              else changePicked(run)
             }}
             onRangeRows={(ids) => {
               // Several rows replace the open account's forms with the bulk editor: ask first if they have edits.

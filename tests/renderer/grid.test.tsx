@@ -306,7 +306,34 @@ describe('selection', () => {
     expect(screen.getByText('2 accounts selected')).toBeTruthy()
     fireEvent.click(screen.getByRole('columnheader', { name: /Name/ }).querySelector('.grid-sort')!)
     expect(screen.getByText('2 accounts selected')).toBeTruthy()
-    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(2)
+    const checked = [...document.querySelectorAll('.grid-row.checked')].map((r) => r.textContent)
+    expect(checked.some((t) => t?.includes(list[0].email))).toBe(true)
+    expect(checked.some((t) => t?.includes(list[1].email))).toBe(true)
+  })
+
+  it('waits on the discard prompt before a range that moved becomes ticks', async () => {
+    const list = [acct({ lastName: 'C' }), acct({ lastName: 'A' }), acct({ lastName: 'B' })]
+    await mount(list)
+    fireEvent.mouseDown(cell(list[2], 'name'), { button: 0 })
+    act(() => void window.dispatchEvent(new MouseEvent('mouseup')))
+    fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'Edited' } })
+    pick(list[0], 'email', false, true)
+    fireEvent.mouseEnter(cell(list[1], 'email'))
+    act(() => void window.dispatchEvent(new MouseEvent('mouseup')))
+    const dialog = () => screen.queryByRole('alertdialog', { name: 'Discard unsaved changes?' })
+    expect(dialog()).toBeTruthy()
+    // A state push moves the rows (here: a new order) while the prompt is open.
+    act(() => emitEvent({ type: 'state', state: state([list[2], list[1], list[0]]) }))
+    // Still editing until the prompt is answered.
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(0)
+    expect(screen.queryByText('2 accounts selected')).toBeNull()
+    expect(screen.getAllByRole('alertdialog')).toHaveLength(1)
+    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Discard' }))
+    const checked = [...document.querySelectorAll('.grid-row.checked')].map((r) => r.textContent)
+    expect(checked).toHaveLength(2)
+    expect(checked.some((t) => t?.includes(list[0].email))).toBe(true)
+    expect(checked.some((t) => t?.includes(list[1].email))).toBe(true)
+    expect(dialog()).toBeNull()
   })
 
   it('acts on a range from the menu, and ⇧⌘A clears it', async () => {
