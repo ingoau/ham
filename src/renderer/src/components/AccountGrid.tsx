@@ -1,0 +1,922 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
+import { restrictToVerticalAxis } from '@dnd-kit/modifiers'
+import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { Check, ChevronDown, GripVertical, Lock, Pin } from 'lucide-react'
+import { checkValue } from '@shared/fields'
+import { COLUMN_WIDTH, type Account, type AccountTag, type Density, type ViewSettings } from '@shared/types'
+import { cellText, headerSorted, isDateColumn, isEditable, pendingKey, readOnlyReason, sortFor, type CellContext, type Column } from '../columns'
+import { fillDownTargets, fillTargets, inRange, moveBy, parseTsv, pasteTargets, rangeOf, rangeSize, toTsv, type CellPos, type CellRange } from '../grid'
+import { useStableCallback } from '../hooks'
+import { badgeFor, statusText, type GroupModel, type RowModel } from '../view'
+import { daysUntil } from '../util'
+import { Avatar } from './Avatar'
+import { TagDot, TagDots } from './Tags'
+import { Ticking } from './Ticking'
+import '../grid.css'
+
+/** A drop into another section: pin it, or move it into a group (null: ungrouped). */
+export type SectionMove = { id: string; pinned: true } | { id: string; pinned: false; groupId: string | null }
+
+/** Past this many rows the grid only renders what's on screen (and drag reordering is off). */
+export const VIRTUAL_AFTER = 200
+
+const ROW_HEIGHT: Record<Density, number> = { compact: 30, comfortable: 42 }
+const HEADER_HEIGHT = 28
+
+
+export interface GridEdit {
+  /** pendingKey → value, editable cells only. */
+  values: Map<string, string>
+  /** Cells in the change that can't take a value. */
+  skipped: number
+  /** "Pasted", "Filled", "Cleared", or null for one typed cell. */
+  verb: string | null
+}
+
+interface Props {
+  groups: GroupModel[]
+  /** Open rows, top to bottom (collapsed sections left out). */
+  order: string[]
+  filtering: boolean
+  draggable: boolean
+  columns: Column[]
+  view: ViewSettings
+  ctx: CellContext
+  tags: AccountTag[]
+  inboxOn: boolean
+  /** The account in the panel, if it's open. */
+  selectedId: string | null
+  picked: Set<string>
+  /** Where the cell cursor starts (the remembered account). */
+  initialRow: string | null
+  onOpen(id: string): void
+  /** The cursor moved to another account's row. */
+  onCursorRow(id: string): void
+  onTogglePanel(id: string): void
+  onTogglePick(id: string, range: boolean): void
+  onEdit(edit: GridEdit): void
+  onUndo(): void
+  onRedo(): void
+  onReadOnly(reason: string): void
+  onCopied(cells: number): void
+  onContextMenu(account: Account): void
+  onGroupMenu(group: GroupModel): void
+  onHeaderMenu(column: Column): void
+  onView(view: ViewSettings): void
+  onReorder(ids: string[], moved: SectionMove | null): void
+  empty?: ReactNode
+}
+
+type Item = { kind: 'header'; key: string; group: GroupModel } | { kind: 'row'; key: string; group: GroupModel; row: RowModel; index: number }
+
+interface Editing {
+  id: string
+  col: string
+  value: string
+  /** Opened by typing a character (caret at the end) or by Enter (all selected). */
+  typed: boolean
+}
+
+const sectionId = (g: GroupModel) => `section:${g.key || 'rest'}`
+export const cellId = (accountId: string, colId: string) => `cell-${accountId}-${colId.replace(/[^\w-]/g, '_')}`
+
+export function AccountGrid(props: Props) {
+  const { groups, order, columns, view, ctx, tags, inboxOn, selectedId, picked, filtering } = props
+  const rowH = ROW_HEIGHT[view.density]
+  const accountsById = useMemo(() => {
+    const m = new Map<string, Account>()
+    for (const g of groups) for (const r of g.rows) m.set(r.account.id, r.account)
+    return m
+  }, [groups])
+  const rowIndex = useMemo(() => new Map(order.map((id, i) => [id, i])), [order])
+  const colIndex = useMemo(() => new Map(columns.map((c, i) => [c.id, i])), [columns])
+
+  // The cursor and the selection's other corner, by account and column id so they survive re-sorts.
+  const start = props.initialRow && rowIndex.has(props.initialRow) ? props.initialRow : (order[0] ?? null)
+  const [cursor, setCursor] = useState<{ id: string | null; col: string }>({ id: start, col: 'name' })
+  const [anchor, setAnchor] = useState<{ id: string | null; col: string }>({ id: start, col: 'name' })
+  const [editing, setEditing] = useState<Editing | null>(null)
+  const [fillTo, setFillTo] = useState<number | null>(null)
+  // A column being resized, before the width is saved.
+  const [resizing, setResizing] = useState<{ id: string; width: number } | null>(null)
+  const dragSelect = useRef(false)
+  const [dragging, setDragging] = useState(false)
+  const sinkRef = useRef<HTMLTextAreaElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  const pos = (p: { id: string | null; col: string }): CellPos => ({
+    row: p.id !== null && rowIndex.has(p.id) ? rowIndex.get(p.id)! : 0,
+    col: colIndex.get(p.col) ?? 0
+  })
+  const cur = pos(cursor)
+  // A corner whose row went away (filtered, collapsed) doesn't stretch the selection to the top.
+  const anchorPos = anchor.id !== null && rowIndex.has(anchor.id) ? pos(anchor) : cur
+  const range = rangeOf(cur, anchorPos)
+  const hasRows = order.length > 0
+  const at = (p: CellPos) => ({ id: order[p.row] ?? null, col: columns[p.col]?.id ?? 'name' })
+
+  // The open account follows the cursor's row (not where the cursor starts out, which may be a stand-in).
+  const firstCursor = useRef(cursor.id)
+  useEffect(() => {
+    if (cursor.id === firstCursor.current) return
+    firstCursor.current = null
+    if (cursor.id && rowIndex.has(cursor.id)) props.onCursorRow(cursor.id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cursor.id])
+
+  // Opening an account elsewhere (the palette, ⌘1) moves the cursor to it and scrolls it into view.
+  useEffect(() => {
+    if (selectedId && selectedId !== cursor.id && rowIndex.has(selectedId)) {
+      const p = { id: selectedId, col: cursor.col }
+      setCursor(p)
+      setAnchor(p)
+      requestAnimationFrame(() => reveal(pos(p)))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId])
+
+  // When rows move (a re-sort, an account changing status), a selected range would cover other accounts: shrink it to the cursor.
+  const orderKey = order.join('\n')
+  const lastOrder = useRef(orderKey)
+  useEffect(() => {
+    if (lastOrder.current === orderKey) return
+    lastOrder.current = orderKey
+    setAnchor((an) => (an.id === cursor.id && an.col === cursor.col ? an : cursor))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderKey])
+
+  const focusSink = () => sinkRef.current?.focus({ preventScroll: true })
+
+  // The row being edited left the grid (filtered out, signed out): keep what was typed as an edit.
+  useEffect(() => {
+    if (!editing || rowIndex.has(editing.id)) return
+    const col = columns.find((c) => c.id === editing.col)
+    if (col?.field) props.onEdit({ values: new Map([[pendingKey(editing.id, col.field.id), editing.value]]), skipped: 0, verb: null })
+    setEditing(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, rowIndex])
+
+  // ---------- rows: plain, or virtual past VIRTUAL_AFTER ----------
+  const items = useMemo(() => {
+    const out: Item[] = []
+    for (const g of groups) {
+      if (g.rows.length === 0 && !dragging && (!g.groupId || filtering)) continue
+      if (g.name !== '') out.push({ kind: 'header', key: sectionId(g), group: g })
+      if (!g.open) continue
+      for (const row of g.rows) out.push({ kind: 'row', key: row.account.id, group: g, row, index: rowIndex.get(row.account.id) ?? -1 })
+    }
+    return out
+  }, [groups, rowIndex, filtering, dragging])
+  const virtual = order.length > VIRTUAL_AFTER
+  const draggable = props.draggable && !virtual
+  const virtualizer = useVirtualizer({
+    enabled: virtual,
+    count: virtual ? items.length : 0,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (i) => (items[i].kind === 'header' ? HEADER_HEIGHT : rowH),
+    getItemKey: (i) => items[i].key,
+    overscan: 12,
+    paddingStart: HEADER_HEIGHT,
+    initialRect: { width: 0, height: 800 }
+  })
+  const itemIndex = useMemo(() => new Map(items.map((it, i) => [it.key, i])), [items])
+
+  /** Bring a cell into view (scrolling a long list to it first). */
+  const reveal = (p: CellPos) => {
+    const id = order[p.row]
+    const col = columns[p.col]
+    if (!id || !col) return
+    const el = document.getElementById(cellId(id, col.id))
+    if (el) return el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    if (virtual) {
+      const i = itemIndex.get(id)
+      if (i !== undefined) virtualizer.scrollToIndex(i, { align: 'auto' })
+    }
+  }
+
+  const go = (p: CellPos, extend: boolean) => {
+    const next = at(p)
+    setCursor(next)
+    if (!extend) setAnchor(next)
+    reveal(p)
+  }
+
+  // ---------- editing ----------
+  const startEdit = (p: CellPos, typed?: string) => {
+    const id = order[p.row]
+    const col = columns[p.col]
+    const a = id ? accountsById.get(id) : undefined
+    if (!a || !col) return
+    if (col.kind === 'name') return props.onOpen(a.id)
+    const why = readOnlyReason(a, col)
+    if (why) return props.onReadOnly(why)
+    const next = { id: a.id, col: col.id }
+    setCursor(next)
+    setAnchor(next)
+    setEditing({ id: a.id, col: col.id, value: typed ?? cellText(a, col, ctx), typed: typed !== undefined })
+  }
+
+  // Focusing the grid again blurs the editor, which would commit it a second time (or commit a cancelled edit).
+  const closing = useRef(false)
+  const closeEditor = (refocus = true) => {
+    closing.current = true
+    setEditing(null)
+    if (refocus) focusSink()
+    closing.current = false
+  }
+
+  /** Save the editor's value as an edit. From a blur, focus stays wherever it went. */
+  const commitEdit = (e: Editing, move?: [number, number], refocus = true) => {
+    if (closing.current) return
+    const a = accountsById.get(e.id)
+    const col = columns.find((c) => c.id === e.col)
+    if (a && col?.field && e.value !== cellText(a, col, ctx)) props.onEdit({ values: new Map([[pendingKey(a.id, col.field.id), e.value]]), skipped: 0, verb: null })
+    if (move) go(moveBy(pos({ id: e.id, col: e.col }), move[0], move[1], order.length, columns.length), false)
+    closeEditor(refocus)
+  }
+
+  // ---------- writing several cells ----------
+  const write = (targets: { row: number; col: number; value: string }[], verb: string) => {
+    const values = new Map<string, string>()
+    let skipped = 0
+    for (const t of targets) {
+      const a = accountsById.get(order[t.row])
+      const col = columns[t.col]
+      if (!a || !col) continue
+      if (col.field && isEditable(a, col)) values.set(pendingKey(a.id, col.field.id), t.value)
+      else skipped++
+    }
+    if (values.size === 0) return props.onReadOnly(skipped === 1 ? (readOnlyReason(accountsById.get(order[targets[0]?.row])!, columns[targets[0]?.col]) ?? 'Read-only') : 'Those cells are read-only')
+    props.onEdit({ values, skipped, verb })
+  }
+
+  const textAt = (row: number, col: number) => {
+    const a = accountsById.get(order[row])
+    return a && columns[col] ? cellText(a, columns[col], ctx) : ''
+  }
+
+  const rangeCells = (r: CellRange) => {
+    const out: { row: number; col: number; value: string }[] = []
+    for (let row = r.r0; row <= r.r1; row++) for (let col = r.c0; col <= r.c1; col++) out.push({ row, col, value: '' })
+    return out
+  }
+
+  const copyText = (r: CellRange) => {
+    const rows: string[][] = []
+    for (let row = r.r0; row <= r.r1; row++) {
+      const line: string[] = []
+      for (let col = r.c0; col <= r.c1; col++) line.push(textAt(row, col))
+      rows.push(line)
+    }
+    return toTsv(rows)
+  }
+
+  const fillFrom = (targets: { row: number; col: number; from: number }[], verb: string) =>
+    write(
+      targets.map((t) => ({ row: t.row, col: t.col, value: textAt(t.from, t.col) })),
+      verb
+    )
+
+  // ---------- keyboard (the hidden textarea holds focus while the grid is in use) ----------
+  const onKey = useStableCallback((e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!hasRows || editing) return
+    const mod = e.metaKey || e.ctrlKey
+    const k = e.key
+    if (mod && !e.altKey && k.toLowerCase() === 'z') {
+      e.preventDefault()
+      return e.shiftKey ? props.onRedo() : props.onUndo()
+    }
+    if (mod && !e.altKey && k.toLowerCase() === 'y') {
+      e.preventDefault()
+      return props.onRedo()
+    }
+    if (mod && !e.altKey && !e.shiftKey && k.toLowerCase() === 'd') {
+      e.preventDefault()
+      if (range.r1 > range.r0) fillFrom(fillDownTargets(range), 'Filled')
+      return
+    }
+    if (mod || e.altKey) return // menu shortcuts, copy and paste
+    switch (k) {
+      case 'ArrowUp':
+      case 'ArrowDown':
+      case 'ArrowLeft':
+      case 'ArrowRight': {
+        e.preventDefault()
+        const [dr, dc] = k === 'ArrowUp' ? [-1, 0] : k === 'ArrowDown' ? [1, 0] : k === 'ArrowLeft' ? [0, -1] : [0, 1]
+        return go(moveBy(cur, dr, dc, order.length, columns.length), e.shiftKey)
+      }
+      case 'Tab':
+        e.preventDefault()
+        return go(moveBy(cur, 0, e.shiftKey ? -1 : 1, order.length, columns.length), false)
+      case 'Enter':
+      case 'F2':
+        e.preventDefault()
+        if (e.shiftKey) return go(moveBy(cur, -1, 0, order.length, columns.length), false)
+        return startEdit(cur)
+      case ' ':
+        e.preventDefault()
+        if (!order[cur.row]) return
+        // Shift+Space selects the row (for bulk edits); Space shows it in the panel.
+        if (e.shiftKey) props.onTogglePick(order[cur.row], false)
+        else props.onTogglePanel(order[cur.row])
+        return
+      case 'Escape':
+        if (rangeSize(range) > 1) {
+          e.preventDefault()
+          setAnchor(cursor)
+        }
+        return
+      case 'Backspace':
+      case 'Delete':
+        e.preventDefault()
+        return write(rangeCells(range), 'Cleared')
+    }
+    if (k.length === 1) {
+      e.preventDefault()
+      startEdit(cur, k)
+    }
+  })
+
+  const onCopy = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!hasRows) return
+    e.preventDefault()
+    e.clipboardData.setData('text/plain', copyText(range))
+    props.onCopied(rangeSize(range))
+  }
+  const onCut = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    onCopy(e)
+    write(rangeCells(range), 'Cut')
+  }
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!hasRows) return
+    e.preventDefault()
+    const text = e.clipboardData.getData('text/plain')
+    if (!text) return
+    const targets = pasteTargets(parseTsv(text), range, order.length, columns.length)
+    write(targets, 'Pasted')
+    const last = targets[targets.length - 1]
+    if (last && targets.length > 1) {
+      setAnchor(at({ row: range.r0, col: range.c0 }))
+      setCursor(at(last))
+    }
+  }
+
+  // The app menu's Undo/Redo send editing commands to the focused field rather than key presses.
+  useEffect(() => {
+    const el = sinkRef.current
+    if (!el) return
+    const onBeforeInput = (e: InputEvent) => {
+      if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
+        e.preventDefault()
+        if (e.inputType === 'historyUndo') props.onUndo()
+        else props.onRedo()
+      } else e.preventDefault()
+    }
+    el.addEventListener('beforeinput', onBeforeInput)
+    return () => el.removeEventListener('beforeinput', onBeforeInput)
+  })
+
+  // ---------- mouse: select, drag a range, drag the fill handle ----------
+  const onCellDown = useStableCallback((e: MouseEvent, row: number, col: number) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    if (editing) commitEdit(editing)
+    const p = { row, col }
+    const next = at(p)
+    setCursor(next)
+    if (!e.shiftKey) setAnchor(next)
+    dragSelect.current = true
+    focusSink()
+    // A click on the name opens the account.
+    if (columns[col]?.kind === 'name' && !e.shiftKey && !e.metaKey && !e.ctrlKey) props.onOpen(order[row])
+  })
+
+  const onCellEnter = useStableCallback((row: number, col: number) => {
+    if (fillTo !== null) return setFillTo(Math.max(row, range.r1))
+    if (dragSelect.current) setCursor(at({ row, col }))
+  })
+
+  const onCellDouble = useStableCallback((row: number, col: number) => {
+    const a = accountsById.get(order[row])
+    const c = columns[col]
+    if (a && c && !isEditable(a, c)) return props.onOpen(a.id)
+    startEdit({ row, col })
+  })
+
+  const onHandleDown = useStableCallback((e: MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setFillTo(range.r1)
+    focusSink()
+  })
+
+  useEffect(() => {
+    const up = () => {
+      dragSelect.current = false
+      if (fillTo === null) return
+      if (fillTo > range.r1) fillFrom(fillTargets(range, fillTo), 'Filled')
+      setFillTo(null)
+    }
+    window.addEventListener('mouseup', up)
+    return () => window.removeEventListener('mouseup', up)
+  })
+
+  // ---------- drag to reorder (manual sort, short lists) ----------
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    setDragging(false)
+    if (!over || active.id === over.id) return
+    const id = String(active.id)
+    const overId = String(over.id)
+    const lists = groups.map((g) => g.rows.map((r) => r.account.id))
+    const from = lists.findIndex((l) => l.includes(id))
+    const to = groups.findIndex((g, i) => sectionId(g) === overId || lists[i].includes(overId))
+    if (from === -1 || to === -1) return
+    if (from === to) {
+      lists[from] = arrayMove(lists[from], lists[from].indexOf(id), Math.max(0, lists[from].indexOf(overId)))
+      return props.onReorder(lists.flat(), null)
+    }
+    lists[from] = lists[from].filter((x) => x !== id)
+    const idx = lists[to].indexOf(overId)
+    lists[to].splice(idx === -1 ? lists[to].length : idx, 0, id)
+    const target = groups[to]
+    props.onReorder(lists.flat(), target.pinned ? { id, pinned: true } : { id, pinned: false, groupId: target.groupId ?? null })
+  }
+
+  // ---------- rendering ----------
+  const widthOf = (c: Column) => (resizing?.id === c.id ? resizing.width : (view.colWidths[c.id] ?? c.width))
+  const template = columns.map((c) => `${widthOf(c)}px`).join(' ') + ' minmax(0, 1fr)'
+  const width = columns.reduce((n, c) => n + widthOf(c), 0)
+  const clampWidth = (w: number) => Math.round(Math.min(COLUMN_WIDTH.max, Math.max(COLUMN_WIDTH.min, w)))
+  const setWidth = (c: Column, w: number) => props.onView({ ...view, colWidths: { ...view.colWidths, [c.id]: clampWidth(w) } })
+
+  /** Drag a header's right edge; the width is saved when you let go. */
+  const startResize = (e: ReactPointerEvent<HTMLElement>, c: Column) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const el = e.currentTarget
+    el.setPointerCapture?.(e.pointerId)
+    const x0 = e.clientX
+    const w0 = widthOf(c)
+    let w = w0
+    const move = (ev: PointerEvent) => {
+      w = clampWidth(w0 + ev.clientX - x0)
+      setResizing({ id: c.id, width: w })
+    }
+    const up = () => {
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', up)
+      setResizing(null)
+      if (w !== w0) setWidth(c, w)
+    }
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', up)
+  }
+
+  /** Double-click a header's edge: as wide as its widest cell (or its title). */
+  const fitWidth = (c: Column) => {
+    const sel = `[data-col="${window.CSS.escape(c.id)}"]`
+    const cells = [...(scrollRef.current?.querySelectorAll<HTMLElement>(`.grid-row ${sel}`) ?? [])]
+    const head = scrollRef.current?.querySelector<HTMLElement>(`.grid-head ${sel}`)
+    // A part's own content width: the name stack stretches, so measure the text inside it.
+    const partWidth = (k: HTMLElement) => {
+      if (!k.classList.contains('name-stack')) return k.scrollWidth
+      return Math.max(...[...k.querySelectorAll<HTMLElement>('.name, .tag-dots, .sub')].map((t) => (t.classList.contains('tag-dots') ? t.offsetWidth + 6 : t.scrollWidth)), 0) + (k.querySelector('.tag-dots') ? 6 : 0)
+    }
+    const contentOf = (el: HTMLElement) => {
+      const kids = [...el.children].filter((k) => !k.classList.contains('pending-mark') && !k.classList.contains('fill-handle') && !k.classList.contains('col-resize')) as HTMLElement[]
+      return kids.reduce((n, k) => n + partWidth(k), 0) + Math.max(0, kids.length - 1) * 8 + 24
+    }
+    const widest = Math.max(head ? contentOf(head) : 0, ...cells.map(contentOf))
+    if (widest > 0) setWidth(c, widest)
+  }
+  const multi = rangeSize(range) > 1
+  const fillRange: CellRange | null = fillTo !== null && fillTo > range.r1 ? { r0: range.r1 + 1, r1: fillTo, c0: range.c0, c1: range.c1 } : null
+  const rangeEditable = columns.slice(range.c0, range.c1 + 1).some((c) => c.kind === 'field')
+  const activeId = hasRows && order[cur.row] && columns[cur.col] ? cellId(order[cur.row], columns[cur.col].id) : undefined
+  // Screen readers hear the active cell: the focused field is hidden, so it can't describe it itself.
+  const activeAccount = accountsById.get(order[cur.row])
+  const activeCol = columns[cur.col]
+  const announce =
+    activeAccount && activeCol
+      ? `${activeCol.kind === 'name' ? '' : `${cellText(activeAccount, columns[0], ctx)}, `}${activeCol.label}: ${cellText(activeAccount, activeCol, ctx) || 'empty'}${isEditable(activeAccount, activeCol) ? '' : ', read-only'}${rangeSize(range) > 1 ? `, ${rangeSize(range)} cells selected` : ''}`
+      : ''
+  const anyPicked = picked.size > 0
+
+  const renderRow = (it: Extract<Item, { kind: 'row' }>) => {
+    const { row, index } = it
+    const a = row.account
+    return (
+      <GridRow
+        key={a.id}
+        account={a}
+        title={row.title}
+        index={index}
+        columns={columns}
+        template={template}
+        ctx={ctx}
+        tags={tags}
+        tagsShown={columns.some((c) => c.kind === 'tags')}
+        inboxOn={inboxOn}
+        density={view.density}
+        draggable={draggable}
+        checked={picked.has(a.id)}
+        anyPicked={anyPicked}
+        open={a.id === selectedId}
+        range={range}
+        multi={multi}
+        cursor={cur}
+        fill={fillRange}
+        showHandle={!editing && rangeEditable && index === range.r1}
+        editing={editing && editing.id === a.id ? editing : null}
+        onCellDown={onCellDown}
+        onCellEnter={onCellEnter}
+        onCellDouble={onCellDouble}
+        onHandleDown={onHandleDown}
+        onCheck={(e) => props.onTogglePick(a.id, e.shiftKey)}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          props.onContextMenu(a)
+        }}
+        onEditChange={(value) => setEditing((ed) => (ed ? { ...ed, value } : ed))}
+        onEditKey={(e) => {
+          if (!editing) return
+          e.stopPropagation()
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            commitEdit(editing, [e.shiftKey ? -1 : 1, 0])
+          } else if (e.key === 'Tab') {
+            e.preventDefault()
+            commitEdit(editing, [0, e.shiftKey ? -1 : 1])
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            closeEditor()
+          }
+        }}
+        onEditBlur={() => editing && commitEdit(editing, undefined, false)}
+      />
+    )
+  }
+
+  const renderHeader = (g: GroupModel) => (
+    <SectionHeader
+      key={sectionId(g)}
+      id={sectionId(g)}
+      droppable={draggable}
+      group={g}
+      onToggle={() => props.onView({ ...view, collapsed: { ...view.collapsed, [g.key || 'accounts']: g.open } })}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        props.onGroupMenu(g)
+      }}
+    />
+  )
+
+  const head = (
+    <div className="grid-head" role="row" style={{ gridTemplateColumns: template, minWidth: width }}>
+      {columns.map((c, i) => {
+        const sort = sortFor(c)
+        const sorted = headerSorted(c, view.sortBy)
+        const label = (
+          <>
+            <span className="grid-head-label">{c.label}</span>
+            {c.kind !== 'field' && c.kind !== 'name' && <Lock size={10} className="grid-head-lock" aria-label="Read-only" />}
+            {sorted && <ChevronDown size={12} aria-hidden className={view.sortDir === 'desc' ? 'flip' : undefined} />}
+          </>
+        )
+        return (
+          <div
+            key={c.id}
+            role="columnheader"
+            aria-sort={sorted ? (view.sortDir === 'desc' ? 'descending' : 'ascending') : undefined}
+            data-col={c.id}
+            className={`grid-head-cell${i === 0 ? ' first' : ''}${resizing?.id === c.id ? ' resizing' : ''}`}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              props.onHeaderMenu(c)
+            }}
+          >
+            {sort ? (
+              <button
+                className="grid-sort"
+                title={sorted ? 'Reverse the order' : `Sort by ${c.label}`}
+                // Dates start with the latest; everything else A–Z.
+                onClick={() => props.onView({ ...view, sortBy: sort, sortDir: sorted ? (view.sortDir === 'asc' ? 'desc' : 'asc') : isDateColumn(c) ? 'desc' : 'asc' })}
+              >
+                {label}
+              </button>
+            ) : (
+              label
+            )}
+            <span
+              className="col-resize"
+              role="separator"
+              aria-orientation="vertical"
+              // Inside its column header, which names the column.
+              aria-label="Resize column"
+              aria-valuenow={widthOf(c)}
+              aria-valuemin={COLUMN_WIDTH.min}
+              aria-valuemax={COLUMN_WIDTH.max}
+              tabIndex={0}
+              title="Drag to resize, double-click to fit"
+              onPointerDown={(e) => startResize(e, c)}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => {
+                e.stopPropagation()
+                fitWidth(c)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  e.preventDefault()
+                  setWidth(c, widthOf(c) + (e.key === 'ArrowRight' ? 10 : -10))
+                }
+              }}
+            />
+          </div>
+        )
+      })}
+      <div role="presentation" />
+    </div>
+  )
+
+  return (
+    <div className={`grid density-${view.density}${anyPicked ? ' picking' : ''}`}>
+      <textarea
+        ref={sinkRef}
+        className="grid-sink"
+        aria-label="Accounts grid"
+        aria-activedescendant={activeId}
+        aria-keyshortcuts="Enter Space"
+        onKeyDown={onKey}
+        onCopy={onCopy}
+        onCut={onCut}
+        onPaste={onPaste}
+        value=""
+        onChange={() => {}}
+      />
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {announce}
+      </div>
+      <div ref={scrollRef} className="grid-scroll" style={{ scrollPaddingLeft: columns[0] ? widthOf(columns[0]) : 0 }} role="grid" aria-label="Accounts" aria-rowcount={order.length} aria-colcount={columns.length} aria-multiselectable="true">
+        {virtual ? (
+          <div className="grid-body" style={{ height: virtualizer.getTotalSize(), minWidth: width }}>
+            {head}
+            {virtualizer.getVirtualItems().map((v) => {
+              const it = items[v.index]
+              return (
+                <div key={v.key} className="virtual-item" style={{ transform: `translateY(${v.start}px)`, height: v.size }}>
+                  {it.kind === 'header' ? renderHeader(it.group) : renderRow(it)}
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="grid-body" style={{ minWidth: width }}>
+            {head}
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              modifiers={[restrictToVerticalAxis]}
+              onDragStart={() => setDragging(true)}
+              onDragCancel={() => setDragging(false)}
+              onDragEnd={onDragEnd}
+            >
+              {groups.map((g) => {
+                if (g.rows.length === 0 && !dragging && (!g.groupId || filtering)) return null
+                const ids = g.rows.map((r) => r.account.id)
+                return (
+                  <div key={g.key || 'all'} role="rowgroup" aria-label={g.name || undefined}>
+                    {g.name !== '' && renderHeader(g)}
+                    {g.open && (
+                      <SortableContext items={ids} strategy={verticalListSortingStrategy} disabled={!draggable}>
+                        {g.rows.map((row) => renderRow({ kind: 'row', key: row.account.id, group: g, row, index: rowIndex.get(row.account.id) ?? -1 }))}
+                      </SortableContext>
+                    )}
+                  </div>
+                )
+              })}
+            </DndContext>
+          </div>
+        )}
+        {!hasRows && props.empty}
+      </div>
+    </div>
+  )
+}
+
+interface RowProps {
+  account: Account
+  title: string
+  index: number
+  columns: Column[]
+  template: string
+  ctx: CellContext
+  tags: AccountTag[]
+  /** The Tags column is on, so the name needn't show tag dots. */
+  tagsShown: boolean
+  inboxOn: boolean
+  density: Density
+  draggable: boolean
+  checked: boolean
+  anyPicked: boolean
+  open: boolean
+  range: CellRange
+  multi: boolean
+  cursor: CellPos
+  fill: CellRange | null
+  showHandle: boolean
+  editing: Editing | null
+  onCellDown(e: MouseEvent, row: number, col: number): void
+  onCellEnter(row: number, col: number): void
+  onCellDouble(row: number, col: number): void
+  onHandleDown(e: MouseEvent): void
+  onCheck(e: MouseEvent): void
+  onContextMenu(e: MouseEvent): void
+  onEditChange(value: string): void
+  onEditKey(e: KeyboardEvent<HTMLInputElement>): void
+  onEditBlur(): void
+}
+
+const GridRow = memo(function GridRow(p: RowProps) {
+  const { account: a, index, columns } = p
+  const { setNodeRef, setActivatorNodeRef, listeners, attributes, transform, transition, isDragging } = useSortable({ id: a.id, disabled: !p.draggable })
+  const editRef = useCallback(
+    (el: HTMLInputElement | null) => {
+      if (!el) return
+      el.focus()
+      const n = el.value.length
+      if (p.editing?.typed) el.setSelectionRange(n, n)
+      else el.select()
+    },
+    // Only when an edit starts, not on every keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [p.editing?.id, p.editing?.col]
+  )
+  const badge = badgeFor(a, p.inboxOn)
+  const live = a.status === 'waiting' || a.status === 'needs2fa' || a.status === 'queued' || a.status === 'sending'
+  return (
+    <div
+      ref={setNodeRef}
+      role="row"
+      aria-selected={p.checked}
+      aria-rowindex={index + 1}
+      className={`grid-row${p.checked ? ' checked' : ''}${p.open ? ' open' : ''}${isDragging ? ' dragging' : ''}`}
+      style={{ gridTemplateColumns: p.template, transform: CSS.Translate.toString(transform), transition }}
+      onContextMenu={p.onContextMenu}
+    >
+      {columns.map((col, ci) => {
+        const sel = inRange(p.range, index, ci)
+        const active = p.cursor.row === index && p.cursor.col === ci
+        const key = col.field ? pendingKey(a.id, col.field.id) : ''
+        const pending = !!key && p.ctx.pending.has(key)
+        const problem = pending && col.field ? checkValue(col.field, p.ctx.pending.get(key)!) : ''
+        const why = col.kind === 'field' ? readOnlyReason(a, col) : null
+        const inFill = p.fill !== null && inRange(p.fill, index, ci)
+        const editing = p.editing?.col === col.id
+        const cls = [
+          'grid-cell',
+          `kind-${col.kind}`,
+          sel && p.multi ? 'in-range' : '',
+          active ? 'active' : '',
+          pending ? 'pending' : '',
+          problem ? 'invalid' : '',
+          why ? 'readonly' : '',
+          inFill ? 'in-fill' : ''
+        ]
+          .filter(Boolean)
+          .join(' ')
+        let content: ReactNode
+        if (col.kind === 'name') {
+          content = (
+            <>
+              {p.draggable && (
+                <span ref={setActivatorNodeRef} className="row-grip" {...listeners} {...attributes} role="presentation" tabIndex={-1} aria-hidden>
+                  <GripVertical size={12} />
+                </span>
+              )}
+              <button
+                className="row-check"
+                role="checkbox"
+                aria-checked={p.checked}
+                aria-label={`Select ${p.title}`}
+                tabIndex={-1}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={p.onCheck}
+              >
+                <span className="row-avatar">
+                  <Avatar account={a} size={p.density === 'compact' ? 20 : 26} />
+                </span>
+                <span className="checkbox" aria-hidden>
+                  {p.checked && <Check size={11} strokeWidth={3} />}
+                </span>
+              </button>
+              <span className="name-stack">
+                <span className="name-line">
+                  <span className="name">{p.title}</span>
+                  {!p.tagsShown && <TagDots tags={p.tags.filter((t) => a.tagIds.includes(t.id))} />}
+                </span>
+                {p.density === 'comfortable' && (
+                  <span className="sub">{live ? <Ticking>{(now) => statusText(a, p.inboxOn, now)}</Ticking> : a.email}</span>
+                )}
+              </span>
+              {a.pinned && <Pin size={11} className="pin-mark" aria-label="Pinned" />}
+            </>
+          )
+        } else if (col.kind === 'status') {
+          content = badge ? (
+            <span className={`badge tone-${badge.tone}`} title={live ? undefined : statusText(a, p.inboxOn, Date.now())}>
+              {badge.label}
+            </span>
+          ) : (
+            <span className="muted">{cellText(a, col, p.ctx)}</span>
+          )
+        } else if (col.kind === 'tags') {
+          const own = p.tags.filter((t) => a.tagIds.includes(t.id))
+          content = (
+            <span className="cell-tags">
+              {own.map((t) => (
+                <span key={t.id} className="tag-chip small">
+                  <TagDot tag={t} />
+                  {t.name}
+                </span>
+              ))}
+            </span>
+          )
+        } else if (col.kind === 'expires') {
+          const days = daysUntil(a.expiresAt)
+          content = <span className={days !== null && days <= 7 ? 'warn-text' : 'muted'}>{cellText(a, col, p.ctx)}</span>
+        } else {
+          const text = cellText(a, col, p.ctx)
+          content = <span className={col.kind === 'email' || col.kind === 'added' || why ? 'muted' : undefined}>{text || (why ? '—' : '')}</span>
+        }
+        return (
+          <div
+            key={col.id}
+            id={cellId(a.id, col.id)}
+            data-col={col.id}
+            role="gridcell"
+            aria-colindex={ci + 1}
+            aria-selected={sel}
+            aria-readonly={col.kind !== 'field' || !!why}
+            title={problem || (why && col.kind === 'field' ? why : undefined)}
+            className={cls}
+            onMouseDown={(e) => p.onCellDown(e, index, ci)}
+            onMouseEnter={() => p.onCellEnter(index, ci)}
+            onDoubleClick={() => p.onCellDouble(index, ci)}
+          >
+            {content}
+            {pending && <span className="pending-mark" aria-label={problem ? `Unsaved: ${problem}` : 'Unsaved'} />}
+            {editing && (
+              <input
+                ref={editRef}
+                className="cell-editor"
+                aria-label={col.label}
+                value={p.editing!.value}
+                onChange={(e) => p.onEditChange(e.target.value)}
+                onKeyDown={p.onEditKey}
+                onBlur={p.onEditBlur}
+                onMouseDown={(e) => e.stopPropagation()}
+              />
+            )}
+            {p.showHandle && ci === p.range.c1 && <button className="fill-handle" tabIndex={-1} aria-label="Fill handle" onMouseDown={p.onHandleDown} />}
+          </div>
+        )
+      })}
+      <div role="presentation" className="grid-cell filler" />
+    </div>
+  )
+})
+
+function SectionHeader({
+  id,
+  droppable,
+  group,
+  onToggle,
+  onContextMenu
+}: {
+  id: string
+  droppable: boolean
+  group: GroupModel
+  onToggle(): void
+  onContextMenu(e: MouseEvent): void
+}) {
+  const { setNodeRef, isOver } = useSortable({ id, disabled: { draggable: true, droppable: !droppable } })
+  return (
+    <div role="row" className="grid-group-row">
+      <div role="gridcell" aria-colspan={99} className="grid-group-cell">
+      <button ref={setNodeRef} className={`group-header${isOver ? ' drop-target' : ''}`} aria-expanded={group.open} onClick={onToggle} onContextMenu={onContextMenu}>
+        <ChevronDown size={13} aria-hidden style={{ transform: group.open ? undefined : 'rotate(-90deg)' }} />
+        {group.pinned && <Pin size={11} aria-hidden />}
+        <span className="group-name">{group.name}</span>
+        <span className="group-count">{group.rows.length}</span>
+      </button>
+      </div>
+    </div>
+  )
+}

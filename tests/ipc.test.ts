@@ -72,7 +72,7 @@ describe('registerIpc', () => {
     const accounts = new Proxy({} as Record<string, ReturnType<typeof vi.fn>>, {
       get: (target, key: string) => (target[key] ??= vi.fn())
     })
-    const dashboard = { show: vi.fn(), setBounds: vi.fn(), hide: vi.fn() }
+    const dashboard = { popOut: vi.fn() }
     const lock = { locked: false, isLocked: () => lock.locked, status: vi.fn(() => ({ locked: lock.locked })), unlock: vi.fn(async () => ({ ok: true })), enable: vi.fn(), setIdle: vi.fn() }
     const ctx = {
       mock: true,
@@ -96,18 +96,15 @@ describe('registerIpc', () => {
   }
 
   it('answers only the lock’s own calls while HAM is locked', async () => {
-    const { call, accounts, dashboard, lock } = setup()
+    const { call, accounts, lock } = setup()
     lock.locked = true
-    for (const m of ['getState', 'accounts.add', 'accounts.slackTokens', 'dashboard.show', 'copyText', 'lock.disable', 'lock.enable', 'settings.setTheme']) {
+    for (const m of ['getState', 'accounts.add', 'accounts.slackTokens', 'dashboard.popOut', 'copyText', 'lock.disable', 'lock.enable', 'settings.setTheme']) {
       expect(() => call(m, 'x')).toThrow('HAM is locked')
     }
     expect(accounts.add).not.toHaveBeenCalled()
     expect(call('lock.status')).toEqual({ locked: true })
     await call('lock.unlock', 'pw')
     expect(lock.unlock).toHaveBeenCalledWith('pw')
-    // The app's views hide the dashboard as the lock screen replaces them.
-    call('dashboard.hide')
-    expect(dashboard.hide).toHaveBeenCalled()
     lock.locked = false
     expect(call('getState')).toEqual({ ok: true })
   })
@@ -155,12 +152,10 @@ describe('registerIpc', () => {
     expect(accounts.setPinned).toHaveBeenCalledWith([], false)
     call('accounts.setGroup', ['a'], 3)
     expect(accounts.setGroup).toHaveBeenCalledWith(['a'], null)
-    call('dashboard.show', 'a', { x: 0, y: 0, width: 'wide', height: 10 })
-    call('dashboard.setBounds', null)
-    expect(dashboard.show).not.toHaveBeenCalled()
-    expect(dashboard.setBounds).not.toHaveBeenCalled()
-    call('dashboard.show', 'a', { x: 0, y: 0, width: 100, height: 10 })
-    expect(dashboard.show).toHaveBeenCalledWith('a', { x: 0, y: 0, width: 100, height: 10 })
+    call('dashboard.popOut', { id: 'a' })
+    expect(dashboard.popOut).toHaveBeenCalledWith('')
+    call('dashboard.popOut', 'a')
+    expect(dashboard.popOut).toHaveBeenCalledWith('a')
   })
 })
 

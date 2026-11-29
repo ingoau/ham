@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_VIEW } from '../src/shared/types'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
-const { Store, withDefaults, STORE_VERSION } = await import('../src/main/store')
+const { Store, withDefaults, linesToColumns, STORE_VERSION } = await import('../src/main/store')
 const { account, removeTempDirs, tempFile } = await import('./main-helpers')
 
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
@@ -57,6 +57,45 @@ describe('loading', () => {
     const view = withDefaults({ filter: { tags: ['a', 3 as unknown as string], tagMode: 'bogus' as 'any', status: ['signed-in', 'nope' as 'adding'] } })
     expect(view).toMatchObject({ ...DEFAULT_VIEW, filter: { tags: ['a'], tagMode: 'any', status: ['signed-in'] } })
     expect(withDefaults({}).filter.tags).toEqual([])
+  })
+
+  it('checks the grid settings: columns start with the name, saved views and template columns are cleaned', () => {
+    const view = withDefaults({
+      columns: ['email', 'name', 'email', 7],
+      density: 'roomy',
+      panel: 'bottom',
+      templateColumns: 'yes',
+      tplColumns: [{ id: 't1', name: 'Line', tpl: '{{ 1 }}' }, { id: '', name: 'x', tpl: '' }, 'junk'],
+      savedViews: [{ id: 'v1', name: 'Mine', sortBy: 'nope', columns: ['f:title'], filter: { status: ['attention', 'bad'] } }, { name: 'no id' }],
+      activeView: 'v1'
+    } as unknown as Partial<typeof DEFAULT_VIEW>)
+    expect(view.columns).toEqual(['name', 'email'])
+    expect(view.density).toBe('compact')
+    expect(view.panel).toBe('bottom')
+    expect(view.templateColumns).toBe(false)
+    expect(view.tplColumns).toEqual([{ id: 't1', name: 'Line', tpl: '{{ 1 }}' }])
+    expect(view.savedViews).toEqual([
+      { id: 'v1', name: 'Mine', sortBy: DEFAULT_VIEW.sortBy, sortDir: 'asc', groupBy: 'none', groupTpl: DEFAULT_VIEW.groupTpl, columns: ['name', 'f:title'], filter: { tags: [], tagMode: 'any', status: ['attention'] } }
+    ])
+    expect(view.activeView).toBe('v1')
+    expect(withDefaults({}).columns).toEqual(DEFAULT_VIEW.columns)
+  })
+
+  it('keeps column widths and the panel size within limits', () => {
+    const view = withDefaults({ colWidths: { email: 9999, name: 10, bad: 'wide' }, panelWidth: 50, panelHeight: 500.4 } as unknown as Partial<typeof DEFAULT_VIEW>)
+    expect(view.colWidths).toEqual({ email: 800, name: 60 })
+    expect(view.panelWidth).toBe(240)
+    expect(view.panelHeight).toBe(500)
+    expect(withDefaults({})).toMatchObject({ colWidths: {}, panelWidth: 360, panelHeight: 320 })
+  })
+
+  it('carries a template first line over as a template column, once', () => {
+    const old = { ...DEFAULT_VIEW, line1: 'tpl' as const, line1Tpl: '{{ account.email }}' }
+    const v = linesToColumns(old)
+    expect(v).toMatchObject({ line1: 'best', templateColumns: true, tplColumns: [{ id: 'line1', name: 'First line', tpl: '{{ account.email }}' }] })
+    expect(v.columns.at(-1)).toBe('t:line1')
+    expect(linesToColumns(v)).toBe(v)
+    expect(linesToColumns(DEFAULT_VIEW)).toBe(DEFAULT_VIEW)
   })
 
   it('keeps only the named view settings, and replaces odd values', () => {

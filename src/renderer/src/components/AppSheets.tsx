@@ -1,17 +1,19 @@
-import { TAG_COLORS, type Account, type AccountGroup, type AccountTag, type AppState } from '@shared/types'
+import { TAG_COLORS, type Account, type AccountGroup, type AccountTag, type AppState, type ViewSettings } from '@shared/types'
 import { displayName } from '../util'
 import { AddAccountsDialog, type AddMode } from './AddAccountsDialog'
 import { GroupNameDialog } from './GroupNameDialog'
 import { ImportDialog, type ImportSummary } from './ImportDialog'
-import { SettingsDialog } from './SettingsDialog'
+import { SettingsDialog, type SettingsSection } from './SettingsDialog'
 import { SlackTokensDialog } from './SlackTokensDialog'
 import { TagDialog } from './TagDialog'
+
+export type { SettingsSection }
 
 /** The one sheet (dialog) open at a time, if any. */
 export type Sheet =
   | null
   | { kind: 'add'; mode: AddMode }
-  | { kind: 'settings' }
+  | { kind: 'settings'; section?: SettingsSection }
   | { kind: 'new-group'; ids: string[] }
   | { kind: 'rename-group'; group: AccountGroup }
   | { kind: 'local-name'; account: Account }
@@ -29,9 +31,11 @@ interface Props {
   onCreateGroup(name: string, ids: string[]): void
   onSaveTag(tag: AccountTag | null, ids: string[], name: string, color: AccountTag['color']): void
   onImport(summary: ImportSummary, applyView: boolean): Promise<void>
+  /** A view setting changed in Settings (density, detail panel, template columns). */
+  onView(view: ViewSettings): void
 }
 
-export function AppSheets({ latch, app, inboxOn, onSheet, onAddEmails, onCreateGroup, onSaveTag, onImport }: Props) {
+export function AppSheets({ latch, app, inboxOn, onSheet, onAddEmails, onCreateGroup, onSaveTag, onImport, onView }: Props) {
   const sheet = latch.value
   const close = () => onSheet(null)
   if (!sheet) return null
@@ -47,11 +51,11 @@ export function AppSheets({ latch, app, inboxOn, onSheet, onAddEmails, onCreateG
           onMode={(mode) => onSheet({ kind: 'add', mode })}
           onClose={close}
           onAdd={onAddEmails}
-          onOpenSettings={() => onSheet({ kind: 'settings' })}
+          onOpenSettings={() => onSheet({ kind: 'settings', section: 'inbox' })}
         />
       )
     case 'settings':
-      return <SettingsDialog key={latch.n} open={latch.open} app={app} onClose={close} />
+      return <SettingsDialog key={latch.n} open={latch.open} app={app} section={sheet.section} request={sheet} onView={onView} onClose={close} />
     case 'new-group':
       return (
         <GroupNameDialog

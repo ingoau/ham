@@ -39,7 +39,7 @@ export function bulkJobs(picked: Account[], field: FieldDef, tpl: string, custom
 }
 
 /** Slack drops a link's display text without a URL. */
-function linkProblem(a: Account, field: FieldDef, value: string): string {
+export function linkProblem(a: Account, field: FieldDef, value: string): string {
   if (!field.part || !field.slack) return ''
   const other = a.slack.profile[`${field.slack.id}.${field.part === 'text' ? 'url' : 'text'}`] ?? ''
   if (field.part === 'text' && value.trim() && !other.trim()) return 'Needs a URL'

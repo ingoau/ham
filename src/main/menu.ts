@@ -9,7 +9,7 @@ import type { MenuCommand } from '@shared/types'
 
 /** Where keyboard focus is: HAM's UI, a page embedded in the main window, or another window. */
 export type MenuFocus = 'app' | 'embedded' | 'other'
-export type MenuAction = 'send' | 'focus-and-send' | 'select-all' | 'unselect' | 'reload' | 'ignore'
+export type MenuAction = 'send' | 'focus-and-send' | 'select-all' | 'unselect' | 'undo' | 'redo' | 'reload' | 'ignore'
 
 /** Shortcuts that make sense from any window, like Settings, bring the main window forward. */
 const APP_WIDE = new Set<MenuCommand['type']>(['open-settings', 'add-account'])
@@ -20,6 +20,9 @@ export function routeMenuCommand(command: MenuCommand, focus: MenuFocus, byShort
   // Select All in a web page selects its text, never every account.
   if (command.type === 'select-all') return 'select-all'
   if (command.type === 'deselect-all') return 'unselect'
+  // Undo in another window undoes its own typing; in HAM, the renderer decides (a field's text, or the grid's edits).
+  if (command.type === 'undo') return 'undo'
+  if (command.type === 'redo') return 'redo'
   if (focus === 'embedded') return 'send'
   if (!byShortcut || APP_WIDE.has(command.type)) return 'focus-and-send'
   return command.type === 'refresh' ? 'reload' : 'ignore'
@@ -63,6 +66,10 @@ export function buildMenu(send: (command: MenuCommand) => void, mainWindow: () =
           return wc ? wc.selectAll() : focusMainAndSend(command)
         case 'unselect':
           return wc ? wc.unselect() : focusMainAndSend(command)
+        case 'undo':
+          return wc?.undo()
+        case 'redo':
+          return wc?.redo()
         case 'reload':
           return wc?.reload()
       }
@@ -112,8 +119,9 @@ export function buildMenu(send: (command: MenuCommand) => void, mainWindow: () =
     {
       label: 'Edit',
       submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
+        // HAM's grid keeps its own undo history; text fields and other windows use the browser's.
+        { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: run({ type: 'undo' }) },
+        { label: 'Redo', accelerator: isMac ? 'Shift+Cmd+Z' : 'CmdOrCtrl+Y', click: run({ type: 'redo' }) },
         { type: 'separator' },
         { role: 'cut' },
         { role: 'copy' },
@@ -129,13 +137,9 @@ export function buildMenu(send: (command: MenuCommand) => void, mainWindow: () =
     {
       label: 'Account',
       submenu: [
-        { label: 'Save Profile', accelerator: 'CmdOrCtrl+S', click: run({ type: 'save' }) },
+        { label: 'Save', accelerator: 'CmdOrCtrl+S', click: run({ type: 'save' }) },
         { label: 'Refresh', accelerator: 'CmdOrCtrl+R', click: run({ type: 'refresh' }) },
-        {
-          label: 'Switch Profile / Hack Club Auth',
-          accelerator: 'CmdOrCtrl+Shift+D',
-          click: run({ type: 'toggle-tab' })
-        },
+        { label: 'Open Hack Club Auth', accelerator: 'CmdOrCtrl+Shift+D', click: run({ type: 'toggle-tab' }) },
         { type: 'separator' },
         { label: 'Pin / Unpin', accelerator: 'CmdOrCtrl+Shift+P', click: run({ type: 'toggle-pin' }) },
         { label: 'Move Up', accelerator: 'Alt+CmdOrCtrl+Up', click: run({ type: 'move', direction: 'up' }) },
@@ -152,6 +156,8 @@ export function buildMenu(send: (command: MenuCommand) => void, mainWindow: () =
       label: 'View',
       submenu: [
         { label: 'Filter Accounts…', accelerator: 'CmdOrCtrl+Shift+L', click: run({ type: 'filter' }) },
+        { label: 'Account Panel', accelerator: 'CmdOrCtrl+I', click: run({ type: 'toggle-panel' }) },
+        { label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: run({ type: 'show-shortcuts' }) },
         { type: 'separator' },
         ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }, { type: 'separator' as const }]),
         { role: 'resetZoom' },

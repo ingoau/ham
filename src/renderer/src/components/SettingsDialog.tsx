@@ -1,14 +1,36 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Check, X } from 'lucide-react'
+import { Info, Inbox, Keyboard, Lock, MessageSquare, SlidersHorizontal, SunMoon, X, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import type { AppState, Theme } from '@shared/types'
-import { AppLockSettings } from './AppLockSettings'
+import type { AppState, Density, PanelSide, Theme, ViewSettings } from '@shared/types'
+import { SHORTCUTS, keyLabel } from '../shortcuts'
+import { AppLockSettings, Switch } from './AppLockSettings'
+import '../settings.css'
 
-const THEMES: [Theme, string][] = [
-  ['system', 'System'],
-  ['light', 'Light'],
-  ['dark', 'Dark']
+export type SettingsSection = 'appearance' | 'inbox' | 'lock' | 'slack' | 'shortcuts' | 'advanced' | 'about'
+
+export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; icon: LucideIcon }[] = [
+  { id: 'appearance', label: 'Appearance', icon: SunMoon },
+  { id: 'inbox', label: 'Linked inbox', icon: Inbox },
+  { id: 'lock', label: 'App lock', icon: Lock },
+  { id: 'slack', label: 'Slack', icon: MessageSquare },
+  { id: 'shortcuts', label: 'Keyboard shortcuts', icon: Keyboard },
+  { id: 'advanced', label: 'Advanced', icon: SlidersHorizontal },
+  { id: 'about', label: 'About', icon: Info }
+]
+
+export const THEMES: { id: Theme; label: string }[] = [
+  { id: 'system', label: 'System' },
+  { id: 'light', label: 'Light' },
+  { id: 'dark', label: 'Dark' }
+]
+export const DENSITIES: { id: Density; label: string }[] = [
+  { id: 'compact', label: 'Compact' },
+  { id: 'comfortable', label: 'Comfortable' }
+]
+export const PANELS: { id: PanelSide; label: string }[] = [
+  { id: 'right', label: 'Right' },
+  { id: 'bottom', label: 'Bottom' }
 ]
 
 const PROVIDERS = [
@@ -18,7 +40,117 @@ const PROVIDERS = [
   { id: 'other', name: 'Other', host: '', note: 'Any IMAP server over TLS. Outlook.com isn’t supported yet (it needs OAuth).' }
 ]
 
-export function SettingsDialog({ open = true, app, onClose }: { open?: boolean; app: AppState; onClose(): void }) {
+/** Arrow keys between items, wrapping: +1, -1 or 0 for any other key. */
+function arrowStep(e: KeyboardEvent): number {
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') return 1
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') return -1
+  return 0
+}
+
+export interface RadioOption<T extends string> {
+  id: T
+  label: string
+  /** Shown before the label (decorative). */
+  icon?: ReactNode
+}
+
+/** A radio group of buttons: one tab stop, arrow keys move and choose. Segmented by default. */
+export function Segmented<T extends string>({
+  label,
+  labelledBy,
+  value,
+  options,
+  onChange,
+  className = 'st-seg-group',
+  itemClassName = 'st-seg'
+}: {
+  label?: string
+  labelledBy?: string
+  value: T
+  options: RadioOption<T>[]
+  onChange(value: T): void
+  className?: string
+  itemClassName?: string
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([])
+  const at = Math.max(0, options.findIndex((o) => o.id === value))
+  const onKeyDown = (e: KeyboardEvent, i: number) => {
+    const d = arrowStep(e)
+    if (!d) return
+    e.preventDefault()
+    const j = (i + d + options.length) % options.length
+    onChange(options[j].id)
+    refs.current[j]?.focus()
+  }
+  return (
+    <div className={className} role="radiogroup" aria-label={label} aria-labelledby={labelledBy} style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
+      {options.map((o, i) => (
+        <button
+          key={o.id}
+          ref={(el) => {
+            refs.current[i] = el
+          }}
+          type="button"
+          role="radio"
+          aria-checked={o.id === value}
+          tabIndex={i === at ? 0 : -1}
+          className={itemClassName}
+          onClick={() => onChange(o.id)}
+          onKeyDown={(e) => onKeyDown(e, i)}
+        >
+          {o.icon}
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** One key combination as chips. */
+function Combo({ keys, mac }: { keys: string[]; mac: boolean }) {
+  return (
+    <span className="st-combo">
+      {keys.map((k, i) => (
+        <kbd key={i} className="st-kbd">
+          {keyLabel(k, mac)}
+        </kbd>
+      ))}
+    </span>
+  )
+}
+
+function ThemeTiles({ theme }: { theme: Theme }) {
+  return (
+    <Segmented
+      labelledBy="st-theme-label"
+      value={theme}
+      className="st-tiles"
+      itemClassName="st-tile"
+      options={THEMES.map((t) => ({ ...t, icon: <span className={`st-tile-preview st-preview-${t.id}`} aria-hidden><span /><span><i /><i /><i /></span></span> }))}
+      onChange={(id) => void window.ham.settings.setTheme(id)}
+    />
+  )
+}
+
+interface Props {
+  open?: boolean
+  app: AppState
+  /** The section to open on. */
+  section?: SettingsSection
+  /** The request that opened it: a new one while it's open switches to its section. */
+  request?: object
+  onView(view: ViewSettings): void
+  onClose(): void
+}
+
+export function SettingsDialog({ open = true, app, section: initial = 'appearance', request, onView, onClose }: Props) {
+  const [section, setSection] = useState<SettingsSection>(initial)
+  // Asked for again while open (⌘/ for shortcuts, say): go to that section.
+  const [seen, setSeen] = useState(request)
+  if (request !== seen) {
+    setSeen(request)
+    setSection(initial)
+  }
   const [provider, setProvider] = useState<string | null>(PROVIDERS[0].id)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -26,9 +158,13 @@ export function SettingsDialog({ open = true, app, onClose }: { open?: boolean; 
   const [linking, setLinking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
+  const navRefs = useRef<Partial<Record<SettingsSection, HTMLButtonElement | null>>>({})
   const inbox = app.inbox
   const linked = inbox.state !== 'off'
   const prov = PROVIDERS.find((p) => p.id === provider)
+  const mac = app.info.platform === 'darwin'
+  const view = app.view
+  const title = SETTINGS_SECTIONS.find((s) => s.id === section)?.label ?? 'Settings'
 
   const link = async (e: FormEvent) => {
     e.preventDefault()
@@ -57,111 +193,213 @@ export function SettingsDialog({ open = true, app, onClose }: { open?: boolean; 
     }
   }
 
+  const navKey = (e: KeyboardEvent, i: number) => {
+    const d = arrowStep(e)
+    if (!d) return
+    e.preventDefault()
+    const next = SETTINGS_SECTIONS[(i + d + SETTINGS_SECTIONS.length) % SETTINGS_SECTIONS.length].id
+    setSection(next)
+    navRefs.current[next]?.focus()
+  }
+
   const canLink = !linking && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()) && password.length > 0 && host.trim().length > 0
+
+  const content = (): ReactNode => {
+    switch (section) {
+      case 'appearance':
+        return (
+          <div className="st-stack">
+            <div className="st-stack-tight">
+              <span className="st-caption" id="st-theme-label">
+                Theme
+              </span>
+              <ThemeTiles theme={app.theme} />
+            </div>
+            <div className="st-group">
+              <div className="st-row">
+                <span className="st-row-label" id="st-density-label">
+                  Density
+                </span>
+                <Segmented labelledBy="st-density-label" value={view.density} options={DENSITIES} onChange={(density) => onView({ ...view, density })} />
+              </div>
+              <div className="st-row">
+                <span className="st-row-label" id="st-panel-label">
+                  Detail panel
+                </span>
+                <Segmented labelledBy="st-panel-label" value={view.panel} options={PANELS} onChange={(panel) => onView({ ...view, panel })} />
+              </div>
+            </div>
+          </div>
+        )
+      case 'inbox':
+        return linked ? (
+          <div className="st-group">
+            <div className="st-row">
+              <span className={`st-dot st-dot-${inbox.state}`} aria-hidden />
+              <span className="st-row-label st-linked">
+                <strong>{inbox.email}</strong>
+                <span className="st-sub">{inbox.state === 'connected' ? inbox.host : inbox.state === 'connecting' ? 'Connecting…' : inbox.error}</span>
+              </span>
+              <button type="button" className="st-btn" onClick={() => void window.ham.inbox.unlink().then(() => toast('Inbox unlinked'))}>
+                Unlink
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form className="st-form st-narrow" onSubmit={link}>
+            <div className="st-stack-tight">
+              <Segmented
+                label="Provider"
+                value={provider ?? ''}
+                options={PROVIDERS.map((p) => ({ id: p.id, label: p.name }))}
+                onChange={(id) => {
+                  setProvider(id)
+                  setHost(PROVIDERS.find((p) => p.id === id)?.host ?? '')
+                }}
+              />
+              {prov && <span className="st-sub">{prov.note}</span>}
+            </div>
+            <div className="st-field">
+              <label htmlFor="imap-email">Email address</label>
+              <input id="imap-email" className="st-input" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
+            </div>
+            <div className="st-field">
+              <label htmlFor="imap-pass">App password</label>
+              <input id="imap-pass" className="st-input" type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </div>
+            <div className="st-field">
+              <label htmlFor="imap-host">IMAP server</label>
+              <input id="imap-host" className="st-input" value={host} placeholder="imap.example.com:993" onChange={(e) => setHost(e.target.value)} />
+            </div>
+            {error && (
+              <p className="st-error" role="alert">
+                {error}
+              </p>
+            )}
+            <div>
+              <button type="submit" className="st-btn st-btn-primary" disabled={!canLink}>
+                {linking ? 'Connecting…' : 'Link inbox'}
+              </button>
+            </div>
+          </form>
+        )
+      case 'lock':
+        return <AppLockSettings lock={app.lock} mac={mac} />
+      case 'slack':
+        return (
+          <div className="st-group">
+            <div className="st-row">
+              <label className="st-row-label" id="st-auto-slack-label" htmlFor="st-auto-slack">
+                Sign in to Slack automatically
+              </label>
+              <Switch id="st-auto-slack" role="checkbox" checked={app.autoSlack} onChange={(on) => void window.ham.settings.setAutoSlack(on)} />
+            </div>
+          </div>
+        )
+      case 'shortcuts':
+        return (
+          <div className="st-stack">
+            {SHORTCUTS.map((g) => (
+              <section key={g.name} className="st-stack-tight" aria-labelledby={`st-keys-${g.name}`}>
+                <h3 className="st-caption" id={`st-keys-${g.name}`}>
+                  {g.name}
+                </h3>
+                <ul className="st-group">
+                  {g.shortcuts.map((sc) => (
+                    <li key={sc.id} className="st-row st-row-short">
+                      <span className="st-row-label">{sc.label}</span>
+                      <span className="st-keys">
+                        {sc.keys.map((combo, i) => (
+                          <span key={i} className="st-keys-alt">
+                            {i > 0 && (
+                              <>
+                                <span className="st-keys-or" aria-hidden>
+                                  /
+                                </span>
+                                <span className="st-sr">or</span>
+                              </>
+                            )}
+                            <Combo keys={combo} mac={mac} />
+                          </span>
+                        ))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        )
+      case 'advanced':
+        return (
+          <div className="st-group">
+            <div className="st-row">
+              <label className="st-row-label" id="st-tpl-columns-label" htmlFor="st-tpl-columns">
+                Template columns
+              </label>
+              <Switch id="st-tpl-columns" checked={view.templateColumns} onChange={(templateColumns) => onView({ ...view, templateColumns })} />
+            </div>
+          </div>
+        )
+      case 'about':
+        return (
+          <div className="st-about">
+            <span className="st-wordmark">HAM</span>
+            <span className="st-sub">Version {app.info.version}</span>
+            <button type="button" className="st-btn" disabled={checking} onClick={() => void checkUpdates()}>
+              {checking ? 'Checking…' : 'Check for updates'}
+            </button>
+          </div>
+        )
+    }
+  }
 
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="overlay" />
-        <Dialog.Content className="sheet sheet-wide" aria-describedby={undefined}>
-          <Dialog.Close className="icon-btn sheet-close" aria-label="Close">
-            <X size={18} aria-hidden />
-          </Dialog.Close>
-          <div className="sheet-head">
-            <Dialog.Title>Settings</Dialog.Title>
-          </div>
-
-          <section className="settings-section" aria-labelledby="set-appearance">
-            <h3 id="set-appearance">Appearance</h3>
-            <div className="segmented" role="radiogroup" aria-labelledby="set-appearance">
-              {THEMES.map(([id, name]) => (
-                <button key={id} role="radio" aria-checked={app.theme === id} className="seg" onClick={() => void window.ham.settings.setTheme(id)}>
-                  {name}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="settings-section" aria-labelledby="set-inbox">
-            <h3 id="set-inbox">Linked inbox</h3>
-            {linked ? (
-              <div className="linked-inbox">
-                <span className={`dot dot-${inbox.state}`} aria-hidden />
-                <span className="linked-text">
-                  <strong>{inbox.email}</strong>
-                  <span className="muted small">
-                    {inbox.state === 'connected' ? inbox.host : inbox.state === 'connecting' ? 'Connecting…' : inbox.error}
+        <Dialog.Overlay className="st-overlay" />
+        <Dialog.Content
+          className="st-sheet"
+          aria-describedby={undefined}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault()
+            navRefs.current[section]?.focus()
+          }}
+        >
+          <nav className="st-nav" aria-label="Settings sections">
+            <Dialog.Title asChild>
+              <h1 className="st-nav-title">Settings</h1>
+            </Dialog.Title>
+            {SETTINGS_SECTIONS.map((s, i) => {
+              const Icon = s.icon
+              return (
+                <button
+                  key={s.id}
+                  ref={(el) => {
+                    navRefs.current[s.id] = el
+                  }}
+                  type="button"
+                  className="st-nav-item"
+                  aria-current={s.id === section ? 'page' : undefined}
+                  onClick={() => setSection(s.id)}
+                  onKeyDown={(e) => navKey(e, i)}
+                >
+                  <span className="st-nav-icon" aria-hidden>
+                    <Icon size={13} strokeWidth={2} />
                   </span>
-                </span>
-                <button className="btn" onClick={() => void window.ham.inbox.unlink().then(() => toast('Inbox unlinked'))}>
-                  Unlink
+                  {s.label}
                 </button>
-              </div>
-            ) : (
-              <form className="inbox-form" onSubmit={link}>
-                <div className="providers" role="radiogroup" aria-label="Provider">
-                  {PROVIDERS.map((p) => (
-                    <button
-                      type="button"
-                      key={p.id}
-                      role="radio"
-                      aria-checked={provider === p.id}
-                      className="provider"
-                      onClick={() => {
-                        setProvider(p.id)
-                        setHost(p.host)
-                      }}
-                    >
-                      {p.name}
-                    </button>
-                  ))}
-                </div>
-                {prov && <p className="muted small">{prov.note}</p>}
-                <div className="field">
-                  <label htmlFor="imap-email">Email address</label>
-                  <input id="imap-email" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="imap-pass">App password</label>
-                  <input id="imap-pass" type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="imap-host">IMAP server</label>
-                  <input id="imap-host" value={host} placeholder="imap.example.com:993" onChange={(e) => setHost(e.target.value)} />
-                </div>
-                {error && <p className="error-text" role="alert">{error}</p>}
-                <div className="form-actions">
-                  <button type="submit" className="btn btn-primary" disabled={!canLink}>
-                    {linking ? 'Connecting…' : 'Link inbox'}
-                  </button>
-                </div>
-              </form>
-            )}
-          </section>
-
-          <section className="settings-section" aria-labelledby="set-lock">
-            <h3 id="set-lock">App lock</h3>
-            <AppLockSettings lock={app.lock} />
-          </section>
-
-          <section className="settings-section" aria-labelledby="set-slack">
-            <h3 id="set-slack">Slack</h3>
-            <button className="setting-check" role="checkbox" aria-checked={app.autoSlack} onClick={() => void window.ham.settings.setAutoSlack(!app.autoSlack)}>
-              <span className={`checkbox${app.autoSlack ? ' on' : ''}`} aria-hidden>
-                {app.autoSlack && <Check size={12} strokeWidth={3} />}
-              </span>
-              Sign in to Slack automatically
-            </button>
-          </section>
-
-          <section className="settings-section" aria-labelledby="set-about">
-            <h3 id="set-about">About</h3>
-            <div className="about-row">
-              <span>HAM {app.info.version}</span>
-              <button className="btn" disabled={checking} onClick={() => void checkUpdates()}>
-                {checking ? 'Checking…' : 'Check for updates'}
-              </button>
-            </div>
+              )
+            })}
+          </nav>
+          <section className="st-main" aria-labelledby="st-section-title">
+            <header className="st-head">
+              <h2 id="st-section-title">{title}</h2>
+              <Dialog.Close className="st-icon-btn" aria-label="Close">
+                <X size={14} aria-hidden />
+              </Dialog.Close>
+            </header>
+            <div className="st-body">{content()}</div>
           </section>
         </Dialog.Content>
       </Dialog.Portal>

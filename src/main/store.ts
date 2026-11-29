@@ -7,7 +7,7 @@ import { app } from 'electron'
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { migrateTemplate } from '@shared/fields'
-import { DEFAULT_VIEW, GROUP_BYS, LINE_KINDS, NO_TAGS, SORT_BYS, STATUS_FILTERS, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type SlackFieldDef, type Theme, type ViewSettings } from '@shared/types'
+import { COLUMN_WIDTH, DEFAULT_COLUMNS, DEFAULT_VIEW, PANEL_SIZE, GROUP_BYS, LINE_KINDS, NO_TAGS, STATUS_FILTERS, isSortBy, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type SlackFieldDef, type Theme, type ViewSettings } from '@shared/types'
 
 export interface StoredAccount extends Account {
   /** Electron session partition holding this account's cookies. */
@@ -190,11 +190,33 @@ function readRaw(file: string): ReadResult {
 }
 
 function migrateView(view: ViewSettings): ViewSettings {
-  return {
+  const v = {
     ...view,
     groupTpl: migrateTemplate(view.groupTpl),
     line1Tpl: migrateTemplate(view.line1Tpl),
     line2Tpl: migrateTemplate(view.line2Tpl)
+  }
+  return linesToColumns(v)
+}
+
+/**
+ * The list's template lines became the grid's template columns: carry a template
+ * first or second line over as a template column (once), so it isn't lost.
+ */
+export function linesToColumns(view: ViewSettings): ViewSettings {
+  const lines: { id: string; name: string; tpl: string; on: boolean }[] = [
+    { id: 'line1', name: 'First line', tpl: view.line1Tpl, on: view.line1 === 'tpl' },
+    { id: 'line2', name: 'Second line', tpl: view.line2Tpl, on: view.line2 === 'tpl' }
+  ]
+  const add = lines.filter((l) => l.on && !view.tplColumns.some((c) => c.id === l.id)).slice(0, Math.max(0, MAX_TPL_COLUMNS - view.tplColumns.length))
+  if (!add.length) return view.line1 === 'tpl' ? { ...view, line1: 'best' } : view
+  return {
+    ...view,
+    line1: view.line1 === 'tpl' ? 'best' : view.line1,
+    line2: view.line2 === 'tpl' ? 'email' : view.line2,
+    templateColumns: true,
+    tplColumns: [...view.tplColumns, ...add.map(({ id, name, tpl }) => ({ id, name, tpl }))],
+    columns: [...view.columns, ...add.map((l) => `t:${l.id}`).filter((c) => !view.columns.includes(c))]
   }
 }
 
@@ -208,13 +230,35 @@ const tpl = (v: unknown, fallback: string) => (typeof v === 'string' ? v.slice(0
 /** Only the named view settings, each checked; anything missing or odd (from an older version or a bad caller) gets its default. */
 export function withDefaults(view: Partial<ViewSettings>): ViewSettings {
   const v = view as Record<string, unknown>
-  const f = (v.filter && typeof v.filter === 'object' ? v.filter : {}) as Partial<Record<keyof ViewSettings['filter'], unknown>>
+
   const collapsed: Record<string, boolean> = {}
   if (v.collapsed && typeof v.collapsed === 'object' && !Array.isArray(v.collapsed)) {
     for (const [k, on] of Object.entries(v.collapsed).slice(0, MAX_COLLAPSED)) if (on === true && k.length <= 500) collapsed[k] = true
   }
+  const tplColumns = list(v.tplColumns, MAX_TPL_COLUMNS).flatMap((c) =>
+    isObj(c) && typeof c.id === 'string' && c.id && typeof c.name === 'string' && typeof c.tpl === 'string'
+      ? [{ id: c.id.slice(0, 100), name: c.name.slice(0, MAX_NAME), tpl: c.tpl.slice(0, MAX_TEMPLATE) }]
+      : []
+  )
+  const savedViews = list(v.savedViews, MAX_SAVED_VIEWS).flatMap((s) =>
+    isObj(s) && typeof s.id === 'string' && s.id && typeof s.name === 'string'
+      ? [
+          {
+            id: s.id.slice(0, 100),
+            name: s.name.slice(0, MAX_NAME),
+            filter: filterOf(s.filter),
+            sortBy: isSortBy(s.sortBy) ? s.sortBy : DEFAULT_VIEW.sortBy,
+            sortDir: oneOf(s.sortDir, ['asc', 'desc'] as const, DEFAULT_VIEW.sortDir),
+            groupBy: oneOf(s.groupBy, GROUP_BYS, DEFAULT_VIEW.groupBy),
+            groupTpl: tpl(s.groupTpl, DEFAULT_VIEW.groupTpl),
+            columns: columnsOf(s.columns),
+            ...(isObj(s.colWidths) ? { colWidths: widthsOf(s.colWidths) } : {})
+          }
+        ]
+      : []
+  )
   return {
-    sortBy: oneOf(v.sortBy, SORT_BYS, DEFAULT_VIEW.sortBy),
+    sortBy: isSortBy(v.sortBy) ? v.sortBy : DEFAULT_VIEW.sortBy,
     sortDir: oneOf(v.sortDir, ['asc', 'desc'] as const, DEFAULT_VIEW.sortDir),
     groupBy: oneOf(v.groupBy, GROUP_BYS, DEFAULT_VIEW.groupBy),
     groupTpl: tpl(v.groupTpl, DEFAULT_VIEW.groupTpl),
@@ -223,12 +267,58 @@ export function withDefaults(view: Partial<ViewSettings>): ViewSettings {
     line2: oneOf(v.line2, LINE_KINDS, DEFAULT_VIEW.line2),
     line2Tpl: tpl(v.line2Tpl, DEFAULT_VIEW.line2Tpl),
     collapsed,
-    filter: {
-      tags: Array.isArray(f.tags) ? f.tags.filter((t): t is string => typeof t === 'string') : [],
-      tagMode: f.tagMode === 'all' ? 'all' : 'any',
-      status: Array.isArray(f.status) ? f.status.filter((s): s is ViewSettings['filter']['status'][number] => STATUS_FILTERS.includes(s)) : []
-    }
+    filter: filterOf(v.filter),
+    columns: columnsOf(v.columns),
+    colWidths: widthsOf(v.colWidths),
+    density: oneOf(v.density, ['compact', 'comfortable'] as const, DEFAULT_VIEW.density),
+    panel: oneOf(v.panel, ['right', 'bottom'] as const, DEFAULT_VIEW.panel),
+    panelWidth: size(v.panelWidth, PANEL_SIZE, DEFAULT_VIEW.panelWidth),
+    panelHeight: size(v.panelHeight, PANEL_SIZE, DEFAULT_VIEW.panelHeight),
+    templateColumns: v.templateColumns === true,
+    tplColumns,
+    savedViews,
+    activeView: typeof v.activeView === 'string' && v.activeView.length <= 100 ? v.activeView : DEFAULT_VIEW.activeView
   }
+}
+
+const MAX_COLUMNS = 100
+const MAX_TPL_COLUMNS = 50
+const MAX_SAVED_VIEWS = 100
+const MAX_NAME = 200
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : [])
+
+function filterOf(raw: unknown): ViewSettings['filter'] {
+  const f = (isObj(raw) ? raw : {}) as Partial<Record<keyof ViewSettings['filter'], unknown>>
+  return {
+    tags: Array.isArray(f.tags) ? f.tags.filter((t): t is string => typeof t === 'string') : [],
+    tagMode: f.tagMode === 'all' ? 'all' : 'any',
+    status: Array.isArray(f.status) ? f.status.filter((s): s is ViewSettings['filter']['status'][number] => STATUS_FILTERS.includes(s)) : []
+  }
+}
+
+/** A whole number of px within limits, or the fallback. */
+function size(v: unknown, limits: { min: number; max: number }, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(limits.max, Math.max(limits.min, v))) : fallback
+}
+
+/** Column widths by column id: sizes only, within limits. */
+function widthsOf(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (!isObj(raw)) return out
+  // The newest widths win once there are too many (older ones are often for columns that are gone).
+  for (const [id, w] of Object.entries(raw).slice(-MAX_COLUMNS)) {
+    if (id.length <= 200 && typeof w === 'number' && Number.isFinite(w)) out[id] = size(w, COLUMN_WIDTH, 0)
+  }
+  return out
+}
+
+/** A column list: strings, no repeats, always starting with the name. Missing: the default columns. */
+function columnsOf(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_COLUMNS]
+  const cols = [...new Set(raw.slice(0, MAX_COLUMNS).filter((c): c is string => typeof c === 'string' && c.length > 0 && c.length <= 200))]
+  return ['name', ...cols.filter((c) => c !== 'name')]
 }
 
 export class Store {
@@ -379,8 +469,11 @@ export class Store {
   pruneFilter(view: ViewSettings): ViewSettings {
     const ids = new Set(this.data.tags.map((t) => t.id))
     const keep = (t: string) => (t === NO_TAGS ? ids.size > 0 : ids.has(t))
-    const f = view.filter
-    return f.tags.every(keep) ? view : { ...view, filter: { ...f, tags: f.tags.filter(keep) } }
+    const prune = <T extends { filter: ViewSettings['filter'] }>(v: T): T => (v.filter.tags.every(keep) ? v : { ...v, filter: { ...v.filter, tags: v.filter.tags.filter(keep) } })
+    // Saved views too: otherwise switching to one would always look edited.
+    const savedViews = view.savedViews.some((s) => !s.filter.tags.every(keep)) ? view.savedViews.map(prune) : view.savedViews
+    const pruned = prune(view)
+    return pruned === view && savedViews === view.savedViews ? view : { ...pruned, savedViews }
   }
 
   remove(id: string) {

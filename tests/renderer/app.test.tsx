@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_VIEW, type Account, type AppState, type HamEvent } from '../../src/shared/types'
 import { App } from '../../src/renderer/src/App'
+import { cellId } from '../../src/renderer/src/components/AccountGrid'
 import { acct } from './helpers'
 
 // The template sandbox is an iframe happy-dom can't load; nothing here needs templates.
@@ -63,9 +64,12 @@ async function mount(accounts: Account[], api: Record<string, unknown> = {}) {
   return ham
 }
 
-const heading = () => document.querySelector('.detail-header h1')?.textContent
-const row = (a: Account) => document.getElementById(`account-${a.id}`)!
-const check = (a: Account) => row(a).closest('.account-row')!.querySelector('.row-check')!
+const heading = () => document.querySelector('.panel-header h1')?.textContent
+const nameCell = (a: Account) => document.getElementById(cellId(a.id, 'name'))!
+/** A click on an account's name opens it in the panel. */
+const open = (a: Account) => fireEvent.mouseDown(nameCell(a), { button: 0 })
+const check = (a: Account) => nameCell(a).querySelector('.row-check')!
+const sink = () => document.querySelector('.grid-sink') as HTMLTextAreaElement
 const firstName = () => screen.getByLabelText('First name') as HTMLInputElement
 const discardDialog = () => screen.queryByRole('alertdialog', { name: 'Discard unsaved changes?' })
 
@@ -83,8 +87,10 @@ describe('App: unsaved profile changes', () => {
   it('switches straight away when nothing is edited', async () => {
     const [a, b] = [ann(), bo()]
     await mount([a, b])
+    expect(heading()).toBeUndefined()
+    open(a)
     expect(heading()).toBe('Ann Lee')
-    fireEvent.click(row(b))
+    open(b)
     expect(discardDialog()).toBeNull()
     expect(heading()).toBe('Bo Ray')
   })
@@ -92,8 +98,9 @@ describe('App: unsaved profile changes', () => {
   it('asks before a click on another account throws edits away', async () => {
     const [a, b] = [ann(), bo()]
     await mount([a, b])
+    open(a)
     fireEvent.change(firstName(), { target: { value: 'Annie' } })
-    fireEvent.click(row(b))
+    open(b)
     const dialog = discardDialog()!
     expect(dialog).toBeTruthy()
     expect(heading()).toBe('Ann Lee')
@@ -102,7 +109,7 @@ describe('App: unsaved profile changes', () => {
     expect(heading()).toBe('Ann Lee')
     expect(firstName().value).toBe('Annie')
 
-    fireEvent.click(row(b))
+    open(b)
     fireEvent.click(within(discardDialog()!).getByRole('button', { name: 'Discard' }))
     expect(heading()).toBe('Bo Ray')
     expect(firstName().value).toBe('Bo')
@@ -111,8 +118,10 @@ describe('App: unsaved profile changes', () => {
   it('asks before keyboard navigation and menu shortcuts switch accounts', async () => {
     const [a, b] = [ann(), bo()]
     await mount([a, b])
+    open(a)
     fireEvent.change(firstName(), { target: { value: 'Annie' } })
-    fireEvent.keyDown(row(a), { key: 'ArrowDown' })
+    // The open panel follows the grid's cursor.
+    fireEvent.keyDown(sink(), { key: 'ArrowDown' })
     expect(discardDialog()).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
 
@@ -125,16 +134,18 @@ describe('App: unsaved profile changes', () => {
   it('asks before picking accounts replaces the form with the bulk pane', async () => {
     const [a, b] = [ann(), bo()]
     await mount([a, b])
+    open(a)
     fireEvent.change(firstName(), { target: { value: 'Annie' } })
     fireEvent.click(check(b))
     expect(discardDialog()).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
-    expect(document.querySelectorAll('.account-row.checked')).toHaveLength(0)
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(0)
   })
 
   it('keeps edits through a background state update', async () => {
     const [a, b] = [ann(), bo()]
     await mount([a, b])
+    open(a)
     fireEvent.change(firstName(), { target: { value: 'Annie' } })
     act(() => emit({ type: 'state', state: state([{ ...a, firstName: 'Anna', lastName: 'Li' }, b]) }))
     expect(firstName().value).toBe('Annie')
@@ -144,11 +155,26 @@ describe('App: unsaved profile changes', () => {
   it('still reverts with Escape', async () => {
     const [a, b] = [ann(), bo()]
     await mount([a, b])
+    open(a)
     fireEvent.change(firstName(), { target: { value: 'Annie' } })
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(firstName().value).toBe('Ann')
-    fireEvent.click(row(b))
+    open(b)
     expect(discardDialog()).toBeNull()
+  })
+
+  it('closes the panel, and opens it again on the next account chosen', async () => {
+    const [a, b] = [ann(), bo()]
+    await mount([a, b])
+    open(a)
+    fireEvent.click(screen.getByRole('button', { name: 'Close panel' }))
+    expect(heading()).toBeUndefined()
+    // Moving around the grid leaves it closed…
+    fireEvent.keyDown(sink(), { key: 'ArrowDown' })
+    expect(heading()).toBeUndefined()
+    // …and Space opens the row the cursor is on.
+    fireEvent.keyDown(sink(), { key: ' ' })
+    expect(heading()).toBe('Bo Ray')
   })
 })
 
@@ -160,19 +186,22 @@ describe('App: range selection', () => {
     await mount(list)
     fireEvent.click(check(list[0]))
     fireEvent.click(check(list[2]), { shiftKey: true })
-    const checked = [...document.querySelectorAll('.account-row.checked .row-main')].map((el) => el.id)
-    expect(checked).toEqual([list[0], list[1], list[2]].map((a) => `account-${a.id}`))
+    const checked = [...document.querySelectorAll('.grid-row.checked .kind-name')].map((el) => el.id)
+    expect(checked).toEqual([list[0], list[1], list[2]].map((a) => cellId(a.id, 'name')))
     expect(screen.getByText('3 selected')).toBeTruthy()
   })
 
-  it('extends from the open account with Shift+arrow', async () => {
+  it('extends the cell selection with Shift+arrow', async () => {
     const list = [acct(), acct(), acct()]
     await mount(list)
-    fireEvent.keyDown(row(list[0]), { key: 'ArrowDown', shiftKey: true })
-    fireEvent.keyDown(row(list[1]), { key: 'ArrowDown', shiftKey: true })
-    expect(document.querySelectorAll('.account-row.checked')).toHaveLength(3)
-    fireEvent.keyDown(row(list[2]), { key: 'ArrowUp', shiftKey: true })
-    expect(document.querySelectorAll('.account-row.checked')).toHaveLength(2)
+    const selected = () => document.querySelectorAll('.kind-name[aria-selected="true"]').length
+    fireEvent.keyDown(sink(), { key: 'ArrowDown', shiftKey: true })
+    fireEvent.keyDown(sink(), { key: 'ArrowDown', shiftKey: true })
+    expect(selected()).toBe(3)
+    fireEvent.keyDown(sink(), { key: 'ArrowUp', shiftKey: true })
+    expect(selected()).toBe(2)
+    // Picking accounts is separate from the cell selection.
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(0)
   })
 })
 

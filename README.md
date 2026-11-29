@@ -7,7 +7,7 @@
 
 <p align="center">Hack Club Account Manager: all your Hack Club accounts in one desktop app.</p>
 
-![HAM showing a Hack Club account's profile](docs/screenshots/profile.png)
+![HAM's account grid with an account open in the panel](docs/screenshots/profile.png)
 
 HAM signs in to [Hack Club Auth](https://auth.hackclub.com) with your email, keeps each account signed in on its own, and lets you change the name and phone number on each one, plus its Hack Club Slack profile. It runs on macOS, Windows and Linux.
 
@@ -15,28 +15,31 @@ HAM signs in to [Hack Club Auth](https://auth.hackclub.com) with your email, kee
 
 - **Add accounts by email, a pasted list, or straight from your inbox.** Accounts appear at once and sign in inline. A queue keeps within Hack Club Auth's rate limits.
 - **Link an inbox** (Gmail, iCloud, Fastmail or any IMAP over TLS, read-only) and sign-in codes fill themselves in. You only ever type authenticator codes.
-- **Every account in one list**, with its Slack profile picture (from [Cachet](https://cachet.hackclub.com)) and a "Signed out" badge when a session has ended.
+- **Every account in one grid**, with its Slack profile picture (from [Cachet](https://cachet.hackclub.com)) and a badge when a session has ended or a sign-in needs you. Pick the columns (any Hack Club or Slack field, status, tags, group, session expiry), their order and their widths (drag a header's edge, or double-click it to fit), sort by any column (click its header), choose compact or comfortable rows, and put the account panel on the right or along the bottom, dragging its border to size it.
+- **Edit like a spreadsheet:** type into a cell, copy and paste blocks to and from a spreadsheet, drag the fill handle or press Cmd+D to fill down. Edits wait, marked, until you review and apply them, with undo and redo along the way (and Undo after applying, too).
+- **Saved views:** a filter, sort, grouping and columns under a name, next to the built-in All accounts and Needs attention.
 - **A command palette** (Cmd+K) to jump to any account or run an action.
 - **Edit name and phone number.** Changes save straight to auth.hackclub.com.
 - **Edit the Slack profile:** full name, display name, title, pronouns, status (and when it clears), timezone, and every field Hack Club Slack adds (Manager, Website, School, Birthday and so on). HAM reads the field list from Slack, so new fields show up by themselves. It saves with the account's own Slack sign-in, after you've opened Slack once in HAM.
-- **Local names** that only HAM keeps ("Personal", "Club leads"), to tell look-alike accounts apart. The list shows each account by its local name, then its Slack display name, Slack full name, and finally its Hack Club name. Search for them, set them in bulk, or use `{{ account.local }}` in templates.
+- **Local names** that only HAM keeps ("Personal", "Club leads"), to tell look-alike accounts apart. The grid names each account by its local name, then its Slack display name, Slack full name, and finally its Hack Club name. Search for them, set them in bulk, or use `{{ account.local }}` in templates.
 - **Select and bulk edit** any of those fields with Jinja templates (`{{ account.hca.first | lower }}-alt{{ index }}`, with Slack fields under `account.slack`, Slack's own fields under `account.slack.fields`, and the Slack user ID as `account.slack.id`): preview every change, apply in the background, undo. Sign out of a whole selection at once, too.
-- **View options:** sort, group and choose what each row shows, including templates.
+- **Template columns** (turn them on in Settings › Advanced): columns worked out from a Jinja template for each account.
 - **Organise the list:** pin accounts to the top, drag them into your own order, sort them into groups, and add coloured tags (as many per account as you like). Deleting a group or tag can be undone.
 - **Filters** by tag (any or all of them, or untagged) and by status: signed in, signed out, needs attention, adding.
-- **Export and import the account list** as a JSON file: emails, local names, groups, tags, pins and order, plus view settings. No sessions or tokens go in it, so imported accounts sign in again through the queue. Accounts already in HAM are left as they are.
+- **Export and import the account list** as a JSON file: emails, local names, groups, tags, pins and order, plus the sort, grouping and filter. The grid's columns and saved views stay on this computer. No sessions or tokens go in it, so imported accounts sign in again through the queue. Accounts already in HAM are left as they are.
 - **Launch Slack** for any account in its own window, signed in through Hack Club. Sign a whole selection or group in to Slack at once from the right-click menu (hidden windows finish Hack Club's Slack sign-in, then close), or turn on **Sign in to Slack automatically** in Settings for every account that's on Slack. Sign out of Slack on one account without signing out of Hack Club.
 - **Slack tokens:** sign an account in to Slack afresh and copy its `xoxd` cookie and workspace and enterprise `xoxc` tokens, one at a time or all at once as a `.env` (`SLACK_XOXD`, `SLACK_TEAM_XOXC`, `SLACK_ENTERPRISE_XOXC`, the same names as [hc-slack-auth](https://github.com/ingoau/hc-slack-auth)).
-- **The Hack Club Auth dashboard, embedded** for each account and already signed in, or popped out into its own window. It's locked to auth.hackclub.com: it can't be used to sign in to other apps, and other links open in your browser.
-- **App lock:** set a password in Settings and HAM locks when idle (after 1 to 60 minutes, or never), when the computer sleeps or its screen locks, and with Cmd+L. Unlock with the password, or with Touch ID on macOS and Windows Hello on Windows. Locking closes every Slack, dashboard and pop-out window. Forgot the password? Reset signs every account out and unlinks the inbox, but keeps the account list.
-- **Light and dark** themes that follow your system, plus keyboard shortcuts.
+- **The Hack Club Auth dashboard** for each account in its own window, already signed in. It's locked to auth.hackclub.com: it can't be used to sign in to other apps, and other links open in your browser.
+- **App lock:** set a password in Settings and HAM locks when idle (after 1 to 60 minutes, or never), when the computer sleeps or its screen locks, and with Cmd+L. Unlock with the password, or with Touch ID on macOS and Windows Hello on Windows. Locking closes every Slack, dashboard and pop-out window. Forgot the password? Reset signs every account out and unlinks the inbox, but keeps the account list. Nothing real sits behind the lock screen: the blurred list there is made-up text.
+- **Light and dark** themes that follow your system (or pick one from the gear menu), plus keyboard shortcuts, listed in Settings.
 
 | | |
 | --- | --- |
-| ![Adding an account](docs/screenshots/sign-in-code.png) | ![The embedded dashboard](docs/screenshots/dashboard.png) |
-| ![Dark mode](docs/screenshots/profile-dark.png) | ![A signed-out account](docs/screenshots/signed-out.png) |
-| ![Setting a local name](docs/screenshots/local-name.png) | ![Local names in the list](docs/screenshots/local-name-list.png) |
-| ![Editing the Slack profile](docs/screenshots/slack-profile.png) | |
+| ![Editing cells, waiting to be applied](docs/screenshots/grid-editing.png) | ![Reviewing changes before applying them](docs/screenshots/apply-review.png) |
+| ![Bulk editing a selection](docs/screenshots/bulk-edit.png) | ![Dark mode, with the panel along the bottom](docs/screenshots/profile-dark.png) |
+| ![Settings](docs/screenshots/settings.png) | ![The gear menu](docs/screenshots/quick-settings.png) |
+| ![The lock screen](docs/screenshots/lock.png) | ![Adding an account](docs/screenshots/sign-in-code.png) |
+| ![Editing the Slack profile](docs/screenshots/slack-profile.png) | ![A signed-out account](docs/screenshots/signed-out.png) |
 
 ## Install
 
@@ -55,16 +58,23 @@ Cmd on macOS, Ctrl on Windows and Linux. Alt is Option on macOS.
 | Cmd+N | Add accounts |
 | Cmd+K or Cmd+F | Command palette: find an account or run an action |
 | Cmd+, | Settings |
-| Cmd+S | Save profile |
-| Esc | Revert unsaved changes, or close a dialog |
-| Cmd+R | Refresh the account (or reload the dashboard) |
-| Cmd+Shift+D | Switch between Profile and Hack Club Auth |
+| Cmd+/ | Keyboard shortcuts |
+| Cmd+S | Apply the grid's changes (or save the open profile) |
+| Esc | Revert unsaved changes, close the account panel, or close a dialog |
+| Cmd+R | Refresh the account |
+| Cmd+Shift+D | Open Hack Club Auth |
+| Cmd+I or Space | Show or hide the account panel |
+| Shift+Space | Select or deselect the account the cursor is on |
 | Cmd+L | Lock HAM (with an app lock password set) |
-| Cmd+1 to Cmd+9 | Switch to account 1 to 9 |
-| Up / Down | Move through the account list |
-| Shift+Up / Down | Extend the selection |
-| Space | Select or deselect the focused account |
-| Cmd+click / Shift+click | Select an account / a range |
+| Cmd+1 to Cmd+9 | Open account 1 to 9 |
+| Arrows, Tab | Move between cells |
+| Shift+arrows | Extend the cell selection |
+| Enter or F2 | Edit a cell (typing starts editing too) |
+| Cmd+C / Cmd+X / Cmd+V | Copy, cut and paste cells |
+| Backspace | Clear cells |
+| Cmd+D | Fill down |
+| Cmd+Z / Cmd+Shift+Z | Undo and redo the grid's changes |
+| Click / Shift+click a checkbox | Select an account / a range |
 | Cmd+A | Select all accounts (or the text in a field) |
 | Cmd+Shift+A | Deselect all |
 | Cmd+Shift+P | Pin or unpin |

@@ -177,6 +177,7 @@ describe('viewFromImport', () => {
   it('maps filter tags to ids by name and keeps collapsed sections', () => {
     const exported = buildExport(src, null).view!
     const mine: AccountTag[] = [{ id: 'x9', name: 'lead', color: 'red' }]
+    expect(viewFromImport({ ...exported, sortBy: 'col:t:gone' }, mine, DEFAULT_VIEW).sortBy).toBe('line1')
     const v = viewFromImport({ ...exported, filter: { ...exported.filter, tags: ['Lead', 'Gone'] } }, mine, { ...DEFAULT_VIEW, collapsed: { pinned: true } })
     expect(v.filter).toEqual({ tags: ['x9', NO_TAGS], tagMode: 'all', status: ['signed-in'] })
     expect(v.collapsed).toEqual({ pinned: true })

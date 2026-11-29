@@ -129,10 +129,13 @@ export interface UpdateInfo {
 export type Theme = 'system' | 'light' | 'dark'
 
 export type LineKind = 'best' | 'local' | 'hca' | 'sfull' | 'sdisplay' | 'email' | 'tpl' | 'none'
-export type SortBy = 'manual' | 'line1' | 'hca' | 'sdisplay' | 'email' | 'added' | 'status'
+/** A fixed sort, or `col:<column id>`: by what a grid column shows. */
+export type SortBy = 'manual' | 'line1' | 'hca' | 'sdisplay' | 'email' | 'added' | 'status' | `col:${string}`
 export type GroupBy = 'none' | 'status' | 'domain' | 'slack' | 'tpl'
 export const LINE_KINDS: readonly LineKind[] = ['best', 'local', 'hca', 'sfull', 'sdisplay', 'email', 'tpl', 'none']
 export const SORT_BYS: readonly SortBy[] = ['manual', 'line1', 'hca', 'sdisplay', 'email', 'added', 'status']
+export const isSortBy = (v: unknown): v is SortBy =>
+  typeof v === 'string' && ((SORT_BYS as readonly string[]).includes(v) || (v.startsWith('col:') && v.length > 4 && v.length <= 200))
 export const GROUP_BYS: readonly GroupBy[] = ['none', 'status', 'domain', 'slack', 'tpl']
 
 export interface ViewSettings {
@@ -148,7 +151,58 @@ export interface ViewSettings {
   collapsed: Record<string, boolean>
   /** Which accounts the list shows. */
   filter: AccountFilter
+  /** The grid's columns, left to right (see COLUMN ids in the renderer's columns.ts). */
+  columns: string[]
+  /** Column widths the user dragged, in px, by column id (others keep their own width). */
+  colWidths: Record<string, number>
+  density: Density
+  /** Where the account panel sits next to the grid. */
+  panel: PanelSide
+  /** The panel's size when it's on the right (width) and along the bottom (height), in px. */
+  panelWidth: number
+  panelHeight: number
+  /** Advanced: columns computed from a template. */
+  templateColumns: boolean
+  tplColumns: TemplateColumn[]
+  /** Views the user saved: a filter, sort, grouping and columns under a name. */
+  savedViews: SavedView[]
+  /** The view the list was last switched to: a built-in one (BUILTIN_VIEWS) or a saved view's id. */
+  activeView: string
 }
+
+export type Density = 'compact' | 'comfortable'
+export type PanelSide = 'right' | 'bottom'
+
+/** A grid column whose cells are a template rendered for each account. */
+export interface TemplateColumn {
+  id: string
+  name: string
+  tpl: string
+}
+
+/** The parts of the view a saved view keeps. */
+export interface SavedView {
+  id: string
+  name: string
+  filter: AccountFilter
+  sortBy: SortBy
+  sortDir: 'asc' | 'desc'
+  groupBy: GroupBy
+  groupTpl: string
+  columns: string[]
+  colWidths?: Record<string, number>
+}
+
+/** Views every list has: everything, and the accounts that need you. */
+export const BUILTIN_VIEWS = ['all', 'attention'] as const
+
+/** Column and panel sizes are kept within these. */
+export const COLUMN_WIDTH = { min: 60, max: 800 } as const
+export const PANEL_WIDTH = 360
+export const PANEL_HEIGHT = 320
+export const PANEL_SIZE = { min: 240, max: 1400 } as const
+
+export const DEFAULT_COLUMNS = ['name', 'email', 'f:display_name', 'f:title', 'f:pronouns', 'status', 'expires']
 
 /** Status buckets for the sidebar filter. */
 export type StatusFilter = 'signed-in' | 'signed-out' | 'attention' | 'adding'
@@ -178,7 +232,17 @@ export const DEFAULT_VIEW: ViewSettings = {
   line2: 'email',
   line2Tpl: '{{ account.email }}',
   collapsed: {},
-  filter: EMPTY_FILTER
+  filter: EMPTY_FILTER,
+  columns: DEFAULT_COLUMNS,
+  density: 'compact',
+  panel: 'right',
+  templateColumns: false,
+  tplColumns: [],
+  savedViews: [],
+  activeView: 'all',
+  colWidths: {},
+  panelWidth: PANEL_WIDTH,
+  panelHeight: PANEL_HEIGHT
 }
 
 export interface InboxStatus {
@@ -340,6 +404,10 @@ export type MenuCommand =
   | { type: 'save' }
   | { type: 'refresh' }
   | { type: 'toggle-tab' }
+  | { type: 'toggle-panel' }
+  | { type: 'undo' }
+  | { type: 'redo' }
+  | { type: 'show-shortcuts' }
   | { type: 'select-index'; index: number }
   | { type: 'sign-out' }
   | { type: 'select-all' }

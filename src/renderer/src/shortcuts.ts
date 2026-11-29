@@ -1,0 +1,89 @@
+// HAM's keyboard shortcuts, for the Keyboard Shortcuts settings and tooltips.
+// The menu's own accelerators live in src/main/menu.ts; keep the two in step.
+
+/** One key in a shortcut: "mod" is ⌘ on macOS and Ctrl elsewhere. */
+export type Key = 'mod' | 'shift' | 'alt' | 'ctrl' | string
+
+export interface Shortcut {
+  id: string
+  label: string
+  /** Alternatives: each is the keys pressed together. */
+  keys: Key[][]
+}
+
+export interface ShortcutGroup {
+  name: string
+  shortcuts: Shortcut[]
+}
+
+const s = (id: string, label: string, ...keys: Key[][]): Shortcut => ({ id, label, keys })
+
+export const SHORTCUTS: ShortcutGroup[] = [
+  {
+    name: 'General',
+    shortcuts: [
+      s('palette', 'Search accounts and actions', ['mod', 'K'], ['mod', 'F']),
+      s('add', 'Add accounts', ['mod', 'N']),
+      s('filter', 'Filter accounts', ['mod', 'shift', 'L']),
+      s('settings', 'Settings', ['mod', ',']),
+      s('shortcuts', 'Keyboard shortcuts', ['mod', '/']),
+      s('lock', 'Lock HAM (with an app lock password)', ['mod', 'L'])
+    ]
+  },
+  {
+    name: 'Grid',
+    shortcuts: [
+      s('move', 'Move between cells', ['←'], ['↑'], ['→'], ['↓'], ['Tab'], ['shift', 'Tab']),
+      s('extend', 'Extend the selection', ['shift', '←'], ['shift', '↑'], ['shift', '→'], ['shift', '↓']),
+      s('edit', 'Edit a cell', ['↵'], ['F2']),
+      s('cancel', 'Cancel editing', ['Esc']),
+      s('copy', 'Copy cells', ['mod', 'C']),
+      s('cut', 'Cut cells', ['mod', 'X']),
+      s('paste', 'Paste cells', ['mod', 'V']),
+      s('clear', 'Clear cells', ['⌫']),
+      s('fill-down', 'Fill down', ['mod', 'D']),
+      s('undo', 'Undo', ['mod', 'Z']),
+      s('redo', 'Redo', ['mod', 'shift', 'Z']),
+      s('apply', 'Apply changes', ['mod', 'S'])
+    ]
+  },
+  {
+    name: 'Accounts',
+    shortcuts: [
+      s('panel', 'Show or hide the account panel', ['mod', 'I'], ['Space']),
+      s('pick', 'Select or deselect the row', ['shift', 'Space']),
+      s('select-all', 'Select all accounts', ['mod', 'A']),
+      s('deselect', 'Deselect all', ['mod', 'shift', 'A']),
+      s('open-n', 'Open account 1 to 9', ['mod', '1–9']),
+      s('refresh', 'Refresh', ['mod', 'R']),
+      s('hca', 'Open Hack Club Auth', ['mod', 'shift', 'D']),
+      s('pin', 'Pin or unpin', ['mod', 'shift', 'P']),
+      s('move-row', 'Move up or down', ['alt', 'mod', '↑'], ['alt', 'mod', '↓']),
+      s('new-group', 'New group', ['mod', 'shift', 'N']),
+      s('new-tag', 'New tag', ['mod', 'shift', 'T'])
+    ]
+  }
+]
+
+/** How a key reads on this platform. */
+export function keyLabel(key: Key, mac: boolean): string {
+  switch (key) {
+    case 'mod':
+      return mac ? '⌘' : 'Ctrl'
+    case 'shift':
+      return mac ? '⇧' : 'Shift'
+    case 'alt':
+      return mac ? '⌥' : 'Alt'
+    case 'ctrl':
+      return mac ? '⌃' : 'Ctrl'
+    default:
+      return key
+  }
+}
+
+/** A shortcut's first key combination as one string, for tooltips: "⌘Z" or "Ctrl+Z". */
+export function shortcutText(id: string, mac: boolean): string {
+  const sc = SHORTCUTS.flatMap((g) => g.shortcuts).find((x) => x.id === id)
+  if (!sc) return ''
+  return sc.keys[0].map((k) => keyLabel(k, mac)).join(mac ? '' : '+')
+}

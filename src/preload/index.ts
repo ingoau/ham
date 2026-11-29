@@ -60,12 +60,6 @@ const api: HamApi = {
     findAddresses: () => call('inbox.findAddresses')
   },
   dashboard: {
-    show: (accountId, bounds) => call('dashboard.show', accountId, bounds),
-    setBounds: (bounds) => call('dashboard.setBounds', bounds),
-    hide: () => call('dashboard.hide'),
-    back: () => call('dashboard.back'),
-    home: () => call('dashboard.home'),
-    reload: () => call('dashboard.reload'),
     popOut: (accountId) => call('dashboard.popOut', accountId)
   },
   lock: {

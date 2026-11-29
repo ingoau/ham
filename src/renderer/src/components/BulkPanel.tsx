@@ -102,7 +102,7 @@ export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSig
       <header className="detail-header">
         <div className="avatar-stack" aria-hidden>
           {picked.slice(0, 4).map((a) => (
-            <Avatar key={a.id} account={a} size={44} />
+            <Avatar key={a.id} account={a} size={26} />
           ))}
         </div>
         <div className="who">

@@ -17,7 +17,10 @@ const status = (patch: Partial<LockStatus> = {}): LockStatus => ({
 
 let emit: (e: HamEvent) => void = () => {}
 
-async function mount(initial: LockStatus, lock: Record<string, unknown> = {}) {
+// What the lock screen reads off `window.ham`, to show it never touches account data.
+let touched = new Set<string>()
+
+async function mount(initial: LockStatus, lock: Record<string, unknown> = {}, ham: Record<string, unknown> = {}) {
   const api = {
     status: vi.fn(async () => initial),
     unlock: vi.fn(async () => ({ ok: true })),
@@ -25,13 +28,21 @@ async function mount(initial: LockStatus, lock: Record<string, unknown> = {}) {
     reset: vi.fn(async () => {}),
     ...lock
   }
-  ;(window as unknown as { ham: unknown }).ham = {
+  touched = new Set()
+  const bridge: Record<string, unknown> = {
+    ...ham,
     lock: api,
     onEvent: (cb: (e: HamEvent) => void) => {
       emit = cb
       return () => {}
     }
   }
+  ;(window as unknown as { ham: unknown }).ham = new Proxy(bridge, {
+    get(target, key) {
+      if (typeof key === 'string') touched.add(key)
+      return target[key as string]
+    }
+  })
   render(
     <LockGate>
       <p>accounts</p>
@@ -131,5 +142,82 @@ describe('the lock gate', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Sign out and reset' }))
     })
     expect(api.reset).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the password field and the button off while Touch ID is asking', async () => {
+    let answer: (r: { ok: boolean; message?: string }) => void = () => {}
+    const api = await mount(status({ biometry: 'touch-id', biometrics: true }), {
+      unlockBiometric: vi.fn(() => new Promise((resolve) => (answer = resolve)))
+    })
+    // Opened locked: it asks by itself once the window has focus.
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(api.unlockBiometric).toHaveBeenCalledTimes(1)
+    const input = screen.getByLabelText('Password') as HTMLInputElement
+    const bio = screen.getByRole('button', { name: 'Unlock with Touch ID' }) as HTMLButtonElement
+    expect(input.disabled).toBe(true)
+    expect(bio.disabled).toBe(true)
+    expect(bio.getAttribute('aria-busy')).toBe('true')
+    expect(bio.querySelector('.lf-spin')).not.toBeNull()
+    // A password typed in before can't be sent meanwhile either.
+    expect((screen.getByRole('button', { name: 'Unlock' }) as HTMLButtonElement).disabled).toBe(true)
+
+    await act(async () => answer({ ok: false, message: 'Couldn’t unlock. Try again.' }))
+    expect(input.disabled).toBe(false)
+    expect(bio.disabled).toBe(false)
+    expect(bio.getAttribute('aria-busy')).toBeNull()
+    expect(bio.querySelector('.lf-spin')).toBeNull()
+    expect(document.activeElement).toBe(input)
+    expect(screen.getByRole('alert').textContent).toBe('Couldn’t unlock. Try again.')
+
+    // Asking again from the button does the same.
+    await act(async () => {
+      fireEvent.click(bio)
+    })
+    expect(api.unlockBiometric).toHaveBeenCalledTimes(2)
+    expect(input.disabled).toBe(true)
+    expect(bio.getAttribute('aria-busy')).toBe('true')
+    await act(async () => answer({ ok: false, message: '' }))
+    expect(input.disabled).toBe(false)
+    expect(bio.getAttribute('aria-busy')).toBeNull()
+  })
+})
+
+describe('the lock screen backdrop', () => {
+  const accounts = ['Orpheus Dino', 'orpheus.dino@example.com', 'Heidi Hackbot', 'heidi@hackclub.com', 'Robotics']
+  const getState = vi.fn(async () => ({ accounts: accounts.map((a) => ({ name: a, email: a })) }))
+
+  it('is scrambled gibberish, hidden from assistive tech, and never reads account data', async () => {
+    await mount(status(), {}, { getState, listAccounts: getState })
+    const backdrop = document.querySelector('.lf-backdrop') as HTMLElement
+    expect(backdrop).not.toBeNull()
+    expect(backdrop.getAttribute('aria-hidden')).toBe('true')
+    expect(backdrop.hasAttribute('inert')).toBe(true)
+    expect(backdrop.querySelectorAll('.lf-bd-avatar').length).toBeGreaterThanOrEqual(18)
+    const text = backdrop.textContent ?? ''
+    expect(text).toMatch(/^[A-Za-z .]+$/)
+    for (const a of accounts) expect(text).not.toContain(a)
+    expect(getState).not.toHaveBeenCalled()
+    expect([...touched].sort()).toEqual(['lock', 'onEvent'])
+    // Nothing in it is reachable by role or label.
+    expect(screen.getAllByRole('button').every((b) => !backdrop.contains(b))).toBe(true)
+  })
+
+  it('makes up new gibberish each time HAM locks', async () => {
+    await mount(status({ locked: false }))
+    const scrambles: string[] = []
+    for (let i = 0; i < 3; i++) {
+      act(() => emit({ type: 'lock', status: status() }))
+      const text = document.querySelector('.lf-backdrop')?.textContent ?? ''
+      expect(text.length).toBeGreaterThan(100)
+      // A status change while locked keeps the same backdrop.
+      act(() => emit({ type: 'lock', status: status({ idleMinutes: 5 }) }))
+      expect(document.querySelector('.lf-backdrop')?.textContent).toBe(text)
+      scrambles.push(text)
+      act(() => emit({ type: 'lock', status: status({ locked: false }) }))
+      expect(document.querySelector('.lf-backdrop')).toBeNull()
+    }
+    expect(new Set(scrambles).size).toBe(3)
   })
 })

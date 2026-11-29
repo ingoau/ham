@@ -27,6 +27,13 @@ describe('routeMenuCommand', () => {
     expect(routeMenuCommand({ type: 'deselect-all' }, 'other', true)).toBe('unselect')
   })
 
+  it('sends Undo and Redo to HAM, and undoes typing in other windows', () => {
+    expect(routeMenuCommand({ type: 'undo' }, 'app', true)).toBe('send')
+    expect(routeMenuCommand({ type: 'redo' }, 'app', false)).toBe('send')
+    expect(routeMenuCommand({ type: 'undo' }, 'other', true)).toBe('undo')
+    expect(routeMenuCommand({ type: 'redo' }, 'embedded', true)).toBe('redo')
+  })
+
   it('ignores HAM shortcuts in other windows', () => {
     expect(routeMenuCommand(pin, 'other', true)).toBe('ignore')
     expect(routeMenuCommand({ type: 'select-index', index: 0 }, 'other', true)).toBe('ignore')

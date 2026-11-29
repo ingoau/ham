@@ -85,7 +85,7 @@ export function lineValue(a: Account, kind: LineKind, tplValue: string | undefin
   }
 }
 
-const STATUS_RANK: Record<Account['status'], number> = {
+export const STATUS_RANK: Record<Account['status'], number> = {
   failed: 0,
   stuck: 0,
   needs2fa: 1,
@@ -166,7 +166,9 @@ export function buildView(
   inboxOn: boolean,
   now: number,
   userGroups: AccountGroup[] = [],
-  knownTags?: Set<string>
+  knownTags?: Set<string>,
+  /** For a column sort (`col:<id>`): what to sort each account by; null (empty) always goes last. */
+  colKey?: (a: Account) => string | number | null
 ) {
   const filtering = filterActive(view.filter, knownTags)
   const total = accounts.length
@@ -180,7 +182,8 @@ export function buildView(
   }
 
   const position = new Map(accounts.map((a, i) => [a.id, i]))
-  const key = (a: Account): string | number => {
+  const key = (a: Account): string | number | null => {
+    if (view.sortBy.startsWith('col:')) return colKey ? colKey(a) : null
     switch (view.sortBy) {
       case 'manual':
         return position.get(a.id) ?? 0
@@ -202,7 +205,9 @@ export function buildView(
   const sorted = [...accounts].sort((x, y) => {
     const kx = key(x)
     const ky = key(y)
-    const c = kx < ky ? -1 : kx > ky ? 1 : 0
+    // Empty values stay at the bottom whichever way the sort goes.
+    if (kx === null || ky === null) return kx === ky ? x.addedAt.localeCompare(y.addedAt) : kx === null ? 1 : -1
+    const c = typeof kx === 'string' && typeof ky === 'string' ? kx.localeCompare(ky, undefined, { numeric: true, sensitivity: 'base' }) : kx < ky ? -1 : kx > ky ? 1 : 0
     return c * dir || x.addedAt.localeCompare(y.addedAt)
   })
 
@@ -276,8 +281,10 @@ export function buildView(
   }
 }
 
-export function sortDirLabel(view: ViewSettings): string {
+/** `dates`: the sort is by a date column. */
+export function sortDirLabel(view: ViewSettings, dates = false): string {
   if (view.sortBy === 'manual') return ''
+  if (dates) return view.sortDir === 'desc' ? 'Latest first' : 'Earliest first'
   if (view.sortBy === 'added') return view.sortDir === 'desc' ? 'Newest first' : 'Oldest first'
   if (view.sortBy === 'status') return view.sortDir === 'desc' ? 'Attention last' : 'Attention first'
   return view.sortDir === 'desc' ? 'Z–A' : 'A–Z'
