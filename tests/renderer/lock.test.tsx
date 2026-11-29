@@ -52,7 +52,7 @@ describe('the lock gate', () => {
     expect(screen.getByText('accounts')).toBeTruthy()
     act(() => emit({ type: 'lock', status: status() }))
     expect(screen.queryByText('accounts')).toBeNull()
-    expect(screen.getByRole('heading', { name: 'HAM is locked' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Locked' })).toBeTruthy()
     act(() => emit({ type: 'lock', status: status({ locked: false }) }))
     expect(screen.getByText('accounts')).toBeTruthy()
   })

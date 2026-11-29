@@ -117,6 +117,7 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
   return (
     <div className="lock-screen">
       <div className="lock-drag" aria-hidden />
+      <span className="brand lock-brand">HAM</span>
       {forgot ? (
         <div className="lock-panel" role="alertdialog" aria-labelledby="reset-title" aria-describedby="reset-body">
           <h1 id="reset-title">Reset the app lock?</h1>
@@ -134,8 +135,10 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
         </div>
       ) : (
         <form className="lock-panel" onSubmit={submit}>
-          <LockKeyhole size={28} className="lock-icon" aria-hidden />
-          <h1>HAM is locked</h1>
+          <h1>
+            <LockKeyhole size={18} className="lock-icon" aria-hidden />
+            Locked
+          </h1>
           <div className="field">
             <label htmlFor="lock-password">Password</label>
             <input
