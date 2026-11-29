@@ -4,18 +4,9 @@ import type { GroupBy, SortBy, ViewSettings } from '@shared/types'
 import { emptyContext } from '../bulk'
 import { useTemplates } from '../templates'
 import { sortDirLabel } from '../view'
-import { isDateColumn, sortFor, type Column } from '../columns'
+import { FIXED_SORTS, sortFor, sortsNewestFirst, type Column } from '../columns'
 import { TemplateInput } from './TemplateInput'
 
-const SORTS: [SortBy, string][] = [
-  ['manual', 'Manual'],
-  ['line1', 'Name'],
-  ['hca', 'Hack Club name'],
-  ['sdisplay', 'Slack display name'],
-  ['email', 'Email'],
-  ['added', 'Date added'],
-  ['status', 'Status']
-]
 const GROUPS: [GroupBy, string][] = [
   ['none', 'My groups'],
   ['status', 'Status'],
@@ -49,10 +40,12 @@ function TemplateRow({ id, label, value, onChange }: { id: string; label: string
 export function ViewOptions({ view, columns = [], onChange, children }: { view: ViewSettings; columns?: Column[]; onChange(v: ViewSettings): void; children: ReactNode }) {
   const set = (patch: Partial<ViewSettings>) => onChange({ ...view, ...patch })
   // The fixed sorts, then every column on show that sorts by what it shows.
+  // The older Hack Club name and Slack display name sorts only show for a view that still uses one.
+  const fixed = FIXED_SORTS.filter(([v]) => (v !== 'hca' && v !== 'sdisplay') || v === view.sortBy)
   const colSorts = columns.filter((c) => sortFor(c).startsWith('col:')).map((c) => [sortFor(c), c.label] as [SortBy, string])
-  const sorts: [SortBy, string][] = [...SORTS, ...colSorts]
-  if (!sorts.some(([v]) => v === view.sortBy)) sorts.push([view.sortBy, 'Hidden column'])
-  const dates = isDateColumn(columns.find((c) => sortFor(c) === view.sortBy)) || view.sortBy === 'added'
+  const sorts: [SortBy, string][] = [...fixed, ...colSorts]
+  if (!sorts.some(([v]) => v === view.sortBy)) sorts.push([view.sortBy, 'A hidden column'])
+  const dates = sortsNewestFirst(view.sortBy, columns)
   const anyTpl = view.groupBy === 'tpl'
   return (
     <Popover.Root>
@@ -66,7 +59,7 @@ export function ViewOptions({ view, columns = [], onChange, children }: { view: 
                 id="view-sort"
                 value={view.sortBy}
                 options={sorts}
-                onChange={(v) => set({ sortBy: v, sortDir: v === 'added' || isDateColumn(columns.find((c) => sortFor(c) === v)) ? 'desc' : 'asc' })}
+                onChange={(v) => set({ sortBy: v, sortDir: sortsNewestFirst(v, columns) ? 'desc' : 'asc' })}
               />
               {view.sortBy !== 'manual' && (
                 <button className="btn btn-small" onClick={() => set({ sortDir: view.sortDir === 'desc' ? 'asc' : 'desc' })}>

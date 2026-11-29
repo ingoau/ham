@@ -131,6 +131,29 @@ export function sortFor(col: Column): SortBy {
 
 export const isDateColumn = (col: Column | undefined) => col?.kind === 'expires' || col?.kind === 'added'
 
+/** The sorts that aren't a column's own. "Hack Club name" and "Slack display name" are from before columns, kept for views that use them. */
+export const FIXED_SORTS: [SortBy, string][] = [
+  ['manual', 'Manual'],
+  ['line1', 'Name'],
+  ['email', 'Email'],
+  ['added', 'Date added'],
+  ['status', 'Status'],
+  ['hca', 'Hack Club name'],
+  ['sdisplay', 'Slack display name']
+]
+
+/** A sort's name, as the Sort menu shows it. */
+export function sortLabel(sortBy: SortBy, all: readonly Column[]): string {
+  return FIXED_SORTS.find(([v]) => v === sortBy)?.[1] ?? all.find((c) => sortFor(c) === sortBy)?.label ?? 'a hidden column'
+}
+
+/** Whether a sort starts with the latest (dates) rather than A–Z. */
+export const sortsNewestFirst = (sortBy: SortBy, all: readonly Column[]) => sortBy === 'added' || isDateColumn(all.find((c) => sortFor(c) === sortBy))
+
+/** A header that stands for one of the older fixed sorts. */
+export const headerSorted = (col: Column, sortBy: SortBy) =>
+  sortBy === sortFor(col) || (sortBy === 'sdisplay' && col.id === 'f:display_name') || (sortBy === 'hca' && col.id === 'f:first')
+
 /** What a column sorts an account by (saved values, not unapplied edits): null when it's empty. */
 export function sortValue(a: Account, col: Column, ctx: Omit<CellContext, 'pending'>): string | number | null {
   switch (col.kind) {

@@ -288,7 +288,8 @@ export function viewFromImport(view: ExportedView, tags: AccountTag[], current: 
   return {
     // The grid's own layout (columns, density, saved views) stays as it is here.
     ...current,
-    sortBy: view.sortBy,
+    // A template column is this computer's own: sorting by one that isn't here falls back to the name.
+    sortBy: view.sortBy.startsWith('col:t:') && !current.tplColumns.some((c) => `col:t:${c.id}` === view.sortBy) ? 'line1' : view.sortBy,
     sortDir: view.sortDir,
     groupBy: view.groupBy,
     groupTpl: view.groupTpl,

@@ -203,7 +203,12 @@ export function App() {
   const tv = useGroupTemplates(accounts, app?.view, customFields)
   const columnsAll = useMemo(() => (app ? allColumns(allFieldDefs, app.view) : []), [app, allFieldDefs])
   const columns = useMemo(() => visibleColumns(app?.view.columns ?? [], columnsAll), [app?.view.columns, columnsAll])
-  const templates = useColumnTemplates(accounts, columns, customFields)
+  // Template values for the columns on show, and for a hidden one the rows are sorted by.
+  const tplSources = useMemo(() => {
+    const sortCol = app?.view.sortBy.startsWith('col:t:') ? columnsAll.find((c) => `col:${c.id}` === app.view.sortBy) : undefined
+    return sortCol && !columns.includes(sortCol) ? [...columns, sortCol] : columns
+  }, [app?.view.sortBy, columns, columnsAll])
+  const templates = useColumnTemplates(accounts, tplSources, customFields)
   // Sorting by a column (col:<id>) sorts by what it shows.
   const sortBy = app?.view.sortBy
   const colKey = useMemo(() => {
@@ -1226,21 +1231,6 @@ export function App() {
           </button>
         </div>
       </header>
-      {signedIn && (
-        <div className="panel-links">
-          {/* The two places the account opens in its own window. */}
-          <button className="btn btn-small" onClick={() => launchSlack(selected)}>
-            <MessageSquare size={12} aria-hidden />
-            Slack
-            <ExternalLink size={11} aria-hidden className="muted" />
-          </button>
-          <button className="btn btn-small" onClick={() => openHca(selected)} title={`Open Hack Club Auth (${shortcutText('hca', mac)})`}>
-            <ShieldCheck size={12} aria-hidden />
-            Hack Club Auth
-            <ExternalLink size={11} aria-hidden className="muted" />
-          </button>
-        </div>
-      )}
       <div className="panel-sub">
         <div className="tag-list" aria-label="Tags" role="group">
           {tagsOf(selected).map((t) => (
@@ -1299,6 +1289,22 @@ export function App() {
           </>
         )}
       </div>
+      {signedIn && (
+        <footer className="panel-footer" aria-label="Open the account">
+          <span className="label">Open in</span>
+          {/* The two places the account opens in its own window. */}
+          <button className="btn btn-small" onClick={() => launchSlack(selected)}>
+            <MessageSquare size={12} aria-hidden />
+            Slack
+            <ExternalLink size={11} aria-hidden className="muted" />
+          </button>
+          <button className="btn btn-small" onClick={() => openHca(selected)} title={`Open Hack Club Auth (${shortcutText('hca', mac)})`}>
+            <ShieldCheck size={12} aria-hidden />
+            Hack Club Auth
+            <ExternalLink size={11} aria-hidden className="muted" />
+          </button>
+        </footer>
+      )}
     </>
   ) : null
 

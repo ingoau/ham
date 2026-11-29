@@ -61,7 +61,7 @@ export function isModified(view: ViewSettings, choice: ViewChoice | undefined): 
     (view.groupBy === 'tpl' && view.groupTpl !== s.groupTpl) ||
     view.columns.join() !== s.columns.join() ||
     // A view saved with widths: resizing one of its columns can be saved to it.
-    (!!s.colWidths && view.columns.some((c) => (view.colWidths[c] ?? 0) !== (s.colWidths![c] ?? 0)))
+    (!!s.colWidths && view.columns.some((c) => c in s.colWidths! && view.colWidths[c] !== s.colWidths![c]))
   )
 }
 

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { AlertTriangle, ArrowDownUp, ChevronDown, Columns3, ListFilter, Plus, Search, Undo2 } from 'lucide-react'
 import { DEFAULT_VIEW, EMPTY_FILTER, type Account, type AccountFilter, type AccountTag, type ViewSettings } from '@shared/types'
-import { sortFor, type Column } from '../columns'
+import { sortLabel, sortsNewestFirst, type Column } from '../columns'
 import type { BulkProgress } from '../useBulkJob'
 import { filterCount as countFilters } from '../view'
 import { activeChoice, countFor, isModified, viewChoices, type ViewChoice } from '../views'
@@ -58,9 +58,9 @@ export function Toolbar(p: Props) {
   const filterN = countFilters(view.filter, p.knownTags)
   // Lit only when the order or grouping isn't the default (name A–Z, your own groups).
   const sorted = view.sortBy !== DEFAULT_VIEW.sortBy || view.sortDir !== DEFAULT_VIEW.sortDir || view.groupBy !== DEFAULT_VIEW.groupBy
-  const sortCol = p.shownColumns.find((c) => sortFor(c) === view.sortBy)
-  const sortName = view.sortBy === 'manual' ? 'your order' : (sortCol?.label ?? 'Name')
-  const sortTitle = `Sort and group: by ${sortName}${view.sortBy !== 'manual' && view.sortDir === 'desc' ? ', reversed' : ''}${view.groupBy !== 'none' ? ', grouped' : ''}`
+  const sortName = view.sortBy === 'manual' ? 'your order' : sortLabel(view.sortBy, p.columns)
+  const reversed = view.sortBy !== 'manual' && (view.sortDir === 'desc') !== sortsNewestFirst(view.sortBy, p.columns)
+  const sortTitle = `Sort and group: by ${sortName}${reversed ? ', reversed' : ''}${view.groupBy !== 'none' ? ', grouped' : ''}`
   return (
     <header className="toolbar">
       <span className="brand">HAM</span>

@@ -7,7 +7,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { Check, ChevronDown, GripVertical, Lock, Pin } from 'lucide-react'
 import { checkValue } from '@shared/fields'
 import { COLUMN_WIDTH, type Account, type AccountTag, type Density, type ViewSettings } from '@shared/types'
-import { cellText, isDateColumn, isEditable, pendingKey, readOnlyReason, sortFor, type CellContext, type Column } from '../columns'
+import { cellText, headerSorted, isDateColumn, isEditable, pendingKey, readOnlyReason, sortFor, type CellContext, type Column } from '../columns'
 import { fillDownTargets, fillTargets, inRange, moveBy, parseTsv, pasteTargets, rangeOf, rangeSize, toTsv, type CellPos, type CellRange } from '../grid'
 import { useStableCallback } from '../hooks'
 import { badgeFor, statusText, type GroupModel, type RowModel } from '../view'
@@ -582,7 +582,7 @@ export function AccountGrid(props: Props) {
     <div className="grid-head" role="row" style={{ gridTemplateColumns: template, minWidth: width }}>
       {columns.map((c, i) => {
         const sort = sortFor(c)
-        const sorted = sort && view.sortBy === sort
+        const sorted = headerSorted(c, view.sortBy)
         const label = (
           <>
             <span className="grid-head-label">{c.label}</span>

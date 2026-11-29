@@ -123,6 +123,16 @@ describe('saved views', () => {
   })
 })
 
+describe('saved views and column widths', () => {
+  it('only counts widths the view saved as changes to it', () => {
+    const saved = snapshot({ ...DEFAULT_VIEW, columns: ['name', 'email'], colWidths: { email: 300 } }, 'v1', 'Mine')
+    const view = applyChoice({ ...DEFAULT_VIEW, colWidths: { name: 250 }, savedViews: [saved] }, { id: 'v1', name: 'Mine', builtin: false, filter: saved.filter, saved })
+    // Name keeps its width from elsewhere, which the view never saved: not an edit.
+    expect(isModified(view, activeChoice(view))).toBe(false)
+    expect(isModified({ ...view, colWidths: { ...view.colWidths, email: 320 } }, activeChoice(view))).toBe(true)
+  })
+})
+
 describe('pending edits', () => {
   const base = () => ''
 

@@ -168,8 +168,9 @@ input:focus-visible { outline-offset: 0; }
 .panel-header h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .panel-header .email { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .panel-actions { display: flex; gap: 0; }
-.panel-links { flex: none; display: flex; gap: 6px; padding: 0 14px 8px; }
-.panel-links .btn { gap: 5px; }
+.panel-footer { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 14px; border-top: 1px solid var(--border); background: var(--chrome); }
+.panel-footer .label { font-size: 12px; color: var(--muted); margin-right: 2px; }
+.panel-footer .btn { gap: 5px; }
 .panel-sub { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 14px 10px; border-bottom: 1px solid var(--border); }
 .panel-sub .tag-list { flex: 1; }
 .panel-sub .btn { gap: 6px; }
@@ -552,16 +553,16 @@ html.platform-darwin .toolbar { padding-left: 80px; }
 .view-pair .btn { flex: none; min-width: 112px; }
 .view-foot { display: flex; justify-content: space-between; align-items: center; padding-top: 4px; }
 .select {
-  height: 36px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 8px;
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--field);
   color: var(--text);
   font: inherit;
   font-size: 13px;
 }
-.field-trigger { width: 100%; height: auto; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; padding: 6px 12px; cursor: pointer; }
+.field-trigger { width: 100%; height: auto; min-height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; padding: 6px 12px; cursor: pointer; }
 .field-trigger-text { display: flex; flex-direction: column; }
 .field-menu { width: 380px; padding: 0; overflow: hidden; }
 .cmdk-input.small { height: 42px; font-size: 14px; }
@@ -731,8 +732,9 @@ textarea {
 .field-section legend { padding: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--muted); float: left; width: 100%; }
 .field-section legend + * { clear: both; }
 .grid-2.tight { gap: 10px; }
-.field input.mono-input { font-family: var(--mono); }
-.field-section .select { height: 42px; padding: 0 12px; border-radius: 9px; font-size: 15px; }
+/* Emoji names (:wave:) read fine in the UI font, like the fields around them. */
+.field input.mono-input { font-family: inherit; }
+.field-section .select { height: 30px; padding: 0 8px; border-radius: 6px; font-size: 13px; }
 .field-section .select:disabled { background: var(--field-disabled); color: var(--muted); }
 
 /* ---------- Slack tokens ---------- */
