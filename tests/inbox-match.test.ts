@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FoundSet, checkAccounts, codeFromSubject, headerAddresses, matchCodes, parseHostPort, recipientsOf } from '../src/main/inbox-match'
+import { FoundSet, checkAccounts, codeFromSubject, headerAddresses, matchCodes, parseHostPort, providerForHost, recipientsOf } from '../src/main/inbox-match'
 
 describe('codeFromSubject', () => {
   it('reads the code and strips the hyphen', () => {
@@ -80,5 +80,14 @@ describe('Find in inbox', () => {
     expect(asked.sort()).toEqual(['b@example.com', 'c@example.com', 'd@example.com', 'e@example.com'])
     expect(peak).toBe(2)
     expect(result.map((f) => f.hasAccount)).toEqual([true, true, false, true, null])
+  })
+})
+
+describe('providerForHost', () => {
+  it('names the big providers by their IMAP server', () => {
+    expect(providerForHost('imap.gmail.com')).toBe('gmail')
+    expect(providerForHost('IMAP.mail.me.com:993')).toBe('icloud')
+    expect(providerForHost('imap.fastmail.com')).toBe('fastmail')
+    expect(providerForHost('mail.example.com')).toBe('other')
   })
 })

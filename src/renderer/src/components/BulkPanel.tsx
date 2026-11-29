@@ -110,6 +110,9 @@ export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSig
             {picked.length} {picked.length === 1 ? 'account' : 'accounts'} selected
           </h1>
         </div>
+        <button className="icon-btn" aria-label="Deselect all" title="Deselect all" onClick={onClear}>
+          <X size={15} aria-hidden />
+        </button>
         <div className="header-actions">
           <button className="btn" onClick={() => onPin(!allPinned)}>
             {allPinned ? <PinOff size={15} aria-hidden /> : <Pin size={15} aria-hidden />}
@@ -132,10 +135,6 @@ export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSig
           <button className="btn" onClick={onSignOut} disabled={busy} title={busy ? 'Another update is running' : undefined}>
             <LogOut size={15} aria-hidden />
             {picked.some((a) => a.status === 'signed-in') ? 'Sign out…' : 'Remove…'}
-          </button>
-          <button className="btn" onClick={onClear}>
-            <X size={15} aria-hidden />
-            Clear
           </button>
         </div>
       </header>

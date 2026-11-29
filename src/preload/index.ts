@@ -56,8 +56,8 @@ const api: HamApi = {
   },
   inbox: {
     link: (input) => call('inbox.link', input),
-    unlink: () => call('inbox.unlink'),
-    findAddresses: () => call('inbox.findAddresses')
+    unlink: (id) => call('inbox.unlink', id),
+    findAddresses: (ids) => call('inbox.findAddresses', ids)
   },
   dashboard: {
     popOut: (accountId) => call('dashboard.popOut', accountId)

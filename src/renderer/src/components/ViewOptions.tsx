@@ -7,7 +7,7 @@ import { sortDirLabel } from '../view'
 import { FIXED_SORTS, sortFor, sortsNewestFirst, type Column } from '../columns'
 import { TemplateInput } from './TemplateInput'
 
-const GROUPS: [GroupBy, string][] = [
+export const GROUPS: [GroupBy, string][] = [
   ['none', 'My groups'],
   ['status', 'Status'],
   ['domain', 'Email domain'],
@@ -26,7 +26,7 @@ function Select<T extends string>({ id, value, options, onChange }: { id: string
   )
 }
 
-function TemplateRow({ id, label, value, onChange }: { id: string; label: string; value: string; onChange(v: string): void }) {
+export function TemplateRow({ id, label, value, onChange }: { id: string; label: string; value: string; onChange(v: string): void }) {
   const [result] = useTemplates([{ tpl: value, ctx: emptyContext() }]) ?? []
   const error = result && !result.ok ? result.error : null
   return (
@@ -46,7 +46,6 @@ export function ViewOptions({ view, columns = [], onChange, children }: { view: 
   const sorts: [SortBy, string][] = [...fixed, ...colSorts]
   if (!sorts.some(([v]) => v === view.sortBy)) sorts.push([view.sortBy, 'A hidden column'])
   const dates = sortsNewestFirst(view.sortBy, columns)
-  const anyTpl = view.groupBy === 'tpl'
   return (
     <Popover.Root>
       <Popover.Trigger asChild>{children}</Popover.Trigger>
@@ -68,19 +67,8 @@ export function ViewOptions({ view, columns = [], onChange, children }: { view: 
               )}
             </div>
           </div>
-          <div className="view-row">
-            <label htmlFor="view-group">Group by</label>
-            <Select id="view-group" value={view.groupBy} options={GROUPS} onChange={(v) => set({ groupBy: v })} />
-            {view.groupBy === 'tpl' && <TemplateRow id="view-group-tpl" label="Group template" value={view.groupTpl} onChange={(v) => set({ groupTpl: v })} />}
-          </div>
           <div className="view-foot">
-            {anyTpl ? (
-              <button className="btn-link strong inline" onClick={() => void window.ham.openExternal('https://jinja.palletsprojects.com/en/stable/templates/')}>
-                Jinja syntax
-              </button>
-            ) : (
-              <span />
-            )}
+            <span />
             <Popover.Close className="btn btn-small">Done</Popover.Close>
           </div>
         </Popover.Content>

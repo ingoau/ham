@@ -47,6 +47,36 @@ describe('loading', () => {
     expect(store.problem).toBeNull()
   })
 
+  it('moves a v4 file’s single linked inbox into the list', () => {
+    const file = tempFile()
+    const inbox = { email: 'me@gmail.com', host: 'imap.gmail.com', port: 993, passwordEnc: 'ZW5j', folders: ['Hack Club'] }
+    writeFileSync(file, JSON.stringify({ version: 4, accounts: [], inbox }))
+    const store = new Store(file)
+    expect(store.inboxes).toEqual([{ ...inbox, id: expect.any(String), provider: 'gmail' }])
+    const id = store.inboxes[0].id
+    store.inboxes = [...store.inboxes]
+    store.flush()
+    const saved = read(file)
+    expect(saved.version).toBe(STORE_VERSION)
+    expect(saved.inbox).toBeUndefined()
+    // The id sticks once written.
+    expect(new Store(file).inboxes.map((i) => i.id)).toEqual([id])
+  })
+
+  it('keeps saved inboxes, dropping unusable ones and repeated ids', () => {
+    const file = tempFile()
+    const one = { id: 'a', provider: 'fastmail', email: 'a@example.com', host: 'imap.fastmail.com', port: 993, passwordEnc: 'eA==', folders: [] }
+    const inboxes = [one, { ...one, email: 'b@example.com', provider: 'nope', folders: ['X', 3] }, { id: 'c', email: 'no-host@example.com' }, null, 'junk']
+    writeFileSync(file, JSON.stringify({ version: 5, accounts: [], inboxes, inbox: { ...one, id: 'old' } }))
+    const store = new Store(file)
+    expect(store.inboxes.map((i) => i.email)).toEqual(['a@example.com', 'b@example.com'])
+    expect(store.inboxes[0]).toEqual(one)
+    expect(store.inboxes[1].id).not.toBe('a')
+    expect(store.inboxes[1].provider).toBe('fastmail')
+    expect(store.inboxes[1].folders).toEqual(['X'])
+    expect(new Store(tempFile()).inboxes).toEqual([])
+  })
+
   it('keeps a v3 file’s own first line', () => {
     const file = tempFile()
     writeFileSync(file, JSON.stringify({ version: 3, accounts: [], view: { line1: 'hca' } }))
@@ -72,7 +102,9 @@ describe('loading', () => {
     expect(view.columns).toEqual(['name', 'email'])
     expect(view.density).toBe('compact')
     expect(view.panel).toBe('bottom')
-    expect(view.templateColumns).toBe(false)
+    // On unless turned off: a stray value doesn't turn it off.
+    expect(view.templateColumns).toBe(true)
+    expect(withDefaults({ templateColumns: false }).templateColumns).toBe(false)
     expect(view.tplColumns).toEqual([{ id: 't1', name: 'Line', tpl: '{{ 1 }}' }])
     expect(view.savedViews).toEqual([
       { id: 'v1', name: 'Mine', sortBy: DEFAULT_VIEW.sortBy, sortDir: 'asc', groupBy: 'none', groupTpl: DEFAULT_VIEW.groupTpl, columns: ['name', 'f:title'], filter: { tags: [], tagMode: 'any', status: ['attention'] } }

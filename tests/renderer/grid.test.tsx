@@ -2,7 +2,7 @@
 // The account grid inside the whole window: editing cells, copy and paste, fill, undo, and Apply.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_VIEW, type Account, type AppState, type ViewSettings } from '../../src/shared/types'
+import { DEFAULT_VIEW, type Account, type AppState, type HamEvent, type MenuCommand, type ViewSettings } from '../../src/shared/types'
 import { App } from '../../src/renderer/src/App'
 import { VIRTUAL_AFTER, cellId } from '../../src/renderer/src/components/AccountGrid'
 import { acct } from './helpers'
@@ -40,18 +40,25 @@ function state(accounts: Account[], view: Partial<ViewSettings> = {}): AppState 
     theme: 'light',
     view: { ...DEFAULT_VIEW, sortBy: 'manual', columns: COLUMNS, ...view },
     inbox: { state: 'off', email: null, host: null, error: null },
+    inboxes: [],
     autoSlack: false,
     lock: { enabled: false, locked: false, biometry: null, biometrics: false, idleMinutes: 15, retryAt: null }
   }
 }
 
+let emitEvent: (e: HamEvent) => void = () => {}
+const emitMenu = (command: MenuCommand) => emitEvent({ type: 'menu', command })
+
 async function mount(accounts: Account[], view: Partial<ViewSettings> = {}) {
   const ham = {
     getState: vi.fn(async () => state(accounts, view)),
-    onEvent: vi.fn(() => () => {}),
+    onEvent: vi.fn((cb: (e: HamEvent) => void) => {
+      emitEvent = cb
+      return () => {}
+    }),
     ui: { contextMenu: vi.fn(async () => null) },
     settings: { setView: vi.fn(async () => undefined) },
-    accounts: { save: vi.fn(async () => ({ ok: true })), saveSlack: vi.fn(async () => ({ ok: true })), setLocalName: vi.fn(async () => undefined) }
+    accounts: { save: vi.fn(async () => ({ ok: true })), saveSlack: vi.fn(async () => ({ ok: true })), setLocalName: vi.fn(async () => undefined), setPinned: vi.fn(async () => undefined) }
   }
   ;(window as unknown as { ham: unknown }).ham = autoMock(ham)
   localStorage.clear()
@@ -63,7 +70,11 @@ async function mount(accounts: Account[], view: Partial<ViewSettings> = {}) {
 const cell = (a: Account, col: string) => document.getElementById(cellId(a.id, col))!
 const sink = () => document.querySelector('.grid-sink') as HTMLTextAreaElement
 const key = (k: string, extra: Record<string, unknown> = {}) => fireEvent.keyDown(sink(), { key: k, ...extra })
-const pick = (a: Account, col: string, shift = false) => fireEvent.mouseDown(cell(a, col), { button: 0, shiftKey: shift })
+/** Click a cell (press and let go); `hold` keeps the button down, to drag out a range. */
+const pick = (a: Account, col: string, shift = false, hold = false) => {
+  fireEvent.mouseDown(cell(a, col), { button: 0, shiftKey: shift })
+  if (!hold) act(() => void window.dispatchEvent(new MouseEvent('mouseup')))
+}
 const editor = () => document.querySelector('.cell-editor') as HTMLInputElement | null
 const text = (a: Account, col: string) => cell(a, col).textContent
 const pendingCount = () => document.querySelectorAll('.grid-cell.pending').length
@@ -209,7 +220,7 @@ describe('grid focus and selection', () => {
     pick(list[2], 'f:last', true)
     expect(document.querySelectorAll('.grid-cell.in-range')).toHaveLength(3)
     // Sort by name: C, A, B becomes A, B, C.
-    fireEvent.click(screen.getByRole('columnheader', { name: /Name/ }).querySelector('button')!)
+    fireEvent.click(screen.getByRole('columnheader', { name: /Name/ }).querySelector('.grid-sort')!)
     expect(document.querySelectorAll('.grid-cell.in-range')).toHaveLength(0)
     expect(cell(list[2], 'f:last').classList.contains('active')).toBe(true)
   })
@@ -237,9 +248,133 @@ describe('sorting', () => {
 
   it('offers the columns on show in the sort menu', async () => {
     await mount([acct()])
-    fireEvent.click(screen.getByRole('button', { name: 'Sort and group' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sort' }))
     const options = [...(document.getElementById('view-sort') as HTMLSelectElement).options].map((o) => o.textContent)
     expect(options).toEqual(expect.arrayContaining(['Name', 'First name', 'Last name']))
+  })
+})
+
+describe('selection', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  it('treats a range over several rows as selecting those accounts, once the mouse is let go', async () => {
+    const list = [acct(), acct(), acct()]
+    await mount(list)
+    pick(list[0], 'email', false, true)
+    fireEvent.mouseEnter(cell(list[2], 'email'))
+    // Still dragging: the panel doesn't flip to the bulk editor yet.
+    expect(screen.queryByText('3 accounts selected')).toBeNull()
+    act(() => void window.dispatchEvent(new MouseEvent('mouseup')))
+    expect(screen.getByText('3 accounts selected')).toBeTruthy()
+    // No ticks: the range is the selection.
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(0)
+    pick(list[1], 'email')
+    expect(screen.queryByText('3 accounts selected')).toBeNull()
+  })
+
+  it('selects the cell you right-click, and leaves ticked accounts alone', async () => {
+    const list = [acct(), acct(), acct()]
+    const ham = await mount(list)
+    fireEvent.click(cell(list[0], 'name').querySelector('.row-check')!)
+    fireEvent.contextMenu(cell(list[2], 'email'))
+    expect(cell(list[2], 'email').classList.contains('active')).toBe(true)
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(1)
+    await act(async () => {})
+    expect(ham.ui.contextMenu).toHaveBeenCalled()
+  })
+
+  it('selects and deselects every account on show from the header checkbox', async () => {
+    const list = [acct(), acct()]
+    await mount(list)
+    const all = screen.getByRole('checkbox', { name: 'Select all accounts' })
+    fireEvent.click(all)
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(2)
+    expect(all.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Deselect all accounts' }))
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(0)
+  })
+
+  it('keeps a range’s accounts selected, as ticks, when rows move', async () => {
+    const list = [acct({ lastName: 'C' }), acct({ lastName: 'A' }), acct({ lastName: 'B' })]
+    await mount(list)
+    pick(list[0], 'email', false, true)
+    fireEvent.mouseEnter(cell(list[1], 'email'))
+    act(() => void window.dispatchEvent(new MouseEvent('mouseup')))
+    expect(screen.getByText('2 accounts selected')).toBeTruthy()
+    fireEvent.click(screen.getByRole('columnheader', { name: /Name/ }).querySelector('.grid-sort')!)
+    expect(screen.getByText('2 accounts selected')).toBeTruthy()
+    const checked = [...document.querySelectorAll('.grid-row.checked')].map((r) => r.textContent)
+    expect(checked.some((t) => t?.includes(list[0].email))).toBe(true)
+    expect(checked.some((t) => t?.includes(list[1].email))).toBe(true)
+  })
+
+  it('waits on the discard prompt before a range that moved becomes ticks', async () => {
+    const list = [acct({ lastName: 'C' }), acct({ lastName: 'A' }), acct({ lastName: 'B' })]
+    await mount(list)
+    fireEvent.mouseDown(cell(list[2], 'name'), { button: 0 })
+    act(() => void window.dispatchEvent(new MouseEvent('mouseup')))
+    fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'Edited' } })
+    pick(list[0], 'email', false, true)
+    fireEvent.mouseEnter(cell(list[1], 'email'))
+    act(() => void window.dispatchEvent(new MouseEvent('mouseup')))
+    const dialog = () => screen.queryByRole('alertdialog', { name: 'Discard unsaved changes?' })
+    expect(dialog()).toBeTruthy()
+    // A state push moves the rows (here: a new order) while the prompt is open.
+    act(() => emitEvent({ type: 'state', state: state([list[2], list[1], list[0]]) }))
+    // Still editing until the prompt is answered.
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(0)
+    expect(screen.queryByText('2 accounts selected')).toBeNull()
+    expect(screen.getAllByRole('alertdialog')).toHaveLength(1)
+    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Discard' }))
+    const checked = [...document.querySelectorAll('.grid-row.checked')].map((r) => r.textContent)
+    expect(checked).toHaveLength(2)
+    expect(checked.some((t) => t?.includes(list[0].email))).toBe(true)
+    expect(checked.some((t) => t?.includes(list[1].email))).toBe(true)
+    expect(dialog()).toBeNull()
+  })
+
+  it('acts on a range from the menu, and ⇧⌘A clears it', async () => {
+    const list = [acct(), acct(), acct()]
+    const ham = await mount(list)
+    pick(list[0], 'email')
+    key('ArrowDown', { shiftKey: true })
+    expect(screen.getByText('2 accounts selected')).toBeTruthy()
+    act(() => emitMenu({ type: 'toggle-pin' }))
+    expect(ham.accounts.setPinned).toHaveBeenCalledWith([list[0].id, list[1].id], true)
+    act(() => emitMenu({ type: 'deselect-all' }))
+    expect(screen.queryByText('2 accounts selected')).toBeNull()
+  })
+
+  it('clears the selection when you click empty space', async () => {
+    const list = [acct(), acct()]
+    await mount(list)
+    fireEvent.click(cell(list[0], 'name').querySelector('.row-check')!)
+    fireEvent.mouseDown(document.querySelector('.grid-scroll')!, { button: 0 })
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(0)
+  })
+})
+
+describe('columns menu', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  it('keeps every row in place while it’s open, however boxes are ticked', async () => {
+    const ham = await mount([acct()])
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }))
+    const menu = () => document.querySelector('.columns-menu')!
+    const labels = () => [...menu().querySelectorAll('.col-label')].map((l) => l.textContent)
+    const before = labels()
+    fireEvent.click(within(menu() as HTMLElement).getByRole('checkbox', { name: 'Email' }))
+    fireEvent.click(within(menu() as HTMLElement).getByRole('checkbox', { name: 'Phone number' }))
+    expect(labels()).toEqual(before)
+    expect(within(menu() as HTMLElement).getByRole('checkbox', { name: 'Email' }).getAttribute('aria-checked')).toBe('false')
+    const saved = ham.settings.setView.mock.calls.at(-1) as unknown[]
+    expect((saved[0] as ViewSettings).columns).toContain('f:phone')
   })
 })
 

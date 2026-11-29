@@ -2,7 +2,7 @@
 // The Settings sheet (sections and nav) and the toolbar's quick settings popover, against a fake preload bridge.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_VIEW, type AppState, type LockStatus } from '../../src/shared/types'
+import { DEFAULT_VIEW, type AppState, type LinkedInbox, type LockStatus } from '../../src/shared/types'
 import { SettingsDialog, type SettingsSection } from '../../src/renderer/src/components/SettingsDialog'
 import { QuickSettings } from '../../src/renderer/src/components/QuickSettings'
 
@@ -19,11 +19,15 @@ function state(patch: Partial<AppState> = {}, platform = 'linux'): AppState {
     theme: 'system',
     view: DEFAULT_VIEW,
     inbox: { state: 'off', email: null, host: null, error: null },
+    inboxes: [],
     autoSlack: false,
     lock: lockOff,
     ...patch
   }
 }
+
+const gmail: LinkedInbox = { id: 'g', provider: 'gmail', state: 'connected', email: 'me@example.com', host: 'imap.gmail.com:993', error: null }
+const fastmail: LinkedInbox = { id: 'f', provider: 'fastmail', state: 'error', email: 'two@fastmail.com', host: 'imap.fastmail.com:993', error: 'The email address or app password was rejected.' }
 
 function mockHam() {
   const ham = {
@@ -32,7 +36,7 @@ function mockHam() {
       setAutoSlack: vi.fn(async () => undefined),
       checkForUpdates: vi.fn(async () => ({ status: 'current' }))
     },
-    inbox: { link: vi.fn(async () => ({ ok: true })), unlink: vi.fn(async () => undefined) },
+    inbox: { link: vi.fn(async () => ({ ok: true, id: 'new' })), unlink: vi.fn(async () => undefined) },
     lock: { lock: vi.fn(async () => undefined), enable: vi.fn(async () => ({ ok: true })) },
     openExternal: vi.fn()
   }
@@ -126,14 +130,63 @@ describe('Settings sheet', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Link inbox' }))
     })
-    expect(ham.inbox.link).toHaveBeenCalledWith({ email: 'me@example.com', password: 'secret', host: 'imap.fastmail.com:993' })
+    expect(ham.inbox.link).toHaveBeenCalledWith({ email: 'me@example.com', password: 'secret', host: 'imap.fastmail.com:993', provider: 'fastmail' })
   })
 
-  it('shows a linked inbox with Unlink', () => {
-    settings(state({ inbox: { state: 'connected', email: 'me@example.com', host: 'imap.gmail.com:993', error: null } }), 'inbox')
+  it('shows a linked inbox with Unlink, and the form collapsed to Add another inbox', async () => {
+    const { ham } = settings(state({ inbox: { ...gmail, state: 'connected' }, inboxes: [gmail] }), 'inbox')
     expect(screen.getByText('me@example.com')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Unlink' })).toBeTruthy()
+    expect(screen.getByText('imap.gmail.com:993')).toBeTruthy()
     expect(document.getElementById('imap-email')).toBeNull()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Unlink' }))
+    })
+    expect(ham.inbox.unlink).toHaveBeenCalledWith('g')
+  })
+
+  it('lists several inboxes, each with its own status and Unlink', async () => {
+    const { ham } = settings(state({ inboxes: [gmail, fastmail] }), 'inbox')
+    const list = within(screen.getByRole('list', { name: 'Linked inboxes' }))
+    expect(list.getAllByRole('listitem').map((li) => li.querySelector('strong')?.textContent)).toEqual(['me@example.com', 'two@fastmail.com'])
+    expect(list.getByText('The email address or app password was rejected.')).toBeTruthy()
+    // Named for the address, so each one is told apart.
+    expect(screen.queryByRole('button', { name: 'Unlink' })).toBeNull()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Unlink two@fastmail.com' }))
+    })
+    expect(ham.inbox.unlink).toHaveBeenCalledWith('f')
+  })
+
+  it('opens the form for another inbox, and closes it once linked', async () => {
+    const { ham } = settings(state({ inboxes: [gmail] }), 'inbox')
+    fireEvent.click(screen.getByRole('button', { name: 'Add another inbox' }))
+    const form = screen.getByRole('form', { name: 'Add inbox' })
+    fireEvent.change(within(form).getByLabelText('Email address'), { target: { value: 'two@icloud.com' } })
+    fireEvent.change(within(form).getByLabelText('App password'), { target: { value: 'pw' } })
+    fireEvent.click(within(form).getByRole('radio', { name: 'iCloud' }))
+    await act(async () => {
+      fireEvent.click(within(form).getByRole('button', { name: 'Link inbox' }))
+    })
+    expect(ham.inbox.link).toHaveBeenCalledWith({ email: 'two@icloud.com', password: 'pw', host: 'imap.mail.me.com:993', provider: 'icloud' })
+    expect(document.getElementById('imap-email')).toBeNull()
+    // Opened again, it starts empty; Cancel closes it.
+    fireEvent.click(screen.getByRole('button', { name: 'Add another inbox' }))
+    expect((screen.getByLabelText('Email address') as HTMLInputElement).value).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: 'Add another inbox' })).toBeTruthy()
+  })
+
+  it('keeps the form open with the error when linking fails', async () => {
+    const { ham } = settings(state({ inboxes: [gmail] }), 'inbox')
+    ham.inbox.link.mockResolvedValueOnce({ ok: false, message: 'Nope.' } as never)
+    fireEvent.click(screen.getByRole('button', { name: 'Add another inbox' }))
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'x@example.com' } })
+    fireEvent.change(screen.getByLabelText('App password'), { target: { value: 'pw' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Link inbox' }))
+    })
+    expect(screen.getByRole('alert').textContent).toBe('Nope.')
+    expect(document.getElementById('imap-email')).toBeTruthy()
   })
 
   it('turns Slack auto sign-in on, as a checkbox', () => {

@@ -6,7 +6,7 @@ import { open, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, clipboard, dialog, ipcMain, Menu, shell, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
 import { IPC, type InvokeMethod } from '@shared/ipc'
-import type { AppState, ContextMenuItem, ExportResult, FindResult, HamEvent, ImportPreview, ImportResult, SlackProfile, SlackTokensResult, TagColor, Theme, UpdateInfo } from '@shared/types'
+import { INBOX_PROVIDERS, type AppState, type ContextMenuItem, type ExportResult, type FindResult, type HamEvent, type ImportPreview, type ImportResult, type SlackProfile, type SlackTokensResult, type TagColor, type Theme, type UpdateInfo } from '@shared/types'
 import { MAX_EXPORT_BYTES, buildExport, exportFileName, parseExport, planImport, viewFromImport, type ImportPlan } from './account-export'
 import type { AccountService } from './accounts'
 import { hcaAccountExists, mockAccountExists } from './auth/check'
@@ -255,19 +255,21 @@ export function registerIpc(ctx: IpcContext) {
       }
       return result
     },
-    'inbox.link': async (input: { email?: unknown; password?: unknown; host?: unknown } | null) => {
-      const result = await inbox.link({ email: str(input?.email), password: str(input?.password), host: str(input?.host) })
+    'inbox.link': async (input: { email?: unknown; password?: unknown; host?: unknown; provider?: unknown } | null) => {
+      const provider = INBOX_PROVIDERS.find((p) => p === input?.provider)
+      const result = await inbox.link({ email: str(input?.email), password: str(input?.password), host: str(input?.host), provider })
       ctx.broadcastState()
       return result
     },
-    'inbox.unlink': async () => {
-      await inbox.unlink()
+    'inbox.unlink': async (id: unknown) => {
+      await inbox.unlink(str(id))
       ctx.broadcastState()
     },
-    'inbox.findAddresses': async (): Promise<FindResult> => {
-      const r = await inbox.findAddresses()
+    'inbox.findAddresses': async (ids: unknown): Promise<FindResult> => {
+      const r = await inbox.findAddresses(Array.isArray(ids) ? strArr(ids) : undefined)
       // Addresses only seen in Slack mail might not have a Hack Club account: ask HCA.
-      return r.ok ? { ok: true, addresses: await checkAccounts(r.addresses, mock ? mockAccountExists : hcaAccountExists) } : r
+      // Keep the rest of the result (which inboxes couldn't be searched).
+      return r.ok ? { ...r, addresses: await checkAccounts(r.addresses, mock ? mockAccountExists : hcaAccountExists) } : r
     },
     'dashboard.popOut': (accountId: unknown) => ctx.dashboard()?.popOut(str(accountId)),
     openExternal: async (url: unknown) => {

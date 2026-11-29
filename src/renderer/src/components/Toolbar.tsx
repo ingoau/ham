@@ -56,11 +56,13 @@ export function Toolbar(p: Props) {
   const modified = isModified(view, active)
   const activeCount = active ? countFor(p.accounts, active.filter, p.knownTags) : p.shown
   const filterN = countFilters(view.filter, p.knownTags)
-  // Lit only when the order or grouping isn't the default (name A–Z, your own groups).
-  const sorted = view.sortBy !== DEFAULT_VIEW.sortBy || view.sortDir !== DEFAULT_VIEW.sortDir || view.groupBy !== DEFAULT_VIEW.groupBy
+  // Lit only for a sort you chose: not the default (name A–Z), and not your own drag order.
+  const sorted = view.sortBy !== 'manual' && (view.sortBy !== DEFAULT_VIEW.sortBy || view.sortDir !== DEFAULT_VIEW.sortDir)
+  // Filter lights up for a grouping you chose too, since it lives in that menu.
+  const grouped = view.groupBy !== DEFAULT_VIEW.groupBy
   const sortName = view.sortBy === 'manual' ? 'your order' : sortLabel(view.sortBy, p.columns)
   const reversed = view.sortBy !== 'manual' && (view.sortDir === 'desc') !== sortsNewestFirst(view.sortBy, p.columns)
-  const sortTitle = `Sort and group: by ${sortName}${reversed ? ', reversed' : ''}${view.groupBy !== 'none' ? ', grouped' : ''}`
+  const sortTitle = `Sort: by ${sortName}${reversed ? ', reversed' : ''}`
   return (
     <header className="toolbar">
       <span className="brand">HAM</span>
@@ -96,19 +98,22 @@ export function Toolbar(p: Props) {
         onChange={p.onFilter}
         onNewTag={p.onNewTag}
         onTagMenu={p.onTagMenu}
+        groupBy={view.groupBy}
+        groupTpl={view.groupTpl}
+        onGroup={(patch) => p.onView({ ...view, ...patch })}
       >
         <button
           data-filter-button
-          className={`icon-btn tool-icon${p.filtering ? ' active' : ''}`}
+          className={`icon-btn tool-icon${p.filtering || grouped ? ' active' : ''}`}
           aria-label={p.filtering ? `Filter (${filterN} on)` : 'Filter'}
-          title={`Filter (${p.filterKey})`}
+          title={`Filter and group (${p.filterKey})${grouped ? ': grouped' : ''}`}
         >
           <ListFilter size={15} aria-hidden />
           {p.filtering && <span className="icon-badge" aria-hidden>{filterN}</span>}
         </button>
       </FilterMenu>
       <ViewOptions view={view} columns={p.shownColumns} onChange={p.onView}>
-        <button className={`icon-btn tool-icon${sorted ? ' active' : ''}`} aria-label="Sort and group" title={sortTitle}>
+        <button className={`icon-btn tool-icon${sorted ? ' active' : ''}`} aria-label="Sort" title={sortTitle}>
           <ArrowDownUp size={15} aria-hidden />
           {sorted && <span className="sort-mark" aria-hidden />}
         </button>

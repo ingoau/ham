@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
-import { restrictToVerticalAxis } from '@dnd-kit/modifiers'
-import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { DndContext, DragOverlay, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent, type DragOverEvent } from '@dnd-kit/core'
+import { restrictToHorizontalAxis, restrictToVerticalAxis } from '@dnd-kit/modifiers'
+import { SortableContext, arrayMove, horizontalListSortingStrategy, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Check, ChevronDown, GripVertical, Lock, Pin } from 'lucide-react'
@@ -14,6 +14,7 @@ import { badgeFor, statusText, type GroupModel, type RowModel } from '../view'
 import { daysUntil } from '../util'
 import { Avatar } from './Avatar'
 import { TagDot, TagDots } from './Tags'
+import { CheckBox } from './ColumnsMenu'
 import { Ticking } from './Ticking'
 import '../grid.css'
 
@@ -62,11 +63,21 @@ interface Props {
   onRedo(): void
   onReadOnly(reason: string): void
   onCopied(cells: number): void
-  onContextMenu(account: Account): void
+  /** `inSelection`: the click was inside the cell range. */
+  onContextMenu(account: Account, inSelection: boolean): void
   onGroupMenu(group: GroupModel): void
   onHeaderMenu(column: Column): void
   onView(view: ViewSettings): void
   onReorder(ids: string[], moved: SectionMove | null): void
+  /** The header checkbox: select every account on show (not ones in collapsed sections), or none. */
+  onToggleAll(): void
+  /** The accounts a cell range covers once it's settled (empty for one row). */
+  onRangeRows(ids: string[]): void
+  /** Rows moved under a range that was the selection: keep those accounts selected as ticks. */
+  onRangeToPicks(ids: string[]): void
+  /** Bumped to shrink the cell range back to the cursor. */
+  collapse: number
+  onClearSelection(): void
   empty?: ReactNode
 }
 
@@ -92,7 +103,16 @@ export function AccountGrid(props: Props) {
     return m
   }, [groups])
   const rowIndex = useMemo(() => new Map(order.map((id, i) => [id, i])), [order])
+  const sectionOf = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const g of groups) for (const r of g.rows) m.set(r.account.id, g.key)
+    return m
+  }, [groups])
   const colIndex = useMemo(() => new Map(columns.map((c, i) => [c.id, i])), [columns])
+  // The row order (to notice rows moving), and the cell range's rows as last settled.
+  const orderKey = order.join('\n')
+  const lastOrder = useRef(orderKey)
+  const settledKey = useRef('')
 
   // The cursor and the selection's other corner, by account and column id so they survive re-sorts.
   const start = props.initialRow && rowIndex.has(props.initialRow) ? props.initialRow : (order[0] ?? null)
@@ -103,7 +123,12 @@ export function AccountGrid(props: Props) {
   // A column being resized, before the width is saved.
   const [resizing, setResizing] = useState<{ id: string; width: number } | null>(null)
   const dragSelect = useRef(false)
+  // True while the mouse drags out a range: its rows only count as selected accounts once it's let go.
+  const [selecting, setSelecting] = useState(false)
   const [dragging, setDragging] = useState(false)
+  // The row being dragged, and what it's over (a row or a section header), for the overlay and the drop line.
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [overId, setOverId] = useState<string | null>(null)
   const sinkRef = useRef<HTMLTextAreaElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -127,6 +152,18 @@ export function AccountGrid(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cursor.id])
 
+  // When rows move (a re-sort, an account changing status), a selected range would cover other accounts: shrink it to the cursor.
+  useEffect(() => {
+    if (lastOrder.current === orderKey) return
+    lastOrder.current = orderKey
+    // A range that was the selection keeps its accounts selected, as ticks.
+    if (settledKey.current) props.onRangeToPicks(settledKey.current.split('\n'))
+    settledKey.current = ''
+    setAnchor((an) => (an.id === cursor.id && an.col === cursor.col ? an : cursor))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderKey])
+  // (Before the effect below: when an account is opened as it arrives, that one decides where the cursor goes.)
+
   // Opening an account elsewhere (the palette, ⌘1) moves the cursor to it and scrolls it into view.
   useEffect(() => {
     if (selectedId && selectedId !== cursor.id && rowIndex.has(selectedId)) {
@@ -138,15 +175,28 @@ export function AccountGrid(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId])
 
-  // When rows move (a re-sort, an account changing status), a selected range would cover other accounts: shrink it to the cursor.
-  const orderKey = order.join('\n')
-  const lastOrder = useRef(orderKey)
+  // A range over several rows selects those accounts (for the panel and the right-click menu), once it's settled.
+  // While the mouse is still dragging it out, the last settled range stands (no flicker on a shift-click).
+  const liveKey = range.r1 > range.r0 ? order.slice(range.r0, range.r1 + 1).join('\n') : ''
+  const rangeRowsKey = selecting ? settledKey.current : liveKey
+  const rangeOrder = useRef(orderKey)
   useEffect(() => {
-    if (lastOrder.current === orderKey) return
-    lastOrder.current = orderKey
-    setAnchor((an) => (an.id === cursor.id && an.col === cursor.col ? an : cursor))
+    // Rows just moved: the effect above has turned the range into ticks and collapses it, so these rows aren't the range's accounts.
+    if (rangeOrder.current !== orderKey) {
+      rangeOrder.current = orderKey
+      return
+    }
+    settledKey.current = rangeRowsKey
+    props.onRangeRows(rangeRowsKey ? rangeRowsKey.split('\n') : [])
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orderKey])
+  }, [rangeRowsKey, orderKey])
+
+  // Asked to drop the selection (the × on the selection bar, a click on empty space).
+  useEffect(() => {
+    if (props.collapse) setAnchor((an) => (an.id === cursor.id && an.col === cursor.col ? an : cursor))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.collapse])
+
 
   const focusSink = () => sinkRef.current?.focus({ preventScroll: true })
 
@@ -389,6 +439,7 @@ export function AccountGrid(props: Props) {
     setCursor(next)
     if (!e.shiftKey) setAnchor(next)
     dragSelect.current = true
+    setSelecting(true)
     focusSink()
     // A click on the name opens the account.
     if (columns[col]?.kind === 'name' && !e.shiftKey && !e.metaKey && !e.ctrlKey) props.onOpen(order[row])
@@ -415,6 +466,7 @@ export function AccountGrid(props: Props) {
 
   useEffect(() => {
     const up = () => {
+      if (dragSelect.current) setSelecting(false)
       dragSelect.current = false
       if (fillTo === null) return
       if (fillTo > range.r1) fillFrom(fillTargets(range, fillTo), 'Filled')
@@ -426,8 +478,17 @@ export function AccountGrid(props: Props) {
 
   // ---------- drag to reorder (manual sort, short lists) ----------
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
-  const onDragEnd = ({ active, over }: DragEndEvent) => {
+  const headSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
+  // A header drag ends with a click on its sort button: ignore that one.
+  const headDragged = useRef(false)
+  const endDrag = () => {
     setDragging(false)
+    setDragId(null)
+    setOverId(null)
+  }
+  const onDragOver = ({ over }: DragOverEvent) => setOverId(over ? String(over.id) : null)
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    endDrag()
     if (!over || active.id === over.id) return
     const id = String(active.id)
     const overId = String(over.id)
@@ -508,6 +569,7 @@ export function AccountGrid(props: Props) {
       ? `${activeCol.kind === 'name' ? '' : `${cellText(activeAccount, columns[0], ctx)}, `}${activeCol.label}: ${cellText(activeAccount, activeCol, ctx) || 'empty'}${isEditable(activeAccount, activeCol) ? '' : ', read-only'}${rangeSize(range) > 1 ? `, ${rangeSize(range)} cells selected` : ''}`
       : ''
   const anyPicked = picked.size > 0
+  const allPicked = order.length > 0 && order.every((id) => picked.has(id))
 
   const renderRow = (it: Extract<Item, { kind: 'row' }>) => {
     const { row, index } = it
@@ -530,6 +592,7 @@ export function AccountGrid(props: Props) {
         anyPicked={anyPicked}
         open={a.id === selectedId}
         range={range}
+        dropLine={!!dragId && overId === a.id && sectionOf.get(dragId) !== sectionOf.get(a.id)}
         multi={multi}
         cursor={cur}
         fill={fillRange}
@@ -542,7 +605,16 @@ export function AccountGrid(props: Props) {
         onCheck={(e) => props.onTogglePick(a.id, e.shiftKey)}
         onContextMenu={(e) => {
           e.preventDefault()
-          props.onContextMenu(a)
+          // The right-clicked cell becomes the selection, unless it's inside the one there is.
+          const colId = (e.target as HTMLElement).closest('[data-col]')?.getAttribute('data-col')
+          const ci = colId ? (colIndex.get(colId) ?? cur.col) : cur.col
+          if (!inRange(range, index, ci)) {
+            const p = at({ row: index, col: ci })
+            setCursor(p)
+            setAnchor(p)
+          }
+          focusSink()
+          props.onContextMenu(a, inRange(range, index, ci))
         }}
         onEditChange={(value) => setEditing((ed) => (ed ? { ...ed, value } : ed))}
         onEditKey={(e) => {
@@ -591,23 +663,36 @@ export function AccountGrid(props: Props) {
           </>
         )
         return (
-          <div
+          <SortableHeader
             key={c.id}
-            role="columnheader"
-            aria-sort={sorted ? (view.sortDir === 'desc' ? 'descending' : 'ascending') : undefined}
-            data-col={c.id}
+            id={c.id}
+            fixed={i === 0}
+            ariaSort={sorted ? (view.sortDir === 'desc' ? 'descending' : 'ascending') : undefined}
             className={`grid-head-cell${i === 0 ? ' first' : ''}${resizing?.id === c.id ? ' resizing' : ''}`}
             onContextMenu={(e) => {
               e.preventDefault()
               props.onHeaderMenu(c)
             }}
           >
+            {i === 0 && (
+              <button
+                role="checkbox"
+                aria-checked={allPicked ? true : anyPicked ? 'mixed' : false}
+                aria-label={allPicked ? 'Deselect all accounts' : 'Select all accounts'}
+                title={allPicked ? 'Deselect all' : 'Select all'}
+                className="head-check"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={props.onToggleAll}
+              >
+                <CheckBox checked={allPicked} mixed={anyPicked && !allPicked} />
+              </button>
+            )}
             {sort ? (
               <button
                 className="grid-sort"
                 title={sorted ? 'Reverse the order' : `Sort by ${c.label}`}
-                // Dates start with the latest; everything else A–Z.
-                onClick={() => props.onView({ ...view, sortBy: sort, sortDir: sorted ? (view.sortDir === 'asc' ? 'desc' : 'asc') : isDateColumn(c) ? 'desc' : 'asc' })}
+                // Dates start with the latest; everything else A–Z. (Not after a drag to move the column.)
+                onClick={() => !headDragged.current && props.onView({ ...view, sortBy: sort, sortDir: sorted ? (view.sortDir === 'asc' ? 'desc' : 'asc') : isDateColumn(c) ? 'desc' : 'asc' })}
               >
                 {label}
               </button>
@@ -638,11 +723,34 @@ export function AccountGrid(props: Props) {
                 }
               }}
             />
-          </div>
+          </SortableHeader>
         )
       })}
       <div role="presentation" />
     </div>
+  )
+  // Drag a header sideways to move its column (the name stays first).
+  const headRow = (
+    <DndContext
+      sensors={headSensors}
+      collisionDetection={closestCenter}
+      modifiers={[restrictToHorizontalAxis]}
+      onDragStart={() => (headDragged.current = true)}
+      onDragCancel={() => setTimeout(() => (headDragged.current = false))}
+      onDragEnd={({ active, over }) => {
+        setTimeout(() => (headDragged.current = false))
+        const from = String(active.id)
+        const to = over ? String(over.id) : ''
+        if (!to || from === to || to === 'name') return
+        const cols = view.columns
+        if (!cols.includes(from) || !cols.includes(to)) return
+        props.onView({ ...view, columns: arrayMove(cols, cols.indexOf(from), cols.indexOf(to)) })
+      }}
+    >
+      <SortableContext items={columns.map((c) => c.id)} strategy={horizontalListSortingStrategy}>
+        {head}
+      </SortableContext>
+    </DndContext>
   )
 
   return (
@@ -663,10 +771,26 @@ export function AccountGrid(props: Props) {
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
         {announce}
       </div>
-      <div ref={scrollRef} className="grid-scroll" style={{ scrollPaddingLeft: columns[0] ? widthOf(columns[0]) : 0 }} role="grid" aria-label="Accounts" aria-rowcount={order.length} aria-colcount={columns.length} aria-multiselectable="true">
+      <div
+        ref={scrollRef}
+        className="grid-scroll"
+        // Keep keyboard moves clear of the frozen Name column, the header and a stuck section header.
+        style={{ scrollPaddingLeft: columns[0] ? widthOf(columns[0]) : 0, scrollPaddingTop: groups.some((g) => g.name !== '') ? HEADER_HEIGHT * 2 : HEADER_HEIGHT }}
+        // A click below the rows (or beside them) clears the selection.
+        onMouseDown={(e) => {
+          const t = e.target as HTMLElement
+          const el = e.currentTarget
+          // Not the scrollbars, which are part of the scroller.
+          const onScrollbar = t === el && el.clientWidth > 0 && (e.nativeEvent.offsetX >= el.clientWidth || e.nativeEvent.offsetY >= el.clientHeight)
+          if (e.button === 0 && !onScrollbar && (t === el || t.classList.contains('grid-body') || t.getAttribute('role') === 'rowgroup')) {
+            setAnchor(cursor)
+            props.onClearSelection()
+          }
+        }}
+        role="grid" aria-label="Accounts" aria-rowcount={order.length} aria-colcount={columns.length} aria-multiselectable="true">
         {virtual ? (
           <div className="grid-body" style={{ height: virtualizer.getTotalSize(), minWidth: width }}>
-            {head}
+            {headRow}
             {virtualizer.getVirtualItems().map((v) => {
               const it = items[v.index]
               return (
@@ -678,13 +802,17 @@ export function AccountGrid(props: Props) {
           </div>
         ) : (
           <div className="grid-body" style={{ minWidth: width }}>
-            {head}
+            {headRow}
             <DndContext
               sensors={sensors}
               collisionDetection={closestCenter}
               modifiers={[restrictToVerticalAxis]}
-              onDragStart={() => setDragging(true)}
-              onDragCancel={() => setDragging(false)}
+              onDragStart={({ active }) => {
+                setDragging(true)
+                setDragId(String(active.id))
+              }}
+              onDragOver={onDragOver}
+              onDragCancel={endDrag}
               onDragEnd={onDragEnd}
             >
               {groups.map((g) => {
@@ -701,6 +829,15 @@ export function AccountGrid(props: Props) {
                   </div>
                 )
               })}
+              {/* The row follows the pointer as a small card, across sections too. */}
+              <DragOverlay dropAnimation={null}>
+                {dragId && accountsById.get(dragId) ? (
+                  <div className="drag-chip">
+                    <Avatar account={accountsById.get(dragId)!} size={20} />
+                    <span>{order.includes(dragId) ? (groups.flatMap((g) => g.rows).find((rr) => rr.account.id === dragId)?.title ?? '') : ''}</span>
+                  </div>
+                ) : null}
+              </DragOverlay>
             </DndContext>
           </div>
         )}
@@ -711,6 +848,8 @@ export function AccountGrid(props: Props) {
 }
 
 interface RowProps {
+  /** A row from another section would drop above this one. */
+  dropLine: boolean
   account: Account
   title: string
   index: number
@@ -766,7 +905,7 @@ const GridRow = memo(function GridRow(p: RowProps) {
       role="row"
       aria-selected={p.checked}
       aria-rowindex={index + 1}
-      className={`grid-row${p.checked ? ' checked' : ''}${p.open ? ' open' : ''}${isDragging ? ' dragging' : ''}`}
+      className={`grid-row${p.checked ? ' checked' : ''}${p.open ? ' open' : ''}${isDragging ? ' dragging' : ''}${p.dropLine ? ' drop-line' : ''}`}
       style={{ gridTemplateColumns: p.template, transform: CSS.Translate.toString(transform), transition }}
       onContextMenu={p.onContextMenu}
     >
@@ -796,7 +935,7 @@ const GridRow = memo(function GridRow(p: RowProps) {
           content = (
             <>
               {p.draggable && (
-                <span ref={setActivatorNodeRef} className="row-grip" {...listeners} {...attributes} role="presentation" tabIndex={-1} aria-hidden>
+                <span ref={setActivatorNodeRef} className="row-grip" {...listeners} {...attributes} role="presentation" tabIndex={-1} aria-hidden onMouseDown={(e) => e.stopPropagation()}>
                   <GripVertical size={12} />
                 </span>
               )}
@@ -864,7 +1003,7 @@ const GridRow = memo(function GridRow(p: RowProps) {
             aria-colindex={ci + 1}
             aria-selected={sel}
             aria-readonly={col.kind !== 'field' || !!why}
-            title={problem || (why && col.kind === 'field' ? why : undefined)}
+            title={problem || (why && col.kind === 'field' ? why : pending ? 'Not applied yet' : undefined)}
             className={cls}
             onMouseDown={(e) => p.onCellDown(e, index, ci)}
             onMouseEnter={() => p.onCellEnter(index, ci)}
@@ -909,14 +1048,50 @@ function SectionHeader({
   const { setNodeRef, isOver } = useSortable({ id, disabled: { draggable: true, droppable: !droppable } })
   return (
     <div role="row" className="grid-group-row">
+      {/* Stays at the left edge while the grid scrolls sideways; the name lines up with the Name column's. */}
       <div role="gridcell" aria-colspan={99} className="grid-group-cell">
-      <button ref={setNodeRef} className={`group-header${isOver ? ' drop-target' : ''}`} aria-expanded={group.open} onClick={onToggle} onContextMenu={onContextMenu}>
-        <ChevronDown size={13} aria-hidden style={{ transform: group.open ? undefined : 'rotate(-90deg)' }} />
-        {group.pinned && <Pin size={11} aria-hidden />}
-        <span className="group-name">{group.name}</span>
-        <span className="group-count">{group.rows.length}</span>
-      </button>
+        <button ref={setNodeRef} className={`group-header${isOver ? ' drop-target' : ''}`} aria-expanded={group.open} onClick={onToggle} onContextMenu={onContextMenu}>
+          <span className="group-chevron" aria-hidden>
+            <ChevronDown size={13} style={{ transform: group.open ? undefined : 'rotate(-90deg)' }} />
+          </span>
+          <span className="group-name">{group.name}</span>
+          {group.pinned && <Pin size={11} aria-hidden className="group-pin" />}
+          <span className="group-count">{group.rows.length}</span>
+        </button>
       </div>
+    </div>
+  )
+}
+
+function SortableHeader({
+  id,
+  fixed,
+  ariaSort,
+  className,
+  onContextMenu,
+  children
+}: {
+  id: string
+  fixed: boolean
+  ariaSort?: 'ascending' | 'descending'
+  className: string
+  onContextMenu(e: MouseEvent): void
+  children: ReactNode
+}) {
+  // Only the pointer listeners: the cell keeps its own role (a column header), not dnd-kit's button role.
+  const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({ id, disabled: fixed })
+  return (
+    <div
+      ref={setNodeRef}
+      role="columnheader"
+      aria-sort={ariaSort}
+      data-col={id}
+      className={`${className}${isDragging ? ' col-dragging' : ''}`}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      onContextMenu={onContextMenu}
+      {...listeners}
+    >
+      {children}
     </div>
   )
 }

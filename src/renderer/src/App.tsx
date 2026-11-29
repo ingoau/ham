@@ -156,6 +156,9 @@ export function App() {
   const [filterOpen, setFilterOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
+  // Accounts a settled cell range covers: with nothing ticked, they're the selection.
+  const [rangeRows, setRangeRows] = useState<string[]>([])
+  const [collapse, setCollapse] = useState(0)
   const [anchor, setAnchor] = useState<string | null>(null)
   // The grid's cursor row, for ⌘I and Space.
   const cursorRow = useRef<string | null>(remembered.get('selected'))
@@ -165,6 +168,8 @@ export function App() {
   const bulk = useBulkJob()
   const edits = usePendingEdits()
   const menuRef = useRef<(c: MenuCommand) => void>(() => {})
+  const appRef = useRef<AppState | null>(null)
+  appRef.current = app
 
   useEffect(() => {
     void window.ham.getState().then((s) => {
@@ -239,6 +244,14 @@ export function App() {
   }, [viewModel.visible, picked])
 
   /** Run something that takes the profile form away (another account, the selection), asking first if it has unsaved edits. */
+  /** Drop every selected account: ticks and a cell range. */
+  const clearSelection = () => {
+    setPicked(new Set())
+    setAnchor(null)
+    setRangeRows([])
+    setCollapse((n) => n + 1)
+  }
+
   const leaveProfile = (fn: () => void) => {
     if (formRef.current?.isDirty() || slackRef.current?.isDirty()) setDiscard({ run: fn })
     else fn()
@@ -275,8 +288,11 @@ export function App() {
   }
 
   /** Accounts an action applies to: the selection, or the open account (or the cursor's). */
+  /** The selection: ticked accounts, or the rows a settled cell range covers. */
+  const currentSelection = () => (picked.size > 0 ? picked : new Set(rangeRows.length > 1 ? rangeRows : []))
   const targets = (): Account[] => {
-    if (picked.size > 0) return accounts.filter((a) => picked.has(a.id))
+    const sel = currentSelection()
+    if (sel.size > 0) return accounts.filter((a) => sel.has(a.id))
     const a = selected ?? accounts.find((x) => x.id === cursorRow.current)
     return a ? [a] : []
   }
@@ -505,9 +521,11 @@ export function App() {
     void window.ham.dashboard.popOut(account.id)
   }
 
-  const showContextMenu = async (account: Account) => {
-    const many = picked.has(account.id) && picked.size > 1
-    const list = many ? accounts.filter((a) => picked.has(a.id)) : [account]
+  /** Right-click: on the selection (ticked accounts, or the cell range), or just the row clicked. Ticks are left alone. */
+  const showContextMenu = async (account: Account, inRange = false) => {
+    const sel = picked.size > 0 ? picked : new Set(inRange ? rangeRows : [])
+    const many = sel.has(account.id) && sel.size > 1
+    const list = many ? accounts.filter((a) => sel.has(a.id)) : [account]
     const choice = await window.ham.ui.contextMenu(accountMenu({ account, list, many, picked, groups, tags, draggable: viewModel.draggable }))
     if (handleGroupChoice(choice, list) || handleTagChoice(choice, list)) return
     switch (choice) {
@@ -582,18 +600,13 @@ export function App() {
   const pickAll = () => {
     if (viewModel.visible.length > 0) changePicked(() => setPicked(new Set(viewModel.visible)))
   }
-  const selectAll = () => {
-    if (viewModel.visible.length > 0 && viewModel.visible.every((id) => picked.has(id))) {
-      setPicked(new Set())
-      setAnchor(null)
-    } else pickAll()
-  }
+
 
   const status = selected?.status
   const pending = !!selected && isPending(selected.status)
   const signedOut = status === 'signed-out'
   const signedIn = status === 'signed-in'
-  const bulkMode = picked.size > 0
+  const bulkMode = picked.size > 0 || rangeRows.length > 1
   const overlayOpen =
     sheet !== null ||
     confirmSignOut !== null ||
@@ -1022,9 +1035,9 @@ export function App() {
       case 'select-all':
         return pickAll()
       case 'new-group':
-        return setSheet({ kind: 'new-group', ids: [...picked] })
+        return setSheet({ kind: 'new-group', ids: [...currentSelection()] })
       case 'new-tag':
-        return setSheet({ kind: 'tag', tag: null, ids: [...picked] })
+        return setSheet({ kind: 'tag', tag: null, ids: [...currentSelection()] })
       case 'filter':
         return setFilterOpen(true)
       case 'export':
@@ -1098,7 +1111,7 @@ export function App() {
         break
       }
       case 'deselect-all':
-        setPicked(new Set())
+        clearSelection()
         break
       case 'toggle-pin': {
         const list = targets()
@@ -1109,10 +1122,10 @@ export function App() {
         move(command.direction)
         break
       case 'new-group':
-        setSheet({ kind: 'new-group', ids: [...picked] })
+        setSheet({ kind: 'new-group', ids: [...currentSelection()] })
         break
       case 'new-tag':
-        setSheet({ kind: 'tag', tag: null, ids: [...picked] })
+        setSheet({ kind: 'tag', tag: null, ids: [...currentSelection()] })
         break
       case 'sign-out':
         confirmRemove(targets())
@@ -1151,7 +1164,9 @@ export function App() {
   if (!app) return <div className="app" />
 
   const view = app.view
-  const pickedAccounts = accounts.filter((a) => picked.has(a.id))
+  // The selection the bulk panel works on: ticked accounts, or the rows a cell range covers.
+  const selectionIds = picked.size > 0 ? picked : new Set(rangeRows)
+  const pickedAccounts = accounts.filter((a) => selectionIds.has(a.id))
   const attention = accounts.filter(needsAttention).length
   const showPanel = bulkMode || !!selected
   // A drag can't outlive the panel.
@@ -1184,7 +1199,7 @@ export function App() {
       <BulkPanel
         picked={pickedAccounts}
         busy={bulk.progress !== null}
-        onClear={() => setPicked(new Set())}
+        onClear={clearSelection}
         onPin={(pinned) => setPinned(pickedAccounts, pinned)}
         onGroup={() => void showGroupPicker(pickedAccounts)}
         tags={tags}
@@ -1394,20 +1409,43 @@ export function App() {
             onRedo={redoEdit}
             onReadOnly={(why) => toast(why)}
             onCopied={(n) => toast(`Copied ${plural(n, 'cell')}`)}
-            onContextMenu={(a) => void showContextMenu(a)}
+            onContextMenu={(a, inRange) => void showContextMenu(a, inRange)}
             onGroupMenu={(g) => void showGroupMenu(g)}
             onHeaderMenu={(c) => void showHeaderMenu(c)}
-            onView={setView}
+            onView={(v) => {
+              // Sorting from a header leaves your own order: say so, with a way back.
+              if (view.sortBy === 'manual' && v.sortBy !== 'manual')
+                toast('Sorted by a column', {
+                  // From the view as it is then (columns may have moved since).
+                  action: { label: 'Use my order', onClick: () => appRef.current && setView({ ...appRef.current.view, sortBy: 'manual', sortDir: 'asc' }) }
+                })
+              setView(v)
+            }}
             onReorder={reorder}
+            onToggleAll={() => (viewModel.order.length > 0 && viewModel.order.every((id) => picked.has(id)) ? clearSelection() : changePicked(() => setPicked(new Set(viewModel.order))))}
+            onRangeToPicks={(ids) => {
+              // Rows moved (a pin, a re-sort): the range's accounts stay selected, as ticks.
+              // A range still waiting on the discard prompt becomes ticks only if the edits are discarded.
+              const run = () => {
+                setPicked(new Set(ids))
+                setRangeRows([])
+              }
+              if (picked.size > 0 || rangeRows.length > 1) run()
+              else changePicked(run)
+            }}
+            onRangeRows={(ids) => {
+              // Several rows replace the open account's forms with the bulk editor: ask first if they have edits.
+              if (ids.length > 1 && picked.size === 0 && rangeRows.length < 2) leaveProfile(() => setRangeRows(ids))
+              else setRangeRows(ids)
+            }}
+            collapse={collapse}
+            onClearSelection={clearSelection}
             empty={empty}
           />
           {bulkMode && (
             <div className="selection-bar" role="status">
-              <span className="selection-count">{picked.size} selected</span>
-              <button className="btn-link strong inline" onClick={selectAll}>
-                {viewModel.visible.length > 0 && viewModel.visible.every((id) => picked.has(id)) ? 'Select none' : 'Select all'}
-              </button>
-              <button className="icon-btn small" aria-label="Clear selection" onClick={() => (setPicked(new Set()), setAnchor(null))}>
+              <span className="selection-count">{selectionIds.size} selected</span>
+              <button className="icon-btn small" aria-label="Clear selection" onClick={clearSelection}>
                 <X size={13} aria-hidden />
               </button>
             </div>
@@ -1524,7 +1562,11 @@ export function App() {
         <DiscardDialog
           key={discardLatch.n}
           open={discardLatch.open}
-          onCancel={() => setDiscard(null)}
+          onCancel={() => {
+            setDiscard(null)
+            // A cell range that would have replaced the forms goes back to the cursor.
+            setCollapse((n) => n + 1)
+          }}
           onDiscard={() => {
             const next = discardLatch.value!
             setDiscard(null)
