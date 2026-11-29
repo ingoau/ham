@@ -1,8 +1,9 @@
 // Turns accounts + view settings into the sidebar's rows: what each row says,
 // the sort order, and grouping. Template values are rendered separately (in
 // the sandbox) and passed in by account id.
-import { isPending, NO_TAGS, type Account, type AccountFilter, type AccountGroup, type LineKind, type StatusFilter, type ViewSettings } from '@shared/types'
-import { accountName, bestName, displayName } from './util'
+import { ATTENTION_PARTS, NO_TAGS, type Account, type AccountFilter, type AccountGroup, type AttentionPart, type LineKind, type StatusFilter, type ViewSettings } from '@shared/types'
+import { HCA_STATE, SLACK_STATE, STATUS_FILTER_LABELS } from './status'
+import { accountName, bestName, displayName, emailName, nameless } from './util'
 
 export const ATTEMPT_MS = 15 * 60 * 1000
 
@@ -17,22 +18,22 @@ export function attemptLeft(a: Account, now: number): number {
   return Math.min(ATTEMPT_MS, started + ATTEMPT_MS - now)
 }
 
-export type Tone = 'warn' | 'info' | 'ok' | 'violet' | 'neutral' | 'danger'
-
-export function badgeFor(a: Account, inboxOn: boolean): { label: string; tone: Tone } | null {
+/** The status chip's label for an account that isn't simply signed in (its colour: StatusChip), or null. */
+export function badgeFor(a: Account, inboxOn: boolean): { label: string } | null {
   switch (a.status) {
     case 'signed-out':
-      return { label: 'Signed out', tone: 'warn' }
+      return { label: HCA_STATE.signedOut }
     case 'sending':
     case 'waiting':
-      return inboxOn || a.pending?.autoCode ? { label: 'Auto code', tone: 'ok' } : { label: 'Code', tone: 'info' }
+      return { label: inboxOn || a.pending?.autoCode ? HCA_STATE.autoCode : HCA_STATE.needsCode }
     case 'needs2fa':
-      return { label: '2FA', tone: 'violet' }
+      return { label: HCA_STATE.twoFactor }
     case 'queued':
-      return { label: 'Queued', tone: 'neutral' }
+      return { label: HCA_STATE.queued }
     case 'failed':
+      return { label: a.pending?.message === 'no-account' ? HCA_STATE.noAccount : HCA_STATE.failed }
     case 'stuck':
-      return { label: 'Fix', tone: 'danger' }
+      return { label: HCA_STATE.passkey }
     default:
       return null
   }
@@ -97,12 +98,12 @@ export const STATUS_RANK: Record<Account['status'], number> = {
 }
 
 const GROUP_ORDER: Record<string, number> = {
-  'Needs attention': 0,
-  Adding: 1,
-  'Signed out': 2,
-  'Signed in': 3,
-  'On Slack': 0,
-  'Not on Slack': 1
+  [HCA_STATE.attention]: 0,
+  [HCA_STATE.needsCode]: 1,
+  [HCA_STATE.signedOut]: 2,
+  [HCA_STATE.signedIn]: 3,
+  [SLACK_STATE.on]: 0,
+  [SLACK_STATE.none]: 1
 }
 
 export function statusBucket(a: Account): StatusFilter {
@@ -112,12 +113,50 @@ export function statusBucket(a: Account): StatusFilter {
   return 'adding'
 }
 
-export const STATUS_FILTERS: [StatusFilter, string][] = [
-  ['signed-in', 'Signed in'],
-  ['signed-out', 'Signed out'],
-  ['attention', 'Needs attention'],
-  ['adding', 'Adding']
-]
+/** Which part of Needs attention an account is in, or null. */
+export function attentionPart(a: Account): AttentionPart | null {
+  switch (a.status) {
+    case 'needs2fa':
+      return 'needs2fa'
+    case 'stuck':
+      return 'passkey'
+    case 'failed':
+      return a.pending?.message === 'no-account' ? 'no-account' : 'failed'
+    default:
+      return null
+  }
+}
+
+/** Whether an account needs you: one of the sign-in problems (not Signed out, which you may have chosen). */
+export const needsAttention = (a: Account) => attentionPart(a) !== null
+
+// The filter's top-level statuses; Needs attention lists its parts under it (ATTENTION_FILTERS), so it comes last.
+export const STATUS_FILTERS: [StatusFilter, string][] = (['signed-in', 'signed-out', 'adding', 'attention'] as const).map((k) => [k, STATUS_FILTER_LABELS[k]])
+export const ATTENTION_FILTERS: [AttentionPart, string][] = ATTENTION_PARTS.map((k) => [k, STATUS_FILTER_LABELS[k]])
+
+/** The filter's statuses with 'attention' spelled out as its parts. */
+const expandStatus = (list: StatusFilter[]): StatusFilter[] => (list.includes('attention') ? [...list.filter((s) => s !== 'attention'), ...ATTENTION_PARTS.filter((p) => !list.includes(p))] : list)
+
+/** The filter's statuses with every part of Needs attention folded back into 'attention'. */
+const foldStatus = (list: StatusFilter[]): StatusFilter[] =>
+  ATTENTION_PARTS.every((p) => list.includes(p)) ? [...list.filter((s) => !(ATTENTION_PARTS as readonly string[]).includes(s)), 'attention'] : list
+
+/** Whether Needs attention is ticked in a filter: all of its parts (true), some ('mixed') or none (false). */
+export function attentionChecked(list: StatusFilter[]): boolean | 'mixed' {
+  const on = expandStatus(list)
+  const n = ATTENTION_PARTS.filter((p) => on.includes(p)).length
+  return n === ATTENTION_PARTS.length ? true : n > 0 ? 'mixed' : false
+}
+
+/** Tick or untick one status. Needs attention ticks or unticks all of its parts. */
+export function toggleStatus(list: StatusFilter[], s: StatusFilter): StatusFilter[] {
+  if (s === 'attention') {
+    const rest = list.filter((x) => x !== 'attention' && !(ATTENTION_PARTS as readonly string[]).includes(x))
+    return attentionChecked(list) === true ? rest : [...rest, 'attention']
+  }
+  const open = expandStatus(list)
+  return foldStatus(open.includes(s) ? open.filter((x) => x !== s) : [...open, s])
+}
 
 /** How many filter options are on. Tags that no longer exist don't count. */
 export const filterCount = (f: AccountFilter, knownTags?: Set<string>) =>
@@ -126,7 +165,10 @@ export const filterActive = (f: AccountFilter, knownTags?: Set<string>) => filte
 
 /** Whether an account passes the sidebar filter. Tags that no longer exist are ignored. */
 export function matchesFilter(a: Account, f: AccountFilter, knownTags?: Set<string>): boolean {
-  if (f.status.length && !f.status.includes(statusBucket(a))) return false
+  if (f.status.length) {
+    const part = attentionPart(a)
+    if (!f.status.includes(statusBucket(a)) && !(part && f.status.includes(part))) return false
+  }
   const own = knownTags ? a.tagIds.filter((t) => knownTags.has(t)) : a.tagIds
   const wanted = f.tags.filter((t) => t !== NO_TAGS && (!knownTags || knownTags.has(t)))
   const untagged = f.tags.includes(NO_TAGS)
@@ -173,7 +215,7 @@ export function buildView(
   const filtering = filterActive(view.filter, knownTags)
   const total = accounts.length
   if (filtering) accounts = accounts.filter((a) => matchesFilter(a, view.filter, knownTags))
-  const titleOf = (a: Account) => (a.fresh && isPending(a.status) ? a.email : lineValue(a, view.line1, tv.line1.get(a.id)))
+  const titleOf = (a: Account) => (nameless(a) ? emailName(a.email) : lineValue(a, view.line1, tv.line1.get(a.id)))
   const subOf = (a: Account) => {
     if (a.status !== 'signed-in' && a.status !== 'signed-out') return statusText(a, inboxOn, now)
     const sub = lineValue(a, view.line2, tv.line2.get(a.id))
@@ -218,7 +260,7 @@ export function buildView(
       case 'domain':
         return a.email.split('@')[1] ?? ''
       case 'slack':
-        return a.slack.linked ? 'On Slack' : 'Not on Slack'
+        return a.slack.linked ? SLACK_STATE.on : SLACK_STATE.none
       case 'tpl': {
         const v = tv.group.get(a.id)
         return v === undefined ? '…' : v.trim() || '(empty)'
@@ -232,7 +274,10 @@ export function buildView(
   const pinned = sorted.filter((a) => a.pinned)
   const others = sorted.filter((a) => !a.pinned)
   const groups: GroupModel[] = []
-  if (view.groupBy === 'none') {
+  if (view.groupBy === 'flat') {
+    // No grouping: one list (under "Accounts" when Pinned is above it). Its group id is left unset, so a drag into it keeps the account's group.
+    groups.push({ name: pinned.length ? 'Accounts' : '', key: '', open: pinned.length ? !view.collapsed['accounts'] : true, rows: others.map(row) })
+  } else if (view.groupBy === 'none') {
     // Your own groups, in your order, then everything else.
     for (const ug of userGroups) {
       const gkey = `group:${ug.id}`
@@ -277,15 +322,6 @@ export function buildView(
     filtering,
     showSub: view.line2 !== 'none',
     // A manual order can't be saved from a filtered list (hidden accounts have places too).
-    draggable: view.groupBy === 'none' && !filtering
+    draggable: (view.groupBy === 'none' || view.groupBy === 'flat') && !filtering
   }
-}
-
-/** `dates`: the sort is by a date column. */
-export function sortDirLabel(view: ViewSettings, dates = false): string {
-  if (view.sortBy === 'manual') return ''
-  if (dates) return view.sortDir === 'desc' ? 'Latest first' : 'Earliest first'
-  if (view.sortBy === 'added') return view.sortDir === 'desc' ? 'Newest first' : 'Oldest first'
-  if (view.sortBy === 'status') return view.sortDir === 'desc' ? 'Attention last' : 'Attention first'
-  return view.sortDir === 'desc' ? 'Z–A' : 'A–Z'
 }

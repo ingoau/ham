@@ -60,7 +60,7 @@ describe('the app lock', () => {
     const { lock, hooks } = setup()
     expect(lock.status()).toMatchObject({ enabled: false, locked: false })
     expect(lock.lock()).toBe(false)
-    expect(await lock.enable('abc', 5)).toEqual({ ok: false, message: 'Use at least 4 characters.' })
+    expect(await lock.enable('abc', 5)).toEqual({ ok: false, message: 'Use at least 4 characters' })
     expect(await lock.enable('abcd', 5)).toEqual({ ok: true })
     // Turning it on doesn't lock straight away.
     expect(lock.status()).toMatchObject({ enabled: true, locked: false, idleMinutes: 5 })
@@ -85,7 +85,7 @@ describe('the app lock', () => {
     const { file, lock, store, tick } = setup()
     await lock.enable('right', 15)
     lock.lock()
-    for (let i = 1; i < FREE_TRIES; i++) expect(await lock.unlock('wrong')).toEqual({ ok: false, message: 'Wrong password.', retryAt: null })
+    for (let i = 1; i < FREE_TRIES; i++) expect(await lock.unlock('wrong')).toEqual({ ok: false, message: 'Wrong password', retryAt: null })
     const r = await lock.unlock('wrong')
     expect(r).toMatchObject({ ok: false, retryAt: 1_000_000 + 30_000 })
     // Even the right password waits.
@@ -133,7 +133,7 @@ describe('the app lock', () => {
   it('changes and turns off only with the current password', async () => {
     const { lock } = setup()
     await lock.enable('first', 15)
-    expect(await lock.changePassword('nope', 'second')).toMatchObject({ ok: false, message: 'Wrong password.' })
+    expect(await lock.changePassword('nope', 'second')).toMatchObject({ ok: false, message: 'Wrong password' })
     expect(await lock.changePassword('first', 'abc')).toMatchObject({ ok: false })
     expect(await lock.changePassword('first', 'second')).toEqual({ ok: true })
     lock.lock()
@@ -192,7 +192,7 @@ describe('Touch ID and Windows Hello', () => {
     const { lock } = setup({ biometrics: bio })
     await lock.refreshBiometry()
     expect(lock.status()).toMatchObject({ biometry: 'touch-id', biometrics: false })
-    expect(await lock.setBiometrics(true)).toMatchObject({ ok: false, message: 'Set a password first.' })
+    expect(await lock.setBiometrics(true)).toMatchObject({ ok: false, message: 'Set a password first' })
     await lock.enable('abcd', 15)
     bio.verify.mockResolvedValueOnce(false)
     expect(await lock.setBiometrics(true)).toEqual({ ok: false, message: '' })

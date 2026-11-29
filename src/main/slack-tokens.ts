@@ -116,7 +116,7 @@ function signIn(win: BrowserWindow, ses: Session): Promise<SlackTokens> {
       fn()
     }
     const fail = (err: Error) => settle(() => reject(err))
-    const cancel = () => fail(new TokensFailed('Cancelled.'))
+    const cancel = () => fail(new TokensFailed('Cancelled'))
     cancels.add(cancel)
     const timer = setTimeout(() => fail(new TokensFailed('Slack didn’t finish signing in. Try again.')), TIMEOUT_MS)
     const check = async () => {
@@ -139,7 +139,7 @@ function signIn(win: BrowserWindow, ses: Session): Promise<SlackTokens> {
       event.preventDefault()
       if (verdict === 'signed-out') fail(new TokensSignedOut())
       // A page off Slack and HCA's SSO (HCA onboarding, say) is a dead end in a hidden window.
-      else if (verdict === 'external' && isMainFrame) fail(new TokensFailed('Slack’s sign-in went somewhere HAM can’t follow. Try Launch Slack.'))
+      else if (verdict === 'external' && isMainFrame) fail(new TokensFailed('Slack’s sign-in went somewhere HAM can’t follow. Open Slack instead.'))
     }
     wc.on('will-navigate', (e) => guard(e, e.url, e.isMainFrame))
     wc.on('will-redirect', (e) => guard(e, e.url, e.isMainFrame))

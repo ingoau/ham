@@ -114,14 +114,20 @@
 .lf-drag { position: absolute; inset: 0 0 auto 0; z-index: 1; height: 40px; -webkit-app-region: drag; }
 
 /* ---------- card ---------- */
+/* The card's top edge is fixed where the plain unlock card would sit centred
+   (--lf-half is half its height), so an error or the reset confirm only
+   moves its bottom edge. */
 .lf-stage {
+  --lf-half: 112px;
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: max(16px, calc(50vh - var(--lf-half))) 16px 16px;
   overflow: auto;
 }
+.lf-stage[data-bio] { --lf-half: 136px; }
 .lf-card {
   position: relative;
   z-index: 2;
@@ -131,7 +137,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   border-radius: 16px;
   background: var(--lf-card);
   box-shadow: var(--lf-card-shadow), 0 0 0 1px var(--lf-card-edge);
@@ -146,8 +152,8 @@
   display: grid;
   place-items: center;
   border-radius: 12px;
-  background: var(--sidebar);
-  color: var(--accent);
+  background: var(--neutral-bg);
+  color: var(--neutral-text);
 }
 .lf-title { margin: 0; line-height: 1; }
 .lf-wordmark {
@@ -179,8 +185,8 @@
   transition: border-color 0.12s, box-shadow 0.12s;
 }
 .lf-input:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent);
 }
 .lf-input:has(input[aria-invalid='true']) {
   border-color: var(--danger);
@@ -210,11 +216,12 @@
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: var(--accent);
-  color: var(--accent-text);
+  background: var(--primary);
+  color: var(--primary-text);
 }
-.lf-go:not(:disabled):hover { background: var(--accent-hover); }
-.lf-go:disabled { opacity: 0.5; }
+.lf-go:not(:disabled):hover { background: var(--primary-hover); }
+/* Empty field: a plain, clearly inactive end cap; once there's a password, the primary fill. */
+.lf-input .lf-go:disabled { opacity: 1; cursor: not-allowed; box-shadow: none; border-left: 1px solid var(--border); background: var(--field-disabled); color: var(--faint); }
 .lf-go:focus-visible { outline: 2px solid var(--focus); outline-offset: -4px; }
 .lf-error { margin: 0; font-size: 12px; font-weight: 500; line-height: 1.45; color: var(--danger); }
 
@@ -236,27 +243,17 @@
   white-space: nowrap;
 }
 .lf-btn:not(:disabled):hover { background: var(--hover); }
-.lf-btn:disabled { opacity: 0.5; cursor: default; }
+/* Disabled: styles.css (muted text, hairline border, no opacity). */
 .lf-btn[aria-busy='true'] { opacity: 0.75; }
 .lf-bio { width: 100%; }
-.lf-btn-danger { color: var(--danger); border-color: var(--danger-border); font-weight: 600; }
-.lf-link {
-  margin: 0;
-  padding: 2px 4px;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: 12px;
-}
-.lf-link:hover { color: var(--text); text-decoration: underline; }
+/* .lf-btn-danger is shared with .btn-danger in styles.css. */
 
 /* ---------- reset confirm ---------- */
-.lf-confirm { align-items: stretch; gap: 12px; padding: 22px 22px 18px; }
-.lf-confirm-title { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
-.lf-confirm-body { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
-.lf-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+/* The unlock card's content swapped for the question, in the same card, in the standard confirm layout (as .sheet):
+   the title on the left, the buttons on the right. */
+.lf-card.lf-confirm { align-items: stretch; gap: 14px; padding: 18px; animation: lf-fade 0.12s ease-out; }
+.lf-confirm-title { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.35; text-align: left; }
+.lf-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* ---------- motion ---------- */
 .lf-spin { animation: lf-spin 0.8s linear infinite; }

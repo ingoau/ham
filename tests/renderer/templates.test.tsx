@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TemplateEngine, TemplateTimeoutError, type TemplateJob, type TemplateResult } from '../../src/renderer/src/templates'
+import { TemplateEngine, TemplateTimeoutError, formatTemplateError, type TemplateJob, type TemplateResult } from '../../src/renderer/src/templates'
 
 const job = (tpl: string): TemplateJob => ({ tpl, ctx: { index: 1, total: 1, current: '', account: {} as TemplateJob['ctx']['account'] } })
 const frames = () => [...document.querySelectorAll('iframe')]
@@ -139,6 +139,22 @@ describe('TemplateEngine', () => {
     expect(results).toHaveLength(8000)
     expect(results[7999]).toEqual({ ok: true, value: 't7999' })
     expect(frame.isConnected).toBe(true)
+  })
+})
+
+describe('formatTemplateError', () => {
+  it('tidies the parser’s wording and starts with a capital', () => {
+    expect(formatTemplateError('unexpected token: }}')).toBe('Unexpected }}')
+    expect(formatTemplateError('parseAggregate: expected comma after expression')).toBe('Expected comma after expression')
+    expect(formatTemplateError('expected variable end')).toBe('Expected }}')
+    expect(formatTemplateError('')).toBe('Template error')
+  })
+
+  it('names the bracket left open before the tag’s end, given the template', () => {
+    expect(formatTemplateError('unexpected token: }}', '{{ first_name | nope( }}')).toBe('Unclosed ( before }}')
+    expect(formatTemplateError('unexpected token: }}', 'Hi {{ name }} {{ x[ }}')).toBe('Unclosed [ before }}')
+    expect(formatTemplateError('unexpected token: %}', '{% if f("(" %}')).toBe('Unclosed ( before %}')
+    expect(formatTemplateError('unexpected token: }}', '{{ f("(") | }}')).toBe('Unexpected }}')
   })
 })
 

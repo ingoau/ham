@@ -4,10 +4,15 @@ export function isEmail(value: string): boolean {
   return EMAIL.test(value)
 }
 
-/** Emails from pasted text: split on newlines, commas and semicolons. */
-export function parseEmailList(text: string): string[] {
+/** Pasted text split on newlines, commas and semicolons, blanks dropped. */
+export function splitEmailList(text: string): string[] {
   return text
     .split(/[\n,;]+/)
     .map((s) => s.trim().toLowerCase())
-    .filter((s) => EMAIL.test(s))
+    .filter(Boolean)
+}
+
+/** Emails from pasted text: split on newlines, commas and semicolons. */
+export function parseEmailList(text: string): string[] {
+  return splitEmailList(text).filter((s) => EMAIL.test(s))
 }

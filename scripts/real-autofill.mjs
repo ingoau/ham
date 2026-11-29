@@ -83,8 +83,8 @@ try {
   await shot('real-signed-in')
 
   // Clean up: sign out, unlink.
-  await page.getByRole('button', { name: 'Sign out and remove' }).click()
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await page.locator('.panel-footer').getByRole('button', { name: 'Remove…' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Sign out and remove', exact: true }).click()
   await page.locator('.empty').waitFor({ timeout: 30_000 })
   log('SIGNED_OUT')
   await page.getByRole('button', { name: 'Settings' }).click()

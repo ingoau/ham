@@ -3,7 +3,7 @@
 import { EMPTY_FILTER, type Account, type AccountFilter, type SavedView, type ViewSettings } from '@shared/types'
 import { matchesFilter } from './view'
 
-export const ATTENTION_FILTER: AccountFilter = { tags: [], tagMode: 'any', status: ['signed-out', 'attention'] }
+export const ATTENTION_FILTER: AccountFilter = { tags: [], tagMode: 'any', status: ['attention'] }
 
 export interface ViewChoice {
   id: string

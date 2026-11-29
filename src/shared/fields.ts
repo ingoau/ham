@@ -88,6 +88,42 @@ export function allFields(schema: readonly SlackFieldDef[]): FieldDef[] {
   return [...FIXED_FIELDS, ...slackCustomFields(schema)]
 }
 
+/** Names kept capitalised when a Slack label is sentence-cased. */
+const PROPER_NOUNS = [['Hack', 'Club'], ['Slack'], ['GitHub'], ['Discord']]
+
+/**
+ * A Slack field label in the app's sentence case, for display: "Name Pronunciation" → "Name pronunciation".
+ * Only labels in Title Case (more than one word, every word capitalised) change. The first word, acronyms ("URL"),
+ * mixed-case words ("GitHub") and a few names ("Hack Club", "Slack", "Discord") keep their capitals.
+ */
+export function sentenceCase(label: string): string {
+  const parts = label.split(/(\s+)/)
+  const words = parts.map((p, i) => ({ p, i })).filter(({ p }) => /\p{L}/u.test(p))
+  const first = (w: string) => w.match(/\p{L}/u)![0]
+  if (words.length < 2 || !words.every(({ p }) => first(p) === first(p).toUpperCase() && first(p) !== first(p).toLowerCase())) return label
+  // The word itself: no surrounding punctuation, no possessive ("Slack's").
+  const bare = (w: string) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').replace(/['’]s$/, '')
+  const keep = new Set<number>([words[0].i])
+  words.forEach(({ p, i }, n) => {
+    const letters = p.replace(/[^\p{L}]/gu, '')
+    // All caps ("URL", "I"; not a lone "A"), or a capital after the first letter ("GitHub").
+    if ((letters.length > 1 || letters === 'I') && letters === letters.toUpperCase()) keep.add(i)
+    if (/\p{Lu}/u.test(letters.slice(1))) keep.add(i)
+    for (const noun of PROPER_NOUNS) {
+      const at = words.slice(n, n + noun.length)
+      if (at.length === noun.length && at.every((w, k) => bare(w.p) === noun[k])) at.forEach((w) => keep.add(w.i))
+    }
+  })
+  return parts.map((p, i) => (words.some((w) => w.i === i) && !keep.has(i) ? p.toLowerCase() : p)).join('')
+}
+
+/** A field's name as shown: the workspace's own Slack fields in sentence case. */
+export function fieldLabel(field: FieldDef): string {
+  if (!field.slack) return field.name
+  const base = sentenceCase(field.slack.label)
+  return field.part === 'text' ? `${base}: display text` : field.part === 'url' ? `${base}: URL` : base
+}
+
 /** A template key for a Slack field label: "Fav Food(s)" → "fav_food_s". */
 export function slugKey(label: string, fallback: string): string {
   const slug = label

@@ -46,7 +46,8 @@ export class AuthClient implements AuthBackend {
   }
 
   private firstError(res: RawResponse, fallback: string): string {
-    return parseErrors(res.body)[0] ?? fallback
+    // Drop the server's trailing "please try again": the form being back says that.
+    return parseErrors(res.body)[0]?.replace(/,?\s*please try again\.?$/i, '') || fallback
   }
 
   // --- sign-in ------------------------------------------------------------
@@ -58,7 +59,7 @@ export class AuthClient implements AuthBackend {
         this.attemptPathValue = null
         const page = await this.get('/login')
         if (page.status === RATE_LIMITED) return { kind: 'rate-limited' }
-        if (!this.csrf) return { kind: 'unexpected', message: "Couldn't load the Hack Club sign-in page." }
+        if (!this.csrf) return { kind: 'unexpected', message: "Couldn't load the Hack Club sign-in page" }
 
         sent = true
         const res = await this.post('/login', {
@@ -94,7 +95,7 @@ export class AuthClient implements AuthBackend {
   private async afterLoginStart(res: RawResponse): Promise<StartOutcome> {
     if (res.status === RATE_LIMITED) return { kind: 'rate-limited' }
     if (!res.location) {
-      return { kind: 'unexpected', message: this.firstError(res, `Unexpected response (${res.status}).`) }
+      return { kind: 'unexpected', message: this.firstError(res, `Unexpected response (${res.status})`) }
     }
     const next = classifyLoginRedirect(res.location)
     switch (next.kind) {
@@ -116,7 +117,7 @@ export class AuthClient implements AuthBackend {
       }
       case 'login': {
         // Errors such as a locked account come back as a flash on /login.
-        return { kind: 'locked', message: await this.loginError("Hack Club couldn't start a sign-in for this email.") }
+        return { kind: 'locked', message: await this.loginError("Hack Club couldn't start a sign-in for this email") }
       }
       default:
         return { kind: 'unexpected', message: `Unexpected redirect to ${res.location}.` }
@@ -175,7 +176,7 @@ export class AuthClient implements AuthBackend {
     if (res.status === RATE_LIMITED) return { kind: 'rate-limited' }
     if (!res.location) {
       // A wrong code re-renders the form (422) with a flash error.
-      return { kind: 'invalid', message: this.firstError(res, 'Invalid or expired code, please try again') }
+      return { kind: 'invalid', message: this.firstError(res, 'Invalid or expired code') }
     }
     const next = classifyLoginRedirect(res.location)
     switch (next.kind) {
@@ -195,7 +196,7 @@ export class AuthClient implements AuthBackend {
         return { kind: 'passkey-only' }
       case 'attempt':
         await this.loadForm(next.attemptPath)
-        return { kind: 'invalid', message: 'Invalid or expired code, please try again' }
+        return { kind: 'invalid', message: 'Invalid or expired code' }
       case 'login':
         return { kind: 'unexpected', message: await this.loginError('This sign-in has expired. Start again.') }
       default:
@@ -239,7 +240,7 @@ export class AuthClient implements AuthBackend {
         if (res.status === 422) continue // stale CSRF token: fetch a new one and retry once
         const messages = parseErrors(res.body)
         if (messages.length > 0) return { kind: 'validation', messages }
-        return { kind: 'unexpected', message: `Unexpected response (${res.status}).` }
+        return { kind: 'unexpected', message: `Unexpected response (${res.status})` }
       }
       return { kind: 'unexpected', message: 'Hack Club rejected the save. Refresh and try again.' }
     }, (message) => ({ kind: 'unexpected', message }))

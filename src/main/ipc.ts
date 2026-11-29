@@ -49,12 +49,12 @@ export const WHILE_LOCKED = new Set<InvokeMethod>(['lock.status', 'lock.unlock',
  * not by what stat said.
  */
 export async function readImportFile(path: string): Promise<{ ok: true; text: string } | { ok: false; message: string }> {
-  const tooBig = { ok: false as const, message: 'This file is too big to be a HAM accounts file.' }
+  const tooBig = { ok: false as const, message: 'This file is too big to be a HAM accounts file' }
   let fh: Awaited<ReturnType<typeof open>> | null = null
   try {
     fh = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
     const info = await fh.stat()
-    if (!info.isFile()) return { ok: false, message: 'This isn’t a file HAM can read.' }
+    if (!info.isFile()) return { ok: false, message: 'This isn’t a file HAM can read' }
     if (info.size > MAX_EXPORT_BYTES) return tooBig
     const buf = Buffer.alloc(MAX_EXPORT_BYTES + 1)
     let n = 0
@@ -186,7 +186,7 @@ export function registerIpc(ctx: IpcContext) {
       return { status: 'ready', token: pendingImport.token, added: plan.fresh.length, existing: plan.existing.length, hasView: plan.view !== null }
     },
     'accounts.importConfirm': (token: unknown, applyView: unknown): ImportResult => {
-      if (!pendingImport || pendingImport.token !== str(token)) return { ok: false, message: 'Open the file again to import it.' }
+      if (!pendingImport || pendingImport.token !== str(token)) return { ok: false, message: 'Open the file again to import it' }
       const { plan } = pendingImport
       pendingImport = null
       // Accounts added since the file was checked aren't added twice: the queue skips emails it has.
@@ -295,8 +295,8 @@ export function registerIpc(ctx: IpcContext) {
   async function slackTokens(id: string): Promise<SlackTokensResult> {
     const account = accounts.list().find((a) => a.id === id)
     const partition = accounts.partitionOf(id)
-    if (!account || !partition || account.status !== 'signed-in') return { ok: false, reason: 'signed-out', message: 'Sign in again to get Slack tokens.' }
-    if (!account.slack.linked && !account.slack.session) return { ok: false, reason: 'failed', message: 'This account isn’t on Slack yet. Launch Slack to join.' }
+    if (!account || !partition || account.status !== 'signed-in') return { ok: false, reason: 'signed-out', message: 'Sign in again to get Slack tokens' }
+    if (!account.slack.linked && !account.slack.session) return { ok: false, reason: 'failed', message: 'This account isn’t on Slack yet. Open Slack to join.' }
     if (mock) {
       await new Promise((r) => setTimeout(r, 1200))
       return { ok: true, tokens: mockSlackTokens(account.email) }

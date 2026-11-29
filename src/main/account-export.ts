@@ -115,25 +115,25 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 const clean = (s: string, max: number) => s.replace(/\s+/g, ' ').trim().slice(0, max)
 
 function text(v: unknown, what: string, max: number, empty = false): string {
-  if (typeof v !== 'string') throw new Invalid(`${what} isn’t text.`)
+  if (typeof v !== 'string') throw new Invalid(`${what} isn’t text`)
   const s = clean(v, max)
-  if (!s && !empty) throw new Invalid(`${what} is empty.`)
+  if (!s && !empty) throw new Invalid(`${what} is empty`)
   return s
 }
 
 function sortOf(v: unknown): SortBy {
-  if (!isSortBy(v)) throw new Invalid('The sort order isn’t valid.')
+  if (!isSortBy(v)) throw new Invalid('The sort order isn’t valid')
   return v
 }
 
 function oneOf<T extends string>(v: unknown, allowed: readonly T[], what: string): T {
-  if (!allowed.includes(v as T)) throw new Invalid(`${what} isn’t valid.`)
+  if (!allowed.includes(v as T)) throw new Invalid(`${what} isn’t valid`)
   return v as T
 }
 
 function list(v: unknown, what: string, max: number): unknown[] {
-  if (!Array.isArray(v)) throw new Invalid(`${what} isn’t a list.`)
-  if (v.length > max) throw new Invalid(`Too many ${what.toLowerCase()} (at most ${max}).`)
+  if (!Array.isArray(v)) throw new Invalid(`${what} isn’t a list`)
+  if (v.length > max) throw new Invalid(`Too many ${what.toLowerCase()} (at most ${max})`)
   return v
 }
 
@@ -150,12 +150,12 @@ function distinct<T>(items: T[], key: (item: T) => string): T[] {
 
 function readAccount(v: unknown, n: number): ExportedAccount {
   const what = `Account ${n}`
-  if (!isObject(v)) throw new Invalid(`${what} isn’t valid.`)
+  if (!isObject(v)) throw new Invalid(`${what} isn’t valid`)
   // Not cut to length: a cut address could be someone else's.
   const email = text(v.email, `${what}’s email`, Infinity).toLowerCase()
-  if (email.length > MAX_EMAIL) throw new Invalid(`${what}’s email is too long.`)
-  if (!EMAIL.test(email)) throw new Invalid(`${what}’s email isn’t valid.`)
-  if (v.pinned !== undefined && typeof v.pinned !== 'boolean') throw new Invalid(`${what}’s pinned isn’t true or false.`)
+  if (email.length > MAX_EMAIL) throw new Invalid(`${what}’s email is too long`)
+  if (!EMAIL.test(email)) throw new Invalid(`${what}’s email isn’t valid`)
+  if (v.pinned !== undefined && typeof v.pinned !== 'boolean') throw new Invalid(`${what}’s pinned isn’t true or false`)
   return {
     email,
     localName: v.localName === undefined ? '' : text(v.localName, `${what}’s local name`, 60, true),
@@ -169,11 +169,11 @@ function readAccount(v: unknown, n: number): ExportedAccount {
 }
 
 function readView(v: unknown): ExportedView {
-  if (!isObject(v)) throw new Invalid('The view settings aren’t valid.')
+  if (!isObject(v)) throw new Invalid('The view settings aren’t valid')
   const f = v.filter === undefined ? {} : v.filter
-  if (!isObject(f)) throw new Invalid('The view filter isn’t valid.')
+  if (!isObject(f)) throw new Invalid('The view filter isn’t valid')
   const tpl = (x: unknown, what: string) => {
-    if (typeof x !== 'string') throw new Invalid(`${what} isn’t text.`)
+    if (typeof x !== 'string') throw new Invalid(`${what} isn’t text`)
     return x.slice(0, 2000)
   }
   return {
@@ -201,12 +201,12 @@ export function parseExport(raw: string): ParseResult {
     // Editors on Windows often save UTF-8 with a byte order mark.
     data = JSON.parse(raw.replace(/^\uFEFF/, ''))
   } catch {
-    return { ok: false, message: 'This file isn’t a HAM accounts file.' }
+    return { ok: false, message: 'This file isn’t a HAM accounts file' }
   }
-  if (!isObject(data) || data.format !== EXPORT_FORMAT) return { ok: false, message: 'This file isn’t a HAM accounts file.' }
-  if (typeof data.version !== 'number') return { ok: false, message: 'This file has no version.' }
+  if (!isObject(data) || data.format !== EXPORT_FORMAT) return { ok: false, message: 'This file isn’t a HAM accounts file' }
+  if (typeof data.version !== 'number') return { ok: false, message: 'This file has no version' }
   if (data.version > EXPORT_VERSION) return { ok: false, message: 'This file is from a newer version of HAM. Update HAM to import it.' }
-  if (data.version !== EXPORT_VERSION) return { ok: false, message: `HAM can’t read version ${data.version} of this file.` }
+  if (data.version !== EXPORT_VERSION) return { ok: false, message: `HAM can’t read version ${data.version} of this file` }
   try {
     const accounts = distinct(
       list(data.accounts, 'Accounts', MAX_ACCOUNTS).map((a, i) => readAccount(a, i + 1)),
@@ -214,14 +214,14 @@ export function parseExport(raw: string): ParseResult {
     )
     const groups = distinct(
       (data.groups === undefined ? [] : list(data.groups, 'Groups', MAX_NAMES)).map((g, i) => {
-        if (!isObject(g)) throw new Invalid(`Group ${i + 1} isn’t valid.`)
+        if (!isObject(g)) throw new Invalid(`Group ${i + 1} isn’t valid`)
         return { name: text(g.name, `Group ${i + 1}’s name`, 60) }
       }),
       (g) => g.name
     )
     const tags = distinct(
       (data.tags === undefined ? [] : list(data.tags, 'Tags', MAX_NAMES)).map((t, i) => {
-        if (!isObject(t)) throw new Invalid(`Tag ${i + 1} isn’t valid.`)
+        if (!isObject(t)) throw new Invalid(`Tag ${i + 1} isn’t valid`)
         return { name: text(t.name, `Tag ${i + 1}’s name`, 40), color: t.color === undefined ? ('gray' as const) : oneOf(t.color, TAG_COLORS, `Tag ${i + 1}’s colour`) }
       }),
       (t) => t.name

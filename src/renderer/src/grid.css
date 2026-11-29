@@ -3,6 +3,10 @@
 /* The hidden field that holds focus for keyboard, copy and paste while the grid is in use. */
 .grid-sink { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; pointer-events: none; }
 .grid-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; user-select: none; }
+/* The horizontal scrollbar: 8px, a 6px thumb in the theme's --scroll-thumb (light and dark). */
+.grid-scroll::-webkit-scrollbar { height: 8px; }
+.grid-scroll::-webkit-scrollbar-thumb:horizontal { border-width: 1px 2px; background-color: var(--scroll-thumb); }
+.grid-scroll::-webkit-scrollbar-thumb:horizontal:hover, .grid-scroll::-webkit-scrollbar-thumb:horizontal:active { background-color: var(--scroll-thumb-hover); }
 .grid-body { position: relative; }
 .grid .virtual-item { position: absolute; top: 0; left: 0; right: 0; }
 
@@ -17,19 +21,21 @@
   border-bottom: 1px solid var(--border);
   font-size: 11.5px;
   font-weight: 500;
-  color: var(--muted);
+  color: var(--text);
 }
 .grid-head-cell { position: relative; min-width: 0; display: flex; align-items: center; gap: 4px; padding: 0 10px; white-space: nowrap; overflow: hidden; }
-.grid-head-cell.first { padding-left: 40px; }
-.grid-head-label { overflow: hidden; text-overflow: ellipsis; }
-.grid-head-lock { flex: none; opacity: 0.6; }
-.grid-sort { display: flex; align-items: center; gap: 4px; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+.grid-head-cell.first { padding-left: 72px; }
+.grid-head-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grid-head-cell.readonly { color: var(--muted); }
+.grid-sort { flex: 0 1 auto; display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; overflow: hidden; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
 .grid-sort:hover { color: var(--text); }
-.grid-sort .flip { transform: rotate(180deg); }
+.grid-sort-dir { flex: none; color: var(--text); }
 
 .grid-row { position: relative; display: grid; align-items: stretch; height: 30px; border-bottom: 1px solid var(--row-line); background: var(--bg); }
 .density-comfortable .grid-row { height: 42px; }
-.grid-row.checked { background: var(--pick-tint); }
+/* A cell range over several rows is the selection when nothing is ticked: its rows wear the ticked rows' tint (boxes stay unticked). */
+.grid-row.checked,
+.grid-row.range-picked { background: var(--pick-tint); }
 .grid-row.open { background: var(--selected); }
 .grid-row.dragging { opacity: 0.35; }
 .grid-row.drop-line { box-shadow: inset 0 2px 0 var(--select); }
@@ -37,20 +43,53 @@
 
 .grid-cell { position: relative; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 10px; white-space: nowrap; overflow: hidden; cursor: cell; }
 .grid-cell > span:not(.badge):not(.pending-mark) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A pill narrower than its column ellipsizes (its title has the whole text). */
+.grid-cell > .badge { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .grid-cell.filler { cursor: default; }
-.grid-cell.kind-name { padding-left: 8px; font-weight: 500; overflow: visible; }
+/* 12px: room for the drag grip inside the frozen column, the same in every mode. */
+.grid-cell.kind-name { padding-left: 12px; font-weight: 500; overflow: visible; }
 .grid-cell.readonly { color: var(--muted); }
+/* Can't be typed into: an arrow, not the cell cross (typing says why). */
+.grid-cell.no-edit { cursor: default; }
 .grid-cell.in-range { background: var(--range); }
+/* Staged edits: a green fill and a green corner (.pending-mark). */
 .grid-cell.pending { background: var(--pending-bg); }
 .grid-cell.in-range.pending { background: linear-gradient(var(--range), var(--range)), var(--pending-bg); }
-.grid-cell.invalid { box-shadow: inset 0 -2px 0 var(--danger); }
+.grid-cell.invalid { background: var(--danger-soft); color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.grid-cell.in-range.invalid { background: linear-gradient(var(--range), var(--range)), var(--danger-soft); }
 .grid-cell.active { box-shadow: inset 0 0 0 2px var(--select); z-index: 1; }
 .grid-cell.active.invalid { box-shadow: inset 0 0 0 2px var(--danger); }
+/* The cursor inside a range is left unshaded, so it reads as one cell, not part of the selected rows. */
+.grid-cell.active.in-range:not(.pending):not(.invalid) { background: var(--bg); }
 .grid-cell.in-fill { outline: 1.5px dashed var(--select); outline-offset: -2px; }
 .grid-cell .muted { color: var(--muted); }
 .warn-text { color: var(--warn-text); }
-.pending-mark { position: absolute; top: 0; right: 0; width: 0; height: 0; border-top: 7px solid var(--pending-mark); border-left: 7px solid transparent; }
+/* Staged edits: a green corner. */
+.pending-mark { position: absolute; top: 0; right: 0; width: 0; height: 0; border-top: 8px solid var(--pending-mark); border-left: 8px solid transparent; }
 .grid-cell.invalid .pending-mark { border-top-color: var(--danger); }
+/* The active invalid cell's error: a tooltip just above it (.below: under it, when above would hit the sticky header).
+   Above rows, the frozen column and the sticky headers. */
+.cell-error {
+  position: absolute;
+  z-index: 7;
+  max-width: 280px;
+  transform: translateY(calc(-100% - 6px));
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--danger-solid);
+  color: var(--danger-solid-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+.cell-error > span { display: block; overflow: hidden; text-overflow: ellipsis; }
+/* The arrow, pointing at the cell's left edge. */
+.cell-error::after { content: ''; position: absolute; z-index: -1; left: 12px; bottom: -4px; width: 8px; height: 8px; background: inherit; transform: rotate(45deg); border-radius: 1px; }
+.cell-error.below { transform: translateY(6px); }
+.cell-error.below::after { top: -4px; bottom: auto; }
 .cell-editor {
   position: absolute;
   inset: 0;
@@ -67,6 +106,7 @@
   font: inherit;
   cursor: text;
 }
+.cell-editor.invalid { box-shadow: inset 0 0 0 2px var(--danger), 0 4px 14px rgba(0, 0, 0, 0.14); }
 .fill-handle {
   position: absolute;
   right: -1px;
@@ -81,22 +121,22 @@
   cursor: crosshair;
 }
 
-/* The name cell: grip (manual sort), avatar that turns into a checkbox, name. */
-.row-grip { flex: none; width: 10px; margin-right: -4px; display: flex; align-items: center; color: var(--faint); opacity: 0; cursor: grab; }
+/* The name cell: [grip, on hover, manual sort][checkbox gutter][avatar][name]. Every slot has a fixed width, so the
+   name starts at 72px in every mode (grouped or not, compact or comfortable), as the Name header's label does. */
+/* 2px in and 10px wide: the dots sit 5px from the window edge, clear of the checkbox. */
+.row-grip { position: absolute; top: 0; bottom: 0; left: 2px; width: 10px; display: flex; align-items: center; justify-content: center; color: var(--faint); opacity: 0; cursor: grab; }
 .grid-row:hover .row-grip { opacity: 1; }
-.grid .row-check { flex: none; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; }
-.grid .row-check .checkbox { display: none; }
-.grid-row:hover .row-check .row-avatar,
-.grid.picking .row-check .row-avatar { display: none; }
-.grid-row:hover .row-check .checkbox,
-.grid.picking .row-check .checkbox,
-.grid .row-check[aria-checked='true'] .checkbox { display: flex; }
-.grid .row-check[aria-checked='true'] .checkbox { background: var(--select); border-color: var(--select); }
-.grid .row-check[aria-checked='true'] .row-avatar { display: none; }
+.grid .row-check { flex: none; width: 18px; height: 22px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 5px; background: transparent; }
+/* Unticked boxes stay quiet until the row is hovered or something is ticked. */
+.grid .row-check .ck:not(.on) { border-color: var(--border-strong); }
+.grid-row:hover .row-check .ck:not(.on),
+.grid.picking .row-check .ck:not(.on),
+.grid .row-check:focus-visible .ck:not(.on) { border-color: var(--faint); }
+.grid .row-avatar { flex: none; width: 26px; display: flex; align-items: center; justify-content: center; }
 .name-stack { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .name-stack .name-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .name-stack .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.clear-filter { margin: 0 4px; font-size: 12px; }
+.clear-filter { margin: 0 4px; }
 .name-stack .sub { font-size: 11.5px; font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .grid .pin-mark { flex: none; color: var(--faint); }
 .cell-tags { display: flex; gap: 4px; overflow: hidden; }
@@ -108,8 +148,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  /* The chevron sits under the avatars and the name starts where account names do (40px, as the Name header). */
-  padding: 0 12px 0 8px;
+  /* The chevron sits under the avatars (38px) and the name starts where account names do (72px, as the Name header). */
+  padding: 0 12px 0 38px;
   border: 0;
   background: transparent;
   font-size: 11.5px;
@@ -118,33 +158,34 @@
   text-transform: none;
   letter-spacing: 0;
 }
-.group-chevron { width: 26px; margin-right: -6px; display: flex; justify-content: center; color: var(--muted); }
+.group-chevron { flex: none; width: 26px; margin-right: 2px; display: flex; justify-content: center; color: var(--muted); }
 .group-pin { color: var(--muted); }
-.grid-group-row .group-header:hover { color: var(--accent); }
-.grid-group-row .group-header.drop-target { color: var(--accent); }
+.grid-group-row .group-header:hover .group-name { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.grid-group-row .group-header.drop-target { color: var(--select); }
 
 /* ---------- toolbar menus ---------- */
-.menu-pop { width: 250px; padding: 6px; border-radius: 10px; background: var(--pop); border: 1px solid var(--border-strong); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16); font-size: 12.5px; }
+.menu-pop { width: 250px; padding: 6px; border-radius: 10px; background: var(--pop); border: 1px solid var(--pop-border); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16); font-size: 12.5px; }
 .menu-row { display: flex; align-items: center; gap: 2px; }
-.menu-item { flex: 1; min-width: 0; height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; text-align: left; }
+.menu-item { flex: 1; min-width: 0; height: var(--menu-row); display: flex; align-items: center; gap: 8px; padding: 0 var(--menu-inset); border: 0; border-radius: 6px; background: transparent; text-align: left; }
 .menu-item:hover, .menu-item:focus-visible { background: var(--hover); outline: none; }
 .menu-item.indent { padding-left: 30px; }
-.menu-check { width: 14px; display: flex; color: var(--accent); }
+.menu-check { width: 14px; display: flex; color: var(--text); }
 .menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-count { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .menu-sep { height: 1px; margin: 6px 4px; background: var(--border); }
-.menu-heading { padding: 8px 8px 3px; font-size: 11px; font-weight: 600; color: var(--muted); }
+/* Type as .filter-head h3 (styles.css). */
+.menu-heading { padding: 8px var(--menu-inset) 4px; }
 .menu-empty { margin: 8px; color: var(--muted); }
-.menu-search { display: flex; align-items: center; gap: 7px; height: 28px; margin: 2px 2px 4px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--field); color: var(--faint); }
+.menu-search { display: flex; align-items: center; gap: 7px; height: var(--menu-row); margin: 2px 2px 4px; padding: 0 var(--menu-inset); border: 1px solid var(--border-strong); border-radius: 7px; background: var(--field); color: var(--faint); }
 .menu-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; }
 .menu-search:focus-within { border-color: var(--select); box-shadow: 0 0 0 2px var(--range); }
-.head-check { flex: none; position: absolute; left: 13px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; background: transparent; }
+.head-check { flex: none; position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; background: transparent; }
 .columns-menu { width: 280px; padding: 6px 6px 0; display: flex; flex-direction: column; max-height: min(560px, calc(100vh - 80px)); }
 .columns-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 6px; }
-.col-row { display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 2px 0 0; border-radius: 6px; background: var(--pop); }
+.col-row { display: flex; align-items: center; gap: 2px; height: var(--menu-row); padding: 0 2px 0 0; border-radius: 6px; background: var(--pop); }
 .col-row:hover { background: var(--hover); }
 .col-row.dragging { z-index: 2; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16); }
-.col-toggle { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; }
+.col-toggle { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 var(--menu-inset); border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; }
 .col-toggle[aria-disabled='true'] { cursor: default; }
 .col-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .col-grip { flex: none; width: 20px; height: 24px; display: flex; align-items: center; justify-content: center; color: var(--faint); cursor: grab; opacity: 0; border-radius: 4px; }
@@ -152,35 +193,72 @@
 .col-edit { opacity: 0; }
 .col-row:hover .col-edit, .col-edit:focus-visible { opacity: 1; }
 /* The app's checkbox, for menus. */
-.ck { flex: none; width: 15px; height: 15px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; border: 1.5px solid var(--faint); background: var(--field); color: #ffffff; transition: background 0.1s, border-color 0.1s; }
-.ck.on { background: var(--select); border-color: var(--select); }
+.ck { flex: none; width: 15px; height: 15px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; border: 1.5px solid var(--faint); background: var(--field); color: var(--primary-text); transition: background 0.1s, border-color 0.1s; }
+.ck.on { background: var(--primary); border-color: var(--primary); }
 .ck.off { opacity: 0.55; }
 .menu-foot { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; margin: 0 -6px; padding: 0 14px; border: 0; border-top: 1px solid var(--border); background: transparent; font-weight: 500; text-align: left; border-radius: 0 0 10px 10px; }
 .menu-foot:hover { background: var(--hover); }
 
 /* ---------- review and template sheets ---------- */
 .review-sheet { width: 560px; }
-.review-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
-.review-row { min-height: 30px; display: grid; grid-template-columns: 130px 110px minmax(0, 1fr); align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--row-line); }
+/* One grid for every row (subgrid), so Account and Field take only the room they need and Change gets the rest. */
+.review-list { max-height: 320px; overflow-y: auto; display: grid; grid-template-columns: fit-content(160px) fit-content(140px) minmax(0, 1fr); align-content: start; border: 1px solid var(--border); border-radius: 8px; }
+.review-row { grid-column: 1 / -1; min-height: 30px; display: grid; grid-template-columns: subgrid; align-items: center; column-gap: 12px; padding: 4px 10px; border-bottom: 1px solid var(--row-line); }
 .review-row:last-child { border-bottom: 0; }
-.review-row.invalid { background: var(--accent-soft); }
+.review-head { position: sticky; top: 0; z-index: 1; min-height: 28px; background: var(--pop); border-bottom-color: var(--border); font-size: 11px; font-weight: 600; color: var(--muted); }
 .review-who { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review-field { color: var(--muted); }
-.review-change { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.review-change s, .review-change strong { overflow-wrap: anywhere; }
+.review-field { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-change { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.review-change s, .review-change strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.review-change svg, .review-change .error-text { flex: none; }
+/* The new value wears the grid's staged-edit colour. */
+.review-change strong { padding: 1px 6px; border-radius: 4px; background: var(--pending-bg); color: var(--pending-text); }
+.review-row.invalid .review-change strong { padding: 0; background: transparent; color: inherit; }
+.review-change .review-empty { flex: none; font-style: italic; color: var(--muted); }
+/* The error is read in full (it wraps); the old value gives way first. */
+.review-row.invalid .review-change s { flex-shrink: 100; }
+.review-change .review-problem { flex: 0 1 auto; min-width: 0; white-space: normal; font-size: 12px; font-weight: 500; color: var(--danger); }
+/* Left out of Apply: a chip at the row's end. */
+.review-change .review-skip { margin-left: auto; }
 .tpl-sheet { width: 520px; }
-.tpl-preview { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-.tpl-preview-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--row-line); }
-.tpl-preview-row:last-child { border-bottom: 0; }
+.tpl-preview table { table-layout: fixed; }
+.tpl-preview th:first-child { width: 160px; }
+.tpl-preview td { max-width: none; }
 
-/* The name column stays put while the rest scrolls sideways. */
-.grid-head-cell.first { position: sticky; left: 0; z-index: 1; background: var(--bg); }
-.grid-cell.kind-name { position: sticky; left: 0; z-index: 1; background: var(--bg); box-shadow: 1px 0 0 var(--row-line); }
-.grid-row.open .grid-cell.kind-name { background: var(--selected); }
-.grid-row.checked .grid-cell.kind-name { background: linear-gradient(var(--pick-tint), var(--pick-tint)), var(--bg); }
+/* The name column stays put while the rest scrolls sideways: opaque in every row state (so nothing shows through),
+   a hairline on its right edge, and a soft shadow while the grid is scrolled sideways (.scrolled-x). Above the
+   cells that slide under it, the active one included. */
+.grid { --frozen-shadow: rgba(28, 25, 23, 0.1); }
+@media (prefers-color-scheme: dark) {
+  .grid { --frozen-shadow: rgba(0, 0, 0, 0.45); }
+}
+.grid-head-cell.first { position: sticky; left: 0; z-index: 2; overflow: visible; background: var(--bg); }
+.grid-cell.kind-name { position: sticky; left: 0; z-index: 2; background: var(--bg); }
+.grid-head-cell.first::after,
+.grid-cell.kind-name::after { content: ''; position: absolute; top: 0; bottom: -1px; right: 0; width: 1px; background: var(--border); pointer-events: none; }
+.grid-head-cell.first::before,
+.grid-cell.kind-name::before { content: ''; position: absolute; top: 0; bottom: -1px; left: 100%; width: 10px; background: linear-gradient(to right, var(--frozen-shadow), transparent); opacity: 0; transition: opacity 0.15s; pointer-events: none; }
+.grid.scrolled-x .grid-head-cell.first::before,
+.grid.scrolled-x .grid-cell.kind-name::before { opacity: 1; }
+/* The same layers as the cells beside it, over an opaque base. */
+.grid-row.checked .grid-cell.kind-name,
+.grid-row.range-picked .grid-cell.kind-name { background: linear-gradient(var(--pick-tint), var(--pick-tint)), var(--bg); }
+.grid-row.open .grid-cell.kind-name,
+.grid-row.open.checked .grid-cell.kind-name { background: var(--selected); }
 .grid-cell.kind-name.in-range { background: linear-gradient(var(--range), var(--range)), var(--bg); }
-.grid-row.open .grid-cell.kind-name.in-range { background: linear-gradient(var(--range), var(--range)), var(--selected); }
-.grid-cell.kind-name.active { z-index: 2; box-shadow: inset 0 0 0 2px var(--select); }
+.grid-row.checked .grid-cell.kind-name.in-range,
+.grid-row.range-picked .grid-cell.kind-name.in-range { background: linear-gradient(var(--range), var(--range)), linear-gradient(var(--pick-tint), var(--pick-tint)), var(--bg); }
+.grid-row.open .grid-cell.kind-name.in-range,
+.grid-row.open.checked .grid-cell.kind-name.in-range { background: linear-gradient(var(--range), var(--range)), var(--selected); }
+.grid-row.drop-line .grid-cell.kind-name { box-shadow: inset 0 2px 0 var(--select); }
+/* The name cell's cursor starts after the checkbox (12px inset + 18px box + 4px), around the avatar and name. */
+.grid-cell.kind-name.active { z-index: 3; box-shadow: none; }
+.grid-row.drop-line .grid-cell.kind-name.active { box-shadow: inset 0 2px 0 var(--select); }
+.name-ring { position: absolute; top: 0; bottom: 0; left: 34px; right: 0; box-shadow: inset 0 0 0 2px var(--select); pointer-events: none; }
+.grid-cell.kind-name.active.in-range:not(.pending):not(.invalid) { background: var(--bg); }
+@media (prefers-reduced-motion: reduce) {
+  .grid-head-cell.first::before, .grid-cell.kind-name::before { transition: none; }
+}
 
 /* Column resize handle: the header's right edge. */
 .col-resize { position: absolute; top: 0; right: 0; bottom: 0; width: 7px; cursor: col-resize; touch-action: none; }

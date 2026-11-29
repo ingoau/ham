@@ -56,7 +56,7 @@ export function request(ses: Session, path: string, opts: HttpOptions = {}): Pro
     })
     const timer = setTimeout(() => {
       req.abort()
-      finish(() => reject(new NetworkError('The request timed out.')))
+      finish(() => reject(new NetworkError('The request timed out')))
     }, opts.timeoutMs ?? 30_000)
 
     req.setHeader('User-Agent', hamUserAgent(ses))
@@ -71,7 +71,7 @@ export function request(ses: Session, path: string, opts: HttpOptions = {}): Pro
       res.on('end', () =>
         finish(() => resolve({ status: res.statusCode, location: null, body: Buffer.concat(chunks).toString('utf8') }))
       )
-      res.on('error', () => finish(() => reject(new NetworkError('The connection was interrupted.'))))
+      res.on('error', () => finish(() => reject(new NetworkError('The connection was interrupted'))))
     })
     req.on('error', (err) => finish(() => reject(new NetworkError(friendlyNetError(err)))))
 
@@ -88,6 +88,6 @@ function friendlyNetError(err: Error): string {
   if (/INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|ADDRESS_UNREACHABLE/.test(msg)) {
     return "Can't reach auth.hackclub.com. Check your internet connection."
   }
-  if (/TIMED_OUT/.test(msg)) return 'auth.hackclub.com took too long to respond.'
+  if (/TIMED_OUT/.test(msg)) return 'auth.hackclub.com took too long to respond'
   return `Network error: ${msg}`
 }

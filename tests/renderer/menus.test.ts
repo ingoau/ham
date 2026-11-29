@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest'
+import type { ContextMenuItem } from '../../src/shared/types'
+import { accountMenu, sectionMenu } from '../../src/renderer/src/menus'
+import type { GroupModel } from '../../src/renderer/src/view'
+import { acct } from './helpers'
+
+/** The labels, with `|` for each separator. */
+const labels = (items: ContextMenuItem[]) => items.map((i) => ('type' in i ? '|' : i.label))
+
+describe('accountMenu', () => {
+  const base = { many: false, picked: new Set<string>(), groups: [], tags: [], draggable: false }
+
+  it('orders a signed-in account: details and selection, Hack Club Auth and Slack, order and organise, copy and export, remove', () => {
+    const a = acct({ slack: { linked: true, session: true, profile: {} } })
+    expect(labels(accountMenu({ ...base, account: a, list: [a], draggable: true }))).toEqual([
+      'Show Details',
+      'Refresh',
+      'Add to Selection',
+      '|',
+      'Open Hack Club Auth',
+      'Open Slack',
+      'Get Slack Tokens…',
+      'Sign Out of Slack',
+      '|',
+      'Pin',
+      'Move Up',
+      'Move Down',
+      'Move to Group',
+      'Tags',
+      'Set Local Name…',
+      '|',
+      'Copy Email',
+      'Export Account…',
+      '|',
+      'Remove…'
+    ])
+  })
+
+  it('orders several accounts the same way', () => {
+    const list = [acct({ id: 'a' }), acct({ id: 'b', status: 'signed-out' }), acct({ id: 'c', slack: { linked: true, session: true, profile: {} } })]
+    expect(labels(accountMenu({ ...base, many: true, account: list[0], list }))).toEqual([
+      'Refresh 2 Accounts',
+      'Sign In Again',
+      'Deselect All',
+      '|',
+      'Sign In 1 Account to Slack',
+      '|',
+      'Pin 3 Accounts',
+      'Move to Group',
+      'Tags',
+      '|',
+      'Copy 3 Emails',
+      'Export 3 Accounts…',
+      '|',
+      'Remove 3 Accounts…'
+    ])
+  })
+
+  it('leaves out Show Details for the account already open in the panel', () => {
+    const a = acct()
+    const items = labels(accountMenu({ ...base, account: a, list: [a], shown: true }))
+    expect(items).not.toContain('Show Details')
+    expect(items).toContain('Refresh')
+  })
+
+  it('names the count on a removal of several accounts, signed in or not', () => {
+    const list = [acct({ id: 'a' }), acct({ id: 'b', status: 'signed-out' })]
+    expect(labels(accountMenu({ ...base, many: true, account: list[0], list })).at(-1)).toBe('Remove 2 Accounts…')
+  })
+
+  it('leaves out Show Details, Refresh and the Open items from the open account’s own button', () => {
+    const a = acct({ slack: { linked: true, session: true, profile: {} } })
+    const items = labels(accountMenu({ ...base, account: a, list: [a], open: false }))
+    expect(items).not.toContain('Show Details')
+    expect(items).not.toContain('Refresh')
+    expect(items).not.toContain('Open Hack Club Auth')
+    expect(items).not.toContain('Open Slack')
+    expect(items.slice(0, 5)).toEqual(['Add to Selection', '|', 'Get Slack Tokens…', 'Sign Out of Slack', '|'])
+  })
+
+  it('puts Sign In to Slack in its own group, with a count, for several accounts', () => {
+    const list = [acct({ id: 'a' }), acct({ id: 'b' }), acct({ id: 'c', slack: { linked: true, session: true, profile: {} } })]
+    const items = labels(accountMenu({ ...base, many: true, account: list[0], list }))
+    const at = items.indexOf('Sign In 2 Accounts to Slack')
+    expect(at).toBeGreaterThan(0)
+    expect([items[at - 1], items[at + 1]]).toEqual(['|', '|'])
+  })
+
+  it('offers Remove from Selection for a ticked account', () => {
+    const a = acct({ status: 'signed-out' })
+    const items = labels(accountMenu({ ...base, picked: new Set([a.id]), account: a, list: [a] }))
+    expect(items).toContain('Remove from Selection')
+    expect(items.slice(0, 4)).toEqual(['Show Details', 'Sign In Again', 'Remove from Selection', '|'])
+  })
+})
+
+describe('sectionMenu', () => {
+  const section = { key: 'status:signed-in', name: 'Signed in', open: true, rows: [] } as unknown as GroupModel
+  it('offers New Group… only when grouped by your own groups', () => {
+    expect(labels(sectionMenu(section, [], undefined, true))).toContain('New Group…')
+    expect(labels(sectionMenu(section, [], undefined, false))).not.toContain('New Group…')
+  })
+})

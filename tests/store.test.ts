@@ -83,6 +83,21 @@ describe('loading', () => {
     expect(new Store(file).view.line1).toBe('hca')
   })
 
+  it('shows My groups with no groups as None, and keeps My groups when there are groups', () => {
+    const saved = { id: 'v1', name: 'Mine', sortBy: 'line1', sortDir: 'asc', groupBy: 'none', columns: ['name'], filter: {} }
+    const byStatus = { ...saved, id: 'v2', groupBy: 'status' }
+    const view = { groupBy: 'none', savedViews: [saved, byStatus] }
+    const none = tempFile()
+    writeFileSync(none, JSON.stringify({ version: 5, accounts: [], view }))
+    const flat = new Store(none).view
+    expect([flat.groupBy, ...flat.savedViews.map((s) => s.groupBy)]).toEqual(['flat', 'flat', 'status'])
+    const some = tempFile()
+    writeFileSync(some, JSON.stringify({ version: 5, accounts: [], groups: [{ id: 'g1', name: 'Clubs' }], view }))
+    const mine = new Store(some).view
+    expect([mine.groupBy, ...mine.savedViews.map((s) => s.groupBy)]).toEqual(['none', 'none', 'status'])
+    expect(new Store(tempFile()).view.groupBy).toBe('flat')
+  })
+
   it('fills in missing view settings', () => {
     const view = withDefaults({ filter: { tags: ['a', 3 as unknown as string], tagMode: 'bogus' as 'any', status: ['signed-in', 'nope' as 'adding'] } })
     expect(view).toMatchObject({ ...DEFAULT_VIEW, filter: { tags: ['a'], tagMode: 'any', status: ['signed-in'] } })
@@ -107,7 +122,7 @@ describe('loading', () => {
     expect(withDefaults({ templateColumns: false }).templateColumns).toBe(false)
     expect(view.tplColumns).toEqual([{ id: 't1', name: 'Line', tpl: '{{ 1 }}' }])
     expect(view.savedViews).toEqual([
-      { id: 'v1', name: 'Mine', sortBy: DEFAULT_VIEW.sortBy, sortDir: 'asc', groupBy: 'none', groupTpl: DEFAULT_VIEW.groupTpl, columns: ['name', 'f:title'], filter: { tags: [], tagMode: 'any', status: ['attention'] } }
+      { id: 'v1', name: 'Mine', sortBy: DEFAULT_VIEW.sortBy, sortDir: 'asc', groupBy: 'flat', groupTpl: DEFAULT_VIEW.groupTpl, columns: ['name', 'f:title'], filter: { tags: [], tagMode: 'any', status: ['attention'] } }
     ])
     expect(view.activeView).toBe('v1')
     expect(withDefaults({}).columns).toEqual(DEFAULT_VIEW.columns)
@@ -118,7 +133,8 @@ describe('loading', () => {
     expect(view.colWidths).toEqual({ email: 800, name: 60 })
     expect(view.panelWidth).toBe(240)
     expect(view.panelHeight).toBe(500)
-    expect(withDefaults({})).toMatchObject({ colWidths: {}, panelWidth: 360, panelHeight: 320 })
+    expect(withDefaults({})).toMatchObject({ colWidths: {}, panelWidth: 360, panelHeight: 0 })
+    expect(withDefaults({ panelHeight: 0 }).panelHeight).toBe(0)
   })
 
   it('carries a template first line over as a template column, once', () => {

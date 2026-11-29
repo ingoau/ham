@@ -4,7 +4,8 @@
 import { fieldEditable, fieldValue, GROUP_HAM, type FieldDef } from '@shared/fields'
 import type { Account, AccountGroup, AccountTag, SortBy, TemplateColumn, ViewSettings } from '@shared/types'
 import { skipReason } from './bulk'
-import { bestName, formatDate } from './util'
+import { formatDate, formatShortDate, gridName } from './util'
+import { statusLabel } from './status'
 import { STATUS_RANK } from './view'
 
 export type ColumnKind = 'name' | 'email' | 'status' | 'tags' | 'group' | 'expires' | 'added' | 'field' | 'template'
@@ -16,18 +17,21 @@ export interface Column {
   /** Where it's listed in the Columns menu. */
   section: string
   width: number
+  /** No narrower than this (the Status column fits its widest pill). */
+  minWidth?: number
   /** The profile field behind a field column. */
   field?: FieldDef
   template?: TemplateColumn
 }
 
-export const SECTION_ACCOUNT = 'Account'
+/** Built-in columns sit with HAM's own fields, named as the bulk field picker names them. */
+export const SECTION_ACCOUNT = GROUP_HAM
 export const SECTION_TEMPLATES = 'Template columns'
 
 const BUILTIN: Column[] = [
   { id: 'name', kind: 'name', label: 'Name', section: SECTION_ACCOUNT, width: 220 },
   { id: 'email', kind: 'email', label: 'Email', section: SECTION_ACCOUNT, width: 220 },
-  { id: 'status', kind: 'status', label: 'Status', section: SECTION_ACCOUNT, width: 130 },
+  { id: 'status', kind: 'status', label: 'Status', section: SECTION_ACCOUNT, width: 130, minWidth: 112 },
   { id: 'tags', kind: 'tags', label: 'Tags', section: SECTION_ACCOUNT, width: 150 },
   { id: 'group', kind: 'group', label: 'Group', section: SECTION_ACCOUNT, width: 130 },
   { id: 'expires', kind: 'expires', label: 'Session expires', section: SECTION_ACCOUNT, width: 130 },
@@ -76,6 +80,8 @@ export interface CellContext {
   templates: Map<string, Map<string, string>>
   /** Unapplied edits (see pendingKey). */
   pending: ReadonlyMap<string, string>
+  /** Why an unapplied edit can't be applied, by pendingKey. Without it, each value is checked on its own. */
+  problems?: ReadonlyMap<string, string>
 }
 
 export const pendingKey = (accountId: string, fieldId: string) => `${accountId}\u0000${fieldId}`
@@ -88,7 +94,7 @@ export const splitPendingKey = (key: string) => {
 export function cellText(a: Account, col: Column, ctx: CellContext): string {
   switch (col.kind) {
     case 'name':
-      return a.fresh ? a.email : bestName(a)
+      return gridName(a)
     case 'email':
       return a.email
     case 'status':
@@ -101,7 +107,8 @@ export function cellText(a: Account, col: Column, ctx: CellContext): string {
     case 'group':
       return ctx.groups.find((g) => g.id === a.groupId)?.name ?? ''
     case 'expires':
-      return a.expiresAt ? formatDate(a.expiresAt) : ''
+      if (!a.expiresAt) return ''
+      return Date.parse(a.expiresAt) <= Date.now() ? `Expired ${formatShortDate(a.expiresAt)}` : formatShortDate(a.expiresAt)
     case 'added':
       return formatDate(a.addedAt)
     case 'template':
@@ -172,23 +179,7 @@ export function sortValue(a: Account, col: Column, ctx: Omit<CellContext, 'pendi
 
 const NO_PENDING: ReadonlyMap<string, string> = new Map()
 
-export function statusLabel(a: Account): string {
-  switch (a.status) {
-    case 'signed-in':
-      return 'Signed in'
-    case 'signed-out':
-      return 'Signed out'
-    case 'needs2fa':
-      return '2FA needed'
-    case 'failed':
-    case 'stuck':
-      return 'Couldn’t sign in'
-    case 'queued':
-      return 'Queued'
-    default:
-      return 'Signing in'
-  }
-}
+export { statusLabel } from './status'
 
-/** Accounts that need you: signed out, or stuck signing in. */
-export const needsAttention = (a: Account) => a.status === 'signed-out' || a.status === 'failed' || a.status === 'stuck' || a.status === 'needs2fa'
+/** Accounts that need you: stuck signing in (see view.ts). */
+export { needsAttention } from './view'

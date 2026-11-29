@@ -35,7 +35,7 @@ const chooseInMenu = (label) =>
 /** The gear's menu, then the full settings on a section. */
 const settings = async (sectionName) => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('button', { name: 'All settings…' }).click()
+  await page.getByRole('button', { name: 'All settings' }).click()
   if (sectionName) await page.getByRole('dialog').getByRole('button', { name: sectionName, exact: true }).click()
 }
 
@@ -43,6 +43,18 @@ try {
   await page.locator('.grid-row').first().waitFor({ timeout: 20_000 })
   if ((await page.locator('.grid-row').count()) !== 3) throw new Error('expected 3 seeded accounts')
   step('lists seeded accounts')
+
+  // A new install isn't grouped (None) and sorts by name: neither Sort nor Group is lit.
+  const sortButton = page.getByRole('button', { name: 'Sort', exact: true })
+  const groupButton = page.getByRole('button', { name: 'Group', exact: true })
+  const lit = async (b) => (await b.getAttribute('class')).split(' ').includes('active')
+  if ((await lit(sortButton)) || (await lit(groupButton))) throw new Error('Sort or Group is lit on a new install')
+  await groupButton.click()
+  if ((await page.getByRole('radiogroup', { name: 'Group by' }).getByRole('radio', { name: 'None' }).getAttribute('aria-checked')) !== 'true') {
+    throw new Error('Group by does not start at None')
+  }
+  await page.keyboard.press('Escape')
+  step('starts ungrouped, with Sort and Group unlit')
 
   // The name column is the best name: Slack display name over the Hack Club name.
   if (!(await names()).includes('fiona-leads')) throw new Error(`best name not shown: ${(await names()).join()}`)
@@ -62,7 +74,7 @@ try {
   await page.locator('.apply-btn').waitFor({ state: 'detached', timeout: 5_000 })
   await page.keyboard.press('ControlOrMeta+Shift+z')
   await page.locator('.apply-btn').click()
-  await page.getByRole('dialog', { name: 'Apply 1 change' }).getByRole('button', { name: 'Apply 1 change' }).click()
+  await page.getByRole('dialog', { name: 'Review changes' }).getByRole('button', { name: 'Apply 1 change' }).click()
   await page.getByText(/^Applied 1 change$/).waitFor({ timeout: 10_000 })
   if (!(await row('fiona-leads').locator('[id$="-f_first"]').textContent()).includes('Fifi')) throw new Error('grid edit did not apply')
   step('edits a cell, undoes and redoes it, and applies it')
@@ -72,6 +84,13 @@ try {
   await page.keyboard.press('Enter')
   await page.locator('.panel-header h1', { hasText: 'Sam Rivera' }).waitFor({ timeout: 5_000 })
   step('command palette finds and opens an account')
+
+  // Signed out: the session card's Status row carries Sign in again; it always has just Status and Expires.
+  const session = page.locator('[aria-labelledby="session-heading"]')
+  await session.getByRole('button', { name: 'Sign in again' }).waitFor({ timeout: 5_000 })
+  if ((await session.locator('dt').allTextContents()).join() !== 'Status,Expired') throw new Error('session card rows changed')
+  if (await page.locator('.panel-body > .banner').count()) throw new Error('signed-out banner still shown')
+  step('shows Sign in again in the session card of a signed-out account')
 
   // Add one account by email: it appears at once and signs in inline.
   await page.locator('.search-button').click()
@@ -83,12 +102,14 @@ try {
   await page.locator('#pending-code').waitFor({ timeout: 10_000 })
   await page.locator('#pending-code').fill('000000')
   await page.getByText('Invalid or expired code').waitFor({ timeout: 10_000 })
+  // The boxes clear, all six turn red, and the caret is back in the first one.
+  await page.waitForFunction(() => document.activeElement?.id === 'pending-code' && !!document.querySelector('.otp.invalid'), null, { timeout: 5_000 })
   await page.locator('#pending-code').fill('123456')
   await row('Orpheus Dino').waitFor({ timeout: 10_000 })
   step('adds an account inline, rejecting a wrong code first')
 
   // Link the (mock) inbox, then paste a list: codes fill in by themselves.
-  await settings('Linked inbox')
+  await settings('Linked inboxes')
   await page.locator('#imap-email').fill('me@example.com')
   await page.locator('#imap-pass').fill('app-password')
   await page.getByRole('button', { name: 'Link inbox' }).click()
@@ -125,13 +146,13 @@ try {
 
   await page.getByRole('button', { name: 'Add account' }).click()
   await page.getByRole('tab', { name: 'Paste a list' }).click()
-  await page.locator('#add-paste').fill('one.alt@example.com, 2fa.two@example.com; new.three@example.com\nfiona@example.com')
-  await page.getByText('3 new · 1 already in HAM or repeated').waitFor()
+  await page.locator('#add-paste').fill('one.alt@example.com, 2fa.two@example.com; new.three@example.com\nfiona@example.com\nnot-an-email')
+  await page.getByText('3 new · 1 already in HAM or repeated · 1 invalid').waitFor()
   await page.getByRole('button', { name: 'Add 3 accounts' }).click()
   await row('One Alt').waitFor({ timeout: 15_000 })
-  await row('new.three@example.com').locator('.badge', { hasText: 'Fix' }).waitFor({ timeout: 10_000 })
+  await row('new.three@example.com').locator('.badge', { hasText: 'No account' }).waitFor({ timeout: 10_000 })
   await row('2fa.two@example.com').locator('.badge', { hasText: '2FA' }).waitFor({ timeout: 15_000 })
-  step('pasted accounts sign in with autofilled codes; unknown email shows Fix')
+  step('pasted accounts sign in with autofilled codes; unknown email shows No account')
 
   await open('2fa.two@example.com')
   await page.locator('#pending-2fa').fill('654321')
@@ -139,21 +160,23 @@ try {
   step('finishes a 2FA sign-in with the authenticator code')
 
   await open('new.three@example.com')
-  await page.getByRole('button', { name: 'Remove' }).click()
+  await page.locator('.panel-footer').getByRole('button', { name: 'Remove…' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove', exact: true }).click()
   await row('new.three@example.com').waitFor({ state: 'detached', timeout: 5_000 })
   step('removes a failed account')
 
   // Slack profile: read with the account's Slack session, fields from Slack, save, and a Slack rejection.
   await open('fiona@example.com')
   await page.getByRole('button', { name: 'Refresh' }).click()
-  const slackCard = page.locator('form[aria-labelledby="slack-heading"]')
+  // A form with a Slack session; without one, just its header.
+  const slackCard = page.locator('[aria-labelledby="slack-heading"]')
   await slackCard.locator('legend', { hasText: 'About me' }).waitFor({ timeout: 10_000 })
   if ((await page.getByLabel('Full name').inputValue()) !== 'Fiona Hackworth') throw new Error('Slack full name not shown')
   if (!(await page.getByLabel('Hack Club Gold since').isDisabled())) throw new Error('admin-only Slack field is editable')
   await page.getByLabel('School').fill('Hackworth Academy')
   await page.getByLabel('Status emoji').fill(':nope:')
   await slackCard.getByRole('button', { name: 'Save' }).click()
-  await slackCard.getByText('Slack doesn’t know that status emoji.').waitFor({ timeout: 10_000 })
+  await slackCard.getByText('Slack doesn’t know that status emoji').waitFor({ timeout: 10_000 })
   await page.getByLabel('Status emoji').fill(':wave:')
   await page.getByLabel('Clear status after').selectOption('1h')
   const clearAt = await page.getByLabel('Clear status at').inputValue()
@@ -184,38 +207,50 @@ try {
   await row('fiona@example.com').locator('.row-check').click()
   await row('fiona.leads@example.org').locator('.row-check').click()
   await page.locator('#bulk-field').click()
-  await page.getByPlaceholder('Search fields').fill('pronouns')
+  await page.getByPlaceholder('Find a field').fill('pronouns')
   await page.keyboard.press('Enter')
-  await page.locator('.preview td.after-skip', { hasText: 'Open Slack first' }).waitFor({ timeout: 5_000 })
+  const skipped = page.locator('.preview td.after-skip', { hasText: 'Slack signed out' })
+  await skipped.waitFor({ timeout: 5_000 })
+  // A skipped row: its reason in full across Now and After, no Now value.
+  if ((await skipped.textContent()) !== 'Slack signed out') throw new Error('skipped row does not show its reason in full')
+  if ((await skipped.getAttribute('colspan')) !== '2') throw new Error('skipped row still shows its Now value')
   await page.locator('#bulk-tpl').click()
   await page.keyboard.press('ControlOrMeta+a')
   await page.keyboard.type('they/them')
-  await page.getByRole('button', { name: 'Apply to 1 account' }).click()
-  await page.getByText(/^Updated 1 account$/).waitFor({ timeout: 15_000 })
+  // Bulk edit stages its values as the grid's edits: they apply with the toolbar's Apply, after review.
+  await page.getByRole('button', { name: 'Add 1 change' }).click()
+  await page.getByRole('button', { name: 'Add changes', exact: true, disabled: true }).waitFor({ timeout: 5_000 })
+  await page.locator('.apply-btn').click()
+  await page.getByRole('dialog', { name: 'Review changes' }).getByRole('button', { name: 'Apply 1 change' }).click()
+  await page.getByText(/^Applied 1 change$/).waitFor({ timeout: 15_000 })
   await page.getByRole('button', { name: 'Clear selection' }).click()
   await open('fiona@example.com')
   if ((await page.getByLabel('Pronouns').inputValue()) !== 'they/them') throw new Error('Slack bulk edit did not apply')
   // Its toast would satisfy the next bulk edit's wait.
-  await page.getByText(/^Updated 1 account$/).waitFor({ state: 'detached', timeout: 20_000 })
+  await page.getByText(/^Applied 1 change$/).waitFor({ state: 'detached', timeout: 20_000 })
   step('bulk edits a Slack field, skipping accounts without a Slack session')
 
   // Automatic Slack sign-in (hidden window; instant in demo mode), then signing out of Slack only.
-  await settings('Slack')
+  await settings('General')
   await page.getByRole('checkbox', { name: 'Sign in to Slack automatically' }).click()
   await page.getByRole('checkbox', { name: 'Sign in to Slack automatically', checked: true }).waitFor({ timeout: 5_000 })
   await page.keyboard.press('Escape')
   await open('fiona.leads@example.org')
-  await slackCard.getByRole('button', { name: 'Sign out of Slack' }).waitFor({ timeout: 10_000 })
+  await page.locator('.panel-header .email', { hasText: 'fiona.leads@example.org' }).waitFor({ timeout: 5_000 })
+  // Signed in to Slack: the card's Sign in to Slack goes away.
+  await slackCard.getByRole('button', { name: 'Sign in to Slack' }).waitFor({ state: 'detached', timeout: 10_000 })
   step('signs in to Slack automatically')
-  await slackCard.getByRole('button', { name: 'Sign out of Slack' }).click()
+  // Sign Out of Slack lives in the account's ⋯ menu.
+  await chooseInMenu('Sign Out of Slack')
+  await page.getByRole('button', { name: 'More actions' }).click()
   await page.getByText('Signed out of Slack: fiona.leads@example.org').waitFor({ timeout: 10_000 })
-  await slackCard.getByRole('button', { name: 'Launch Slack' }).waitFor({ timeout: 5_000 })
+  await slackCard.getByRole('button', { name: 'Sign in to Slack' }).waitFor({ timeout: 5_000 })
   // Automatic sign-in leaves it signed out.
   await page.getByRole('button', { name: 'Refresh' }).click()
   await page.getByText('Profile is up to date').waitFor({ timeout: 10_000 })
   await page.waitForTimeout(1_500)
-  if (await slackCard.getByRole('button', { name: 'Sign out of Slack' }).count()) throw new Error('signed back in to Slack after signing out')
-  await settings('Slack')
+  if (!(await slackCard.getByRole('button', { name: 'Sign in to Slack' }).count())) throw new Error('signed back in to Slack after signing out')
+  await settings('General')
   await page.getByRole('checkbox', { name: 'Sign in to Slack automatically' }).click()
   await page.keyboard.press('Escape')
   step('signs out of Slack only, and stays signed out')
@@ -227,15 +262,20 @@ try {
   if (picked < 2) throw new Error(`range select picked ${picked}`)
   await page.locator('.bulk-panel').waitFor({ timeout: 5_000 })
   await page.locator('#bulk-field').click()
-  await page.getByPlaceholder('Search fields').fill('first name')
+  await page.getByPlaceholder('Find a field').fill('first name')
   await page.keyboard.press('Enter')
   await page.locator('#bulk-tpl').click()
   await page.keyboard.press('ControlOrMeta+a')
   await page.keyboard.type('{{ account.hca.first | upper }}')
-  await page.getByRole('button', { name: /^Apply to \d+ accounts?$/ }).click()
-  await page.getByText(/^Updated \d+ accounts?$/).waitFor({ timeout: 15_000 })
-  if (!(await firstNames()).some((n) => n.startsWith('FIONA'))) throw new Error('bulk edit did not apply')
+  await page.getByRole('button', { name: /^Add \d+ changes?$/ }).click()
+  // Staged: the grid shows the values, the selection stays, and Apply applies them.
+  if (!(await firstNames()).some((n) => n.startsWith('FIONA'))) throw new Error('bulk edit was not staged in the grid')
   if ((await page.locator('.grid-row.checked').count()) !== picked) throw new Error('selection was not kept')
+  await page.locator('.apply-btn').click()
+  await page.getByRole('dialog', { name: 'Review changes' }).getByRole('button', { name: /^Apply \d+ changes?$/ }).click()
+  await page.getByText(/^Applied \d+ changes?$/).waitFor({ timeout: 15_000 })
+  await page.locator('.apply-btn').waitFor({ state: 'detached', timeout: 5_000 })
+  if (!(await firstNames()).some((n) => n.startsWith('FIONA'))) throw new Error('bulk edit did not apply')
   await page.getByRole('button', { name: 'Undo' }).click()
   await page.getByText(/^Changes undone/).waitFor({ timeout: 15_000 })
   if ((await firstNames()).some((n) => n.startsWith('FIONA'))) throw new Error('undo did not restore')
@@ -252,7 +292,9 @@ try {
   await page.keyboard.press('ControlOrMeta+Shift+a')
   if ((await page.locator('.grid-row.checked').count()) !== 0) throw new Error('deselect all did not clear the selection')
   await row('Orpheus Dino').locator('.row-check').click()
-  await page.locator('.bulk-panel').getByRole('button', { name: 'Pin', exact: true }).click()
+  // Pin lives in the bulk pane's ⋯ menu.
+  await chooseInMenu('Pin')
+  await page.locator('.bulk-panel').getByRole('button', { name: 'More actions' }).click()
   await page.locator('.group-header', { hasText: 'Pinned' }).waitFor({ timeout: 5_000 })
   const first = await page.locator('.grid-row .kind-name .name').first().textContent()
   if (first !== 'Orpheus Dino') throw new Error(`pinned account is not first (${first})`)
@@ -296,6 +338,11 @@ try {
   await page.getByRole('button', { name: 'Clear selection' }).click()
   await page.locator('.toolbar').getByRole('button', { name: 'Clear filter' }).click()
   await page.locator('.toolbar').getByRole('button', { name: 'Clear filter' }).waitFor({ state: 'detached' })
+  // With no filter on, the popover has no Clear filter at all.
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await page.locator('.filter-menu').waitFor()
+  if (await page.locator('.filter-menu').getByRole('button', { name: 'Clear filter' }).count()) throw new Error('Clear filter shows with no filter on')
+  await page.keyboard.press('Escape')
   step('tags several accounts and filters the list by tag')
 
   // Export and import, with the native file dialogs answered in the main process.
@@ -331,11 +378,17 @@ try {
   await row('Sam main').waitFor({ timeout: 5_000 })
   step('sets a local name and shows it as the best name')
 
-  // Group by status (in the Filter menu); save it as a view, then switch views.
-  await page.getByRole('button', { name: 'Filter', exact: true }).click()
-  await page.getByRole('radio', { name: 'Status' }).click()
+  // Group by status (the Group button); save it as a view, then switch views.
+  // Making a group switched to My groups, which lights Group; regrouping keeps it lit and leaves Sort alone.
+  const sortLitBefore = await lit(sortButton)
+  if (!(await lit(groupButton))) throw new Error('Group is not lit for My groups')
+  await groupButton.click()
+  const groupBy = page.getByRole('radiogroup', { name: 'Group by' })
+  if ((await groupBy.getByRole('radio', { name: 'My groups' }).getAttribute('aria-checked')) !== 'true') throw new Error('a new group did not show My groups')
+  await groupBy.getByRole('radio', { name: 'Status' }).click()
   await page.keyboard.press('Escape')
   await page.locator('.group-header', { hasText: 'Signed out' }).waitFor()
+  if (!(await lit(groupButton)) || (await lit(sortButton)) !== sortLitBefore) throw new Error('regrouping changed which of Sort and Group is lit')
   await page.locator('.view-button').click()
   await page.getByRole('menuitem', { name: 'Save as new view…' }).click()
   await page.locator('#name-dialog-input').fill('By status')
@@ -344,6 +397,18 @@ try {
   await page.locator('.view-button').click()
   await page.getByRole('menuitemradio', { name: /Needs attention/ }).click()
   await page.locator('.view-button', { hasText: 'Needs attention' }).waitFor({ timeout: 5_000 })
+  // The view, the ⚠ chip and the filter's Needs attention (the sum of its parts) count the same accounts.
+  const viewN = Number(await page.locator('.view-button .view-count').textContent())
+  const chipLabel = await page.locator('.attention-chip').getAttribute('aria-label')
+  if (!chipLabel?.startsWith(`${viewN} `)) throw new Error(`attention chip says "${chipLabel}", the view ${viewN}`)
+  await page.getByRole('button', { name: /^Filter/ }).click()
+  const statusN = async (label) => Number(await page.locator('.filter-check', { hasText: label }).locator('.filter-count').textContent())
+  const umbrella = await statusN('Needs attention')
+  let parts = 0
+  for (const part of ['2FA', 'Passkey', 'No account', 'Failed']) parts += await statusN(part)
+  if (umbrella !== viewN || parts !== viewN) throw new Error(`filter counts Needs attention ${umbrella} (parts ${parts}), the view ${viewN}`)
+  await page.locator('.filter-menu').getByRole('button', { name: 'Clear filter' }).waitFor()
+  await page.keyboard.press('Escape')
   await page.locator('.view-button').click()
   await page.getByRole('menuitemradio', { name: /All accounts/ }).click()
   step('groups by status and saves and switches views')
@@ -366,11 +431,11 @@ try {
 
   // The app lock: set a password, lock from the menu with the dashboard window open, unlock.
   await settings('App lock')
-  await page.getByRole('button', { name: 'Set a password' }).click()
+  await page.getByRole('switch', { name: 'Require password' }).click()
   await page.getByLabel('Password', { exact: true }).fill('smoke-pass')
   await page.getByLabel('Confirm password').fill('smoke-pass')
   await page.getByRole('button', { name: 'Turn on' }).click()
-  await page.getByRole('button', { name: 'Lock now' }).waitFor({ timeout: 5_000 })
+  await page.getByRole('button', { name: 'Change…' }).waitFor({ timeout: 5_000 })
   await page.keyboard.press('Escape')
   await app.evaluate(({ Menu }) => {
     const find = (items) => items.flatMap((i) => [i, ...(i.submenu ? find(i.submenu.items) : [])])
@@ -385,21 +450,22 @@ try {
   if (!blocked.includes('HAM is locked')) throw new Error(`getState answered while locked: ${blocked}`)
   await page.getByLabel('Password').fill('wrong')
   await page.getByRole('button', { name: 'Unlock' }).click()
-  await page.getByText('Wrong password.').waitFor({ timeout: 5_000 })
+  await page.getByText('Wrong password').waitFor({ timeout: 5_000 })
   await page.getByLabel('Password').fill('smoke-pass')
   await page.getByRole('button', { name: 'Unlock' }).click()
   await row('orpheus.dino@example.com').waitFor({ timeout: 5_000 })
   await settings('App lock')
-  await page.getByRole('button', { name: 'Turn off' }).click()
+  await page.getByRole('switch', { name: 'Require password', checked: true }).click()
   await page.getByLabel('Current password').fill('smoke-pass')
   await page.getByRole('button', { name: 'Turn off' }).click()
-  await page.getByRole('button', { name: 'Set a password' }).waitFor({ timeout: 5_000 })
+  await page.getByRole('switch', { name: 'Require password', checked: false }).waitFor({ timeout: 5_000 })
+  await page.getByLabel('Current password').waitFor({ state: 'detached', timeout: 5_000 })
   await page.keyboard.press('Escape')
   await open('orpheus.dino@example.com')
   step('locks with the app lock, hiding every account until unlocked')
 
-  await page.getByRole('button', { name: 'Sign out and remove' }).click()
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await page.locator('.panel-footer').getByRole('button', { name: 'Remove…' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Sign out and remove', exact: true }).click()
   await page.getByText('Signed out of orpheus.dino@example.com').waitFor({ timeout: 10_000 })
   step('signs out and removes an account')
 
@@ -408,10 +474,10 @@ try {
   await page.keyboard.press('ControlOrMeta+a')
   const left = await page.locator('.grid-row').count()
   if (left < 2) throw new Error(`expected several accounts left, found ${left}`)
-  await page.locator('.bulk-panel').getByRole('button', { name: 'Sign out…' }).click()
-  await page.getByRole('heading', { name: `Sign out of ${left} accounts?` }).waitFor({ timeout: 5_000 })
+  await page.locator('.bulk-panel').getByRole('button', { name: 'Remove…' }).click()
+  await page.getByRole('heading', { name: `Sign out and remove ${left} accounts?` }).waitFor({ timeout: 5_000 })
   if ((await page.locator('.signout-list li').count()) !== left) throw new Error('dialog does not list every selected account')
-  await page.getByRole('button', { name: `Sign out of ${left}`, exact: true }).click()
+  await page.getByRole('button', { name: `Sign out and remove ${left} accounts`, exact: true }).click()
   await page.getByText(new RegExp(`^Signed out (of|and removed) ${left} accounts$`)).waitFor({ timeout: 20_000 })
   await page.getByRole('heading', { name: 'No accounts yet' }).waitFor({ timeout: 5_000 })
   step('signs out of every selected account at once')

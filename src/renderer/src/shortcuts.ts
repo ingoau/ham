@@ -27,7 +27,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
       s('filter', 'Filter accounts', ['mod', 'shift', 'L']),
       s('settings', 'Settings', ['mod', ',']),
       s('shortcuts', 'Keyboard shortcuts', ['mod', '/']),
-      s('lock', 'Lock HAM (with an app lock password)', ['mod', 'L'])
+      s('lock', 'Lock HAM', ['mod', 'L'])
     ]
   },
   {
@@ -76,14 +76,25 @@ export function keyLabel(key: Key, mac: boolean): string {
       return mac ? '⌥' : 'Alt'
     case 'ctrl':
       return mac ? '⌃' : 'Ctrl'
+    // Windows and Linux fonts often lack these glyphs: spell them out there.
+    case '↵':
+      return mac ? '↵' : 'Enter'
+    case '⌫':
+      return mac ? '⌫' : 'Backspace'
     default:
       return key
   }
 }
 
+/** One key combination as one string: "⌘⇧N" on macOS, "Ctrl+Shift+N" elsewhere. */
+export function comboText(keys: Key[], mac: boolean): string {
+  return keys.map((k) => keyLabel(k, mac)).join(mac ? '' : '+')
+}
+
+export const shortcutById = (id: string): Shortcut | undefined => SHORTCUTS.flatMap((g) => g.shortcuts).find((x) => x.id === id)
+
 /** A shortcut's first key combination as one string, for tooltips: "⌘Z" or "Ctrl+Z". */
 export function shortcutText(id: string, mac: boolean): string {
-  const sc = SHORTCUTS.flatMap((g) => g.shortcuts).find((x) => x.id === id)
-  if (!sc) return ''
-  return sc.keys[0].map((k) => keyLabel(k, mac)).join(mac ? '' : '+')
+  const sc = shortcutById(id)
+  return sc ? comboText(sc.keys[0], mac) : ''
 }

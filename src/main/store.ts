@@ -98,6 +98,12 @@ function migrate(raw: Record<string, unknown>): StoreFile {
   const view = withDefaults((raw.view as Partial<ViewSettings>) ?? {})
   // The first line's default moved from the Hack Club name to the best name.
   if (version < 3 && view.line1 === 'hca') view.line1 = 'best'
+  // "My groups" with no groups to show looks just like no grouping, which now has its own choice (None): use it, so the
+  // Group by menu says what the list shows. With groups, the views keep My groups.
+  if (!(Array.isArray(raw.groups) && raw.groups.length)) {
+    if (view.groupBy === 'none') view.groupBy = 'flat'
+    view.savedViews = view.savedViews.map((s) => (s.groupBy === 'none' ? { ...s, groupBy: 'flat' } : s))
+  }
   const accounts = (Array.isArray(raw.accounts) ? raw.accounts : []) as (Partial<StoredAccount> | null)[]
   return {
     version: 5,
@@ -302,7 +308,7 @@ export function withDefaults(view: Partial<ViewSettings>): ViewSettings {
     density: oneOf(v.density, ['compact', 'comfortable'] as const, DEFAULT_VIEW.density),
     panel: oneOf(v.panel, ['right', 'bottom'] as const, DEFAULT_VIEW.panel),
     panelWidth: size(v.panelWidth, PANEL_SIZE, DEFAULT_VIEW.panelWidth),
-    panelHeight: size(v.panelHeight, PANEL_SIZE, DEFAULT_VIEW.panelHeight),
+    panelHeight: v.panelHeight === 0 ? 0 : size(v.panelHeight, PANEL_SIZE, DEFAULT_VIEW.panelHeight),
     // On unless turned off.
     templateColumns: v.templateColumns !== false,
     tplColumns,

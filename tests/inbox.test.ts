@@ -159,7 +159,7 @@ describe('connection', () => {
       throw Object.assign(new Error('nope'), { code: 'ECONNREFUSED' })
     }
     await inbox.start()
-    expect(inbox.status()).toMatchObject({ state: 'error', error: "Can't connect to that IMAP server." })
+    expect(inbox.status()).toMatchObject({ state: 'error', error: "Can't connect to that IMAP server" })
     await vi.advanceTimersByTimeAsync(5_000)
     expect(FakeImap.all).toHaveLength(2)
     // Then twice as long.
@@ -294,7 +294,7 @@ describe('several inboxes', () => {
     const { inbox } = setup([saved, second])
     await inbox.start()
     expect(inbox.connected).toBe(false)
-    expect(inbox.status()).toMatchObject({ state: 'error', email: 'me@example.com', error: "Can't find that IMAP server." })
+    expect(inbox.status()).toMatchObject({ state: 'error', email: 'me@example.com', error: "Can't find that IMAP server" })
     FakeImap.connectGate = async () => {}
     await vi.advanceTimersByTimeAsync(5_000)
     expect(inbox.connected).toBe(true)
@@ -357,7 +357,7 @@ describe('several inboxes', () => {
     const emails = (r: Awaited<ReturnType<typeof inbox.findAddresses>>) => (r.ok ? r.addresses.map((a) => a.email) : r.message)
     expect(emails(await inbox.findAddresses())).toEqual(['a@example.com', 'b@example.com', 'both@example.com'])
     expect(emails(await inbox.findAddresses(['two']))).toEqual(['b@example.com', 'both@example.com'])
-    expect(await inbox.findAddresses([])).toEqual({ ok: false, message: 'Choose an inbox to search.' })
+    expect(await inbox.findAddresses([])).toEqual({ ok: false, message: 'Choose an inbox to search' })
     expect(await inbox.findAddresses(['gone'])).toMatchObject({ ok: false })
   })
 
@@ -372,9 +372,9 @@ describe('several inboxes', () => {
     live().find((c) => c.opts.host === 'imap.example.net')!.close()
     await vi.advanceTimersByTimeAsync(5_000)
     const r = await inbox.findAddresses()
-    expect(r).toMatchObject({ ok: true, failed: [{ email: 'me2@example.net', message: "Can't connect to that IMAP server." }] })
+    expect(r).toMatchObject({ ok: true, failed: [{ email: 'me2@example.net', message: "Can't connect to that IMAP server" }] })
     expect(r.ok && r.addresses.map((a) => a.email)).toEqual(['a@example.com'])
-    expect(await inbox.findAddresses(['two'])).toEqual({ ok: false, message: "Can't connect to that IMAP server." })
+    expect(await inbox.findAddresses(['two'])).toEqual({ ok: false, message: "Can't connect to that IMAP server" })
   })
 
   it('in demo mode, merges each chosen inbox’s fake finds', async () => {
