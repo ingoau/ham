@@ -15,7 +15,7 @@ HAM signs in to [Hack Club Auth](https://auth.hackclub.com) with your email, kee
 
 - **Add accounts by email, a pasted list, or straight from your inbox.** Accounts appear at once and sign in inline. A queue keeps within Hack Club Auth's rate limits.
 - **Link an inbox** (Gmail, iCloud, Fastmail or any IMAP over TLS, read-only) and sign-in codes fill themselves in. You only ever type authenticator codes.
-- **Every account in one list**, with a "Signed out" badge when a session has ended.
+- **Every account in one list**, with its Slack profile picture (from [Cachet](https://cachet.hackclub.com)) and a "Signed out" badge when a session has ended.
 - **A command palette** (Cmd+K) to jump to any account or run an action.
 - **Edit name and phone number.** Changes save straight to auth.hackclub.com.
 - **Edit the Slack profile:** full name, display name, title, pronouns, status (and when it clears), timezone, and every field Hack Club Slack adds (Manager, Website, School, Birthday and so on). HAM reads the field list from Slack, so new fields show up by themselves. It saves with the account's own Slack sign-in, after you've opened Slack once in HAM.
