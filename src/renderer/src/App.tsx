@@ -154,8 +154,6 @@ export function App() {
   const bulk = useBulkJob()
   const edits = usePendingEdits()
   const menuRef = useRef<(c: MenuCommand) => void>(() => {})
-  // When ⌘Z last reached the page: the Edit menu's Undo shouldn't do it a second time.
-  const undoKeyAt = useRef(0)
 
   useEffect(() => {
     void window.ham.getState().then((s) => {
@@ -809,10 +807,15 @@ export function App() {
 
   // Edits for an account that was removed (or a Slack field that went away) can't be applied: let them go.
   useEffect(() => {
-    if (reviewRows.length === edits.pending.size || customFields.length === 0) return
+    if (reviewRows.length === edits.pending.size) return
     const live = new Set(reviewRows.map((r) => r.key))
-    edits.forget([...edits.pending.keys()].filter((k) => !live.has(k)))
-  }, [reviewRows, edits, customFields])
+    // A Slack field may only be unknown because Slack's field list hasn't been read yet: keep those until it has.
+    const gone = (k: string) => {
+      const { accountId, fieldId } = splitPendingKey(k)
+      return !accounts.some((a) => a.id === accountId) || (!fieldById.has(fieldId) && customFields.length > 0)
+    }
+    edits.forget([...edits.pending.keys()].filter((k) => !live.has(k) && gone(k)))
+  }, [reviewRows, edits, customFields, accounts, fieldById])
   const invalidEdits = reviewRows.filter((r) => r.problem).length
 
   /** Apply the grid's edits (all but invalid ones), then offer Undo. */
@@ -1036,8 +1039,8 @@ export function App() {
       return
     }
     if (command.type === 'undo' || command.type === 'redo') {
-      // The key press already did it (the grid, or the browser in a text field): the menu item only fills in where it didn't.
-      if (Date.now() - undoKeyAt.current < 400) return
+      // A key press the grid or a text field handles never reaches the menu, so this is a menu click or a
+      // shortcut nothing else took (on macOS, every ⌘Z: the menu gets it first).
       const el = document.activeElement
       if (isEditable(el) && !el?.classList.contains('grid-sink')) return void document.execCommand(command.type)
       if (overlayOpen) return
@@ -1048,7 +1051,7 @@ export function App() {
     if (overlayOpen) return
     switch (command.type) {
       case 'save':
-        if (edits.pending.size > 0 && !(formRef.current?.isDirty() || slackRef.current?.isDirty())) setReviewOpen(true)
+        if (reviewRows.length > 0 && !(formRef.current?.isDirty() || slackRef.current?.isDirty())) setReviewOpen(true)
         else {
           formRef.current?.save()
           slackRef.current?.save()
@@ -1103,7 +1106,6 @@ export function App() {
   // ⌘A / ⇧⌘A also live here so they work wherever the menu accelerator doesn't fire.
   const onKey = useStableCallback((e: KeyboardEvent) => {
     const inGrid = document.activeElement?.classList.contains('grid-sink')
-    if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) undoKeyAt.current = Date.now()
     if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'a') {
       if (overlayOpen || (isEditable(document.activeElement) && !inGrid)) return
       e.preventDefault()

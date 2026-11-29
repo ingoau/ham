@@ -164,6 +164,15 @@ describe('pending edits', () => {
     expect([...result.current.pending]).toEqual([['k', 'retyped']])
   })
 
+  it('doesn’t bring back an applied cell’s earlier value on undo', () => {
+    const { result } = renderHook(() => usePendingEdits())
+    act(() => void result.current.change(new Map([['k', 'a']]), base))
+    act(() => void result.current.change(new Map([['k', 'b']]), base))
+    act(() => result.current.forget(['k'], new Map([['k', 'b']])))
+    act(() => void result.current.undo())
+    expect(result.current.pending.size).toBe(0)
+  })
+
   it('discards everything in one undoable step', () => {
     const { result } = renderHook(() => usePendingEdits())
     act(() => void result.current.change(new Map([['k', 'x']]), base))

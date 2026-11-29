@@ -208,7 +208,7 @@ export function linesToColumns(view: ViewSettings): ViewSettings {
     { id: 'line1', name: 'First line', tpl: view.line1Tpl, on: view.line1 === 'tpl' },
     { id: 'line2', name: 'Second line', tpl: view.line2Tpl, on: view.line2 === 'tpl' }
   ]
-  const add = lines.filter((l) => l.on && !view.tplColumns.some((c) => c.id === l.id))
+  const add = lines.filter((l) => l.on && !view.tplColumns.some((c) => c.id === l.id)).slice(0, Math.max(0, MAX_TPL_COLUMNS - view.tplColumns.length))
   if (!add.length) return view.line1 === 'tpl' ? { ...view, line1: 'best' } : view
   return {
     ...view,

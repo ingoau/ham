@@ -69,7 +69,7 @@ export function usePendingEdits(): PendingEdits {
     // Applied edits can't come back through undo: history keeps only what's still unapplied.
     const drop = (p: Pending) => {
       const m = new Map(p)
-      for (const k of keys) if (!applied || m.get(k) === applied.get(k)) m.delete(k)
+      for (const k of keys) m.delete(k)
       return m
     }
     const st = { now: next, past: s.past.map(drop), future: s.future.map(drop) }
