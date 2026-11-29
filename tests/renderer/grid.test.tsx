@@ -221,7 +221,7 @@ describe('resizing', () => {
     vi.restoreAllMocks()
   })
 
-  const lastView = (ham: Awaited<ReturnType<typeof mount>>) => ham.settings.setView.mock.calls.at(-1)?.[0] as ViewSettings | undefined
+  const lastView = (ham: Awaited<ReturnType<typeof mount>>) => (ham.settings.setView.mock.calls.at(-1) as unknown[] | undefined)?.[0] as ViewSettings | undefined
 
   it('drags a column header’s edge to resize it, and saves the width on release', async () => {
     const a = acct()
