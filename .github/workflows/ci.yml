@@ -44,6 +44,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          # Only plain Node runs here: don't look for pnpm to cache.
+          package-manager-cache: false
       - uses: actions/cache@v4
         with:
           path: |
