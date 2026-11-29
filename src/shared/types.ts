@@ -148,7 +148,46 @@ export interface ViewSettings {
   collapsed: Record<string, boolean>
   /** Which accounts the list shows. */
   filter: AccountFilter
+  /** The grid's columns, left to right (see COLUMN ids in the renderer's columns.ts). */
+  columns: string[]
+  density: Density
+  /** Where the account panel sits next to the grid. */
+  panel: PanelSide
+  /** Advanced: columns computed from a template. */
+  templateColumns: boolean
+  tplColumns: TemplateColumn[]
+  /** Views the user saved: a filter, sort, grouping and columns under a name. */
+  savedViews: SavedView[]
+  /** The view the list was last switched to: a built-in one (BUILTIN_VIEWS) or a saved view's id. */
+  activeView: string
 }
+
+export type Density = 'compact' | 'comfortable'
+export type PanelSide = 'right' | 'bottom'
+
+/** A grid column whose cells are a template rendered for each account. */
+export interface TemplateColumn {
+  id: string
+  name: string
+  tpl: string
+}
+
+/** The parts of the view a saved view keeps. */
+export interface SavedView {
+  id: string
+  name: string
+  filter: AccountFilter
+  sortBy: SortBy
+  sortDir: 'asc' | 'desc'
+  groupBy: GroupBy
+  groupTpl: string
+  columns: string[]
+}
+
+/** Views every list has: everything, and the accounts that need you. */
+export const BUILTIN_VIEWS = ['all', 'attention'] as const
+
+export const DEFAULT_COLUMNS = ['name', 'email', 'f:display_name', 'f:title', 'f:pronouns', 'status', 'expires']
 
 /** Status buckets for the sidebar filter. */
 export type StatusFilter = 'signed-in' | 'signed-out' | 'attention' | 'adding'
@@ -178,7 +217,14 @@ export const DEFAULT_VIEW: ViewSettings = {
   line2: 'email',
   line2Tpl: '{{ account.email }}',
   collapsed: {},
-  filter: EMPTY_FILTER
+  filter: EMPTY_FILTER,
+  columns: DEFAULT_COLUMNS,
+  density: 'compact',
+  panel: 'right',
+  templateColumns: false,
+  tplColumns: [],
+  savedViews: [],
+  activeView: 'all'
 }
 
 export interface InboxStatus {
@@ -340,6 +386,8 @@ export type MenuCommand =
   | { type: 'save' }
   | { type: 'refresh' }
   | { type: 'toggle-tab' }
+  | { type: 'toggle-panel' }
+  | { type: 'show-shortcuts' }
   | { type: 'select-index'; index: number }
   | { type: 'sign-out' }
   | { type: 'select-all' }

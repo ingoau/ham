@@ -1,7 +1,7 @@
 // Drives HAM in demo mode (HAM_MOCK=1) with Playwright and saves screenshots
 // of the main UI states to docs/screenshots. Nothing is sent to
 // auth.hackclub.com. Run with `pnpm screenshots` (macOS gives the best
-// result, since it captures the real window including the embedded view).
+// result, since it captures the real window including its title bar).
 import { _electron as electron } from 'playwright-core'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { captureWindow } from './capture.mjs'
@@ -26,7 +26,7 @@ async function launch({ seed }) {
   page.on('pageerror', (e) => console.error('pageerror:', e.message))
   await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0]
-    win.setSize(1120, 740)
+    win.setSize(1280, 780)
     win.center()
     win.focus()
   })
@@ -35,7 +35,7 @@ async function launch({ seed }) {
 }
 
 // Playwright pins pages to a light colour scheme, so set it on every page it
-// can see (the app window and the embedded dashboard) as well as natively.
+// can see as well as natively.
 const schemes = new WeakMap()
 async function theme(app, source) {
   await app.evaluate(({ nativeTheme }, s) => (nativeTheme.themeSource = s), source)
@@ -43,6 +43,10 @@ async function theme(app, source) {
   schemes.set(app, source)
   for (const p of app.windows()) await p.emulateMedia({ colorScheme: source }).catch(() => {})
 }
+
+const toastsGone = (page) => page.locator('[data-sonner-toast]').first().waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {})
+const row = (page, text) => page.locator('.grid-row', { hasText: text })
+const open = (page, text) => row(page, text).locator('.kind-name .name').first().click()
 
 // --- empty state and sign-in ------------------------------------------------
 {
@@ -67,79 +71,121 @@ async function theme(app, source) {
 {
   const { app, page, dir } = await launch({ seed: true })
   await theme(app, 'light')
-  await page.waitForSelector('.account-row')
-  await page.locator('.account-row').first().click()
-  await shot(app, 'profile')
+  await page.waitForSelector('.grid-row')
 
-  await page.getByLabel('Last name').fill('Hackworth-Lee')
-  await page.getByLabel('Phone number').fill('+1 (555) 201-9999')
-  await shot(app, 'profile-editing')
-  await page.getByRole('form', { name: 'Profile', exact: true }).getByRole('button', { name: 'Save' }).click()
-  await page.getByText('Saved to auth.hackclub.com').waitFor()
-  await shot(app, 'profile-saved')
+  // A fuller grid: link the demo inbox so a pasted list signs in by itself.
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'All settings…' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Linked inbox', exact: true }).click()
+  await page.locator('#imap-email').fill('me@example.com')
+  await page.locator('#imap-pass').fill('app-password')
+  await page.getByRole('button', { name: 'Link inbox' }).click()
+  await page.getByRole('button', { name: 'Unlink' }).waitFor({ timeout: 10_000 })
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Add account' }).click()
+  await page.getByRole('tab', { name: 'Paste a list' }).click()
+  await page.locator('#add-paste').fill('one.alt@example.com, 2fa.two@example.com\nnew.three@example.com')
+  await page.getByRole('button', { name: /^Add \d accounts$/ }).click()
+  await row(page, 'One Alt').waitFor({ timeout: 15_000 })
+  await row(page, '2fa.two@example.com').locator('.badge', { hasText: '2FA' }).waitFor({ timeout: 15_000 })
+  await toastsGone(page)
+  await page.getByRole('button', { name: 'Columns' }).click()
+  for (const label of ['First name', 'Last name', 'Tags']) await page.locator('.columns-menu .col-check', { hasText: new RegExp(`^${label}$`) }).locator('input').check()
+  await page.keyboard.press('Escape')
 
-  // The Slack profile, with Hack Club Slack's own fields (demo: a few of them).
-  await page.locator('[data-sonner-toast]').first().waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {})
-  await page.locator('.account-row', { hasText: 'fiona@example.com' }).click()
+  await open(page, 'fiona@example.com')
   await page.getByRole('button', { name: 'Refresh' }).click()
   await page.getByText('Profile is up to date').waitFor()
-  await page.locator('[data-sonner-toast]').first().waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {})
+  await toastsGone(page)
+  await page.evaluate(() => document.activeElement?.blur())
+  await shot(app, 'profile')
+
+  // Spreadsheet editing: paste into two cells, fill down, then review.
+  await page.getByRole('button', { name: 'Close panel' }).click()
+  await row(page, 'fiona-leads').locator('[id$="-f_last"]').click()
+  await page.keyboard.type('Leads')
+  await page.keyboard.press('Enter')
+  await row(page, 'One Alt').locator('[id$="-f_first"]').click()
+  await page.keyboard.type('Orpheus')
+  await page.keyboard.press('Enter')
+  await toastsGone(page)
+  await shot(app, 'grid-editing')
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await shot(app, 'apply-review')
+  await page.keyboard.press('Escape')
+
+  // Bulk edit: pick a few rows.
+  await row(page, 'fiona@example.com').locator('.row-check').click()
+  await row(page, 'fiona.leads@example.org').locator('.row-check').click()
+  await row(page, 'One Alt').locator('.row-check').click()
+  await page.locator('#bulk-field').click()
+  await page.getByPlaceholder('Search fields').fill('title')
+  await page.keyboard.press('Enter')
+  await shot(app, 'bulk-edit')
+  await page.getByRole('button', { name: 'Clear selection' }).click()
+
+  // The Slack profile in the panel, scrolled to it.
+  await open(page, 'fiona@example.com')
   await page.locator('#slack-heading').evaluate((el) => el.scrollIntoView({ block: 'start' }))
   await page.getByLabel('Pronouns').fill('she/they')
-  await page.getByLabel('Status emoji').fill(':sparkles:')
   await page.getByLabel('Status text').fill('Running a hackathon')
-  await page.getByLabel('Clear status after').selectOption('today')
   await page.evaluate(() => document.activeElement?.blur())
   await shot(app, 'slack-profile')
   await page.locator('form[aria-labelledby="slack-heading"]').getByRole('button', { name: 'Revert' }).click()
-  await page.locator('.content-scroll').evaluate((el) => el.scrollTo(0, 0))
 
-  await page.locator('.account-row', { hasText: 'Sam Rivera' }).click()
+  await open(page, 'Sam Rivera')
   await shot(app, 'signed-out')
 
-  // Local names: set two; the list's default first line (best name) shows them.
-  await page.locator('[data-sonner-toast]').first().waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {})
-  await page.locator('.account-row', { hasText: 'fiona.leads@example.org' }).click()
-  await page.locator('#local-name').fill('Club leads')
-  await page.keyboard.press('Enter')
-  await page.locator('.account-row', { hasText: 'fiona@example.com' }).click()
-  await page.locator('#local-name').fill('Personal')
-  await page.keyboard.press('Enter')
-  await page.locator('#local-name').blur()
-  await page.locator('#local-name').scrollIntoViewIfNeeded()
-  await shot(app, 'local-name')
-  await page.getByRole('button', { name: 'View options' }).click()
-  await page.locator('#view-line2').selectOption('hca')
+  // Views and columns.
+  await page.locator('.view-button').click()
+  await shot(app, 'views')
   await page.keyboard.press('Escape')
-  await page.locator('.content-scroll').evaluate((el) => el.scrollTo(0, 0))
-  await page.evaluate(() => document.activeElement?.blur())
-  await shot(app, 'local-name-list')
-  await page.getByRole('button', { name: 'View options' }).click()
-  await page.locator('#view-line2').selectOption('email')
+  await page.getByRole('button', { name: 'Columns' }).click()
+  await shot(app, 'columns')
   await page.keyboard.press('Escape')
-  await page.locator('.content-scroll').evaluate((el) => el.scrollTo(0, 0))
 
-  await page.locator('.account-row').first().click()
-  await page.getByRole('tab', { name: 'Hack Club Auth' }).click()
-  await new Promise((r) => setTimeout(r, 900))
-  await shot(app, 'dashboard')
-
-  await page.getByRole('tab', { name: 'Profile' }).click()
-  await page.getByRole('button', { name: 'Sign out and remove' }).click()
-  await shot(app, 'sign-out-confirm')
-  await page.getByRole('button', { name: 'Cancel' }).click()
+  // Settings: the gear's menu, the full sheet, and keyboard shortcuts.
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await shot(app, 'quick-settings')
+  await page.getByRole('button', { name: 'All settings…' }).click()
+  await shot(app, 'settings')
+  await page.getByRole('dialog').getByRole('button', { name: 'Keyboard shortcuts', exact: true }).click()
+  await shot(app, 'shortcuts')
+  await page.getByRole('dialog').getByRole('button', { name: 'App lock', exact: true }).click()
+  await page.getByRole('button', { name: 'Set a password' }).click()
+  await page.getByLabel('Password', { exact: true }).fill('screenshot')
+  await page.getByLabel('Confirm password').fill('screenshot')
+  await page.getByRole('button', { name: 'Turn on' }).click()
+  await page.getByRole('button', { name: 'Lock now' }).waitFor()
+  await shot(app, 'settings-lock')
+  await page.keyboard.press('Escape')
 
   await page.locator('.search-button').click()
   await page.locator('.cmdk-input').fill('fiona')
   await shot(app, 'command-palette')
   await page.keyboard.press('Escape')
 
+  // The panel along the bottom, in dark mode.
   await theme(app, 'dark')
-  await page.locator('.account-row').first().click()
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('radio', { name: 'Bottom' }).click()
+  await page.keyboard.press('Escape')
+  await open(page, 'fiona-leads')
+  await page.evaluate(() => document.activeElement?.blur())
   await shot(app, 'profile-dark')
-  await page.getByRole('tab', { name: 'Hack Club Auth' }).click()
-  await new Promise((r) => setTimeout(r, 900))
-  await shot(app, 'dashboard-dark')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('radio', { name: 'Right' }).click()
+  await page.keyboard.press('Escape')
+
+  // The lock screen: what's behind the card is scrambled, never real accounts.
+  await app.evaluate(({ Menu }) => {
+    const find = (items) => items.flatMap((i) => [i, ...(i.submenu ? find(i.submenu.items) : [])])
+    find(Menu.getApplicationMenu().items).find((i) => i.label === 'Lock HAM').click()
+  })
+  await page.getByRole('heading', { name: 'Locked' }).waitFor()
+  await shot(app, 'lock-dark')
+  await theme(app, 'light')
+  await shot(app, 'lock')
   await app.close()
   rmSync(dir, { recursive: true, force: true })
 }

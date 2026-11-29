@@ -59,6 +59,28 @@ describe('loading', () => {
     expect(withDefaults({}).filter.tags).toEqual([])
   })
 
+  it('checks the grid settings: columns start with the name, saved views and template columns are cleaned', () => {
+    const view = withDefaults({
+      columns: ['email', 'name', 'email', 7],
+      density: 'roomy',
+      panel: 'bottom',
+      templateColumns: 'yes',
+      tplColumns: [{ id: 't1', name: 'Line', tpl: '{{ 1 }}' }, { id: '', name: 'x', tpl: '' }, 'junk'],
+      savedViews: [{ id: 'v1', name: 'Mine', sortBy: 'nope', columns: ['f:title'], filter: { status: ['attention', 'bad'] } }, { name: 'no id' }],
+      activeView: 'v1'
+    } as unknown as Partial<typeof DEFAULT_VIEW>)
+    expect(view.columns).toEqual(['name', 'email'])
+    expect(view.density).toBe('compact')
+    expect(view.panel).toBe('bottom')
+    expect(view.templateColumns).toBe(false)
+    expect(view.tplColumns).toEqual([{ id: 't1', name: 'Line', tpl: '{{ 1 }}' }])
+    expect(view.savedViews).toEqual([
+      { id: 'v1', name: 'Mine', sortBy: DEFAULT_VIEW.sortBy, sortDir: 'asc', groupBy: 'none', groupTpl: DEFAULT_VIEW.groupTpl, columns: ['name', 'f:title'], filter: { tags: [], tagMode: 'any', status: ['attention'] } }
+    ])
+    expect(view.activeView).toBe('v1')
+    expect(withDefaults({}).columns).toEqual(DEFAULT_VIEW.columns)
+  })
+
   it('keeps only the named view settings, and replaces odd values', () => {
     const view = withDefaults({ sortBy: 'random', line2Tpl: 5, collapsed: { 'tpl:A': true, 'tpl:B': 'yes' }, secret: 'x' } as unknown as Partial<typeof DEFAULT_VIEW>)
     expect(view).toEqual({ ...DEFAULT_VIEW, collapsed: { 'tpl:A': true } })

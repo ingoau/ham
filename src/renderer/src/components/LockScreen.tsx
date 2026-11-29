@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Fingerprint, LockKeyhole } from 'lucide-react'
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { ArrowRight, Fingerprint, LoaderCircle, LockKeyhole } from 'lucide-react'
 import type { BiometryKind, LockStatus } from '@shared/types'
 import { forgetAvatars } from './Avatar'
+import '../lock.css'
 
 export const biometryName = (kind: BiometryKind) => (kind === 'touch-id' ? 'Touch ID' : 'Windows Hello')
 
@@ -63,6 +64,104 @@ export function LockGate({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
+// ---------- the scrambled backdrop ----------
+
+const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
+const BACKDROP_ROWS = 22
+const pick = (n: number) => Math.floor(Math.random() * n)
+const between = (min: number, max: number) => min + pick(max - min + 1)
+const letters = (min: number, max: number) => Array.from({ length: between(min, max) }, () => LETTERS[pick(26)]).join('')
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+interface ScrambledRow {
+  hue: number
+  initials: string
+  name: string
+  handle: string
+  group: string
+  tagHue: number
+  tag: string
+  note: string
+}
+
+/**
+ * Made-up rows for the blurred grid behind the lock card. They are random
+ * letters, never anything from `window.ham`, so revealing the backdrop shows nothing.
+ */
+function scramble(count: number): ScrambledRow[] {
+  return Array.from({ length: count }, () => {
+    const first = capital(letters(3, 8))
+    const last = capital(letters(4, 10))
+    return {
+      hue: pick(360),
+      initials: `${first[0]}${last[0]}`,
+      name: `${first} ${last}`,
+      handle: `${letters(4, 9)}.${letters(3, 8)}`,
+      group: capital(letters(4, 9)),
+      tagHue: pick(360),
+      tag: letters(3, 7),
+      note: `${letters(2, 6)} ${letters(3, 8)}`
+    }
+  })
+}
+
+const hue = (h: number) => ({ '--lf-hue': h }) as CSSProperties
+
+/** A blurred stand-in for the account grid. New gibberish each time the lock screen mounts. */
+function LockBackdrop() {
+  const [rows] = useState(() => scramble(BACKDROP_ROWS))
+  const [heads] = useState(() => [letters(3, 6), letters(4, 7), letters(3, 6), letters(2, 5), letters(3, 6)])
+  const [pane] = useState(() => scramble(4))
+  return (
+    <div className="lf-backdrop" aria-hidden="true" inert>
+      <div className="lf-bd-toolbar">
+        <span className="lf-bd-block lf-bd-mark" />
+        <span className="lf-bd-block lf-bd-search" />
+        <span className="lf-bd-grow" />
+        <span className="lf-bd-block lf-bd-filter" />
+        <span className="lf-bd-block lf-bd-icon" />
+        <span className="lf-bd-block lf-bd-icon" />
+      </div>
+      <div className="lf-bd-body">
+        <div className="lf-bd-grid">
+          <div className="lf-bd-row lf-bd-head">
+            <span />
+            {heads.map((h, i) => (
+              <span key={i}>{h}</span>
+            ))}
+          </div>
+          {rows.map((r, i) => (
+            <div className="lf-bd-row" key={i}>
+              <span className="lf-bd-avatar" style={hue(r.hue)}>
+                {r.initials}
+              </span>
+              <span className="lf-bd-name">{r.name}</span>
+              <span>{r.handle}</span>
+              <span>{r.group}</span>
+              <span>
+                <span className="lf-bd-tag" style={hue(r.tagHue)}>
+                  {r.tag}
+                </span>
+              </span>
+              <span>{r.note}</span>
+            </div>
+          ))}
+        </div>
+        <div className="lf-bd-pane">
+          <span className="lf-bd-pane-title">{pane[0].name}</span>
+          {pane.map((r, i) => (
+            <span className="lf-bd-pane-line" key={i}>
+              {r.handle}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ---------- the lock screen ----------
+
 export function LockScreen({ status, autoPrompt = false }: { status: LockStatus; autoPrompt?: boolean }) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -81,7 +180,6 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
     try {
       const r = await window.ham.lock.unlockBiometric()
       if (!r.ok && r.message) setError(r.message)
-      if (!r.ok) inputRef.current?.focus()
     } catch {
       // HAM unlocked some other way meanwhile, or the window is going.
     } finally {
@@ -104,17 +202,18 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
     return () => window.removeEventListener('focus', ask)
   }, [autoPrompt, bio])
 
-  // The field is disabled while waiting: give it focus back when the wait ends.
-  const waiting = wait > 0
-  const wasWaiting = useRef(waiting)
+  // The field is disabled while waiting out too many tries and while Touch ID
+  // or Windows Hello is asking: give it focus back when that ends.
+  const fieldOff = wait > 0 || asking
+  const wasOff = useRef(fieldOff)
   useEffect(() => {
-    if (wasWaiting.current && !waiting) inputRef.current?.focus()
-    wasWaiting.current = waiting
-  }, [waiting])
+    if (wasOff.current && !fieldOff) inputRef.current?.focus()
+    wasOff.current = fieldOff
+  }, [fieldOff])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!password || busy || wait) return
+    if (!password || busy || fieldOff) return
     setBusy(true)
     setError(null)
     try {
@@ -145,77 +244,101 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
   }
 
   return (
-    <div className="lock-screen">
-      <div className="lock-drag" aria-hidden />
-      <span className="brand lock-brand">HAM</span>
-      {forgot ? (
-        <div
-          className="lock-panel"
-          role="alertdialog"
-          aria-labelledby="reset-title"
-          aria-describedby="reset-body"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape' && !resetting) setForgot(false)
-          }}
-        >
-          <h1 id="reset-title">Reset the app lock?</h1>
-          <p id="reset-body" className="lead">
-            Every account signs out and the linked inbox is unlinked. Your account list, names, groups and tags stay.
-          </p>
-          <div className="form-actions">
-            <button className="btn" autoFocus disabled={resetting} onClick={() => setForgot(false)}>
-              Cancel
-            </button>
-            <button className="btn btn-danger" disabled={resetting} onClick={() => void reset()}>
-              {resetting ? 'Signing out…' : 'Sign out and reset'}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <form className="lock-panel" onSubmit={submit}>
-          <h1>
-            <LockKeyhole size={18} className="lock-icon" aria-hidden />
-            Locked
-          </h1>
-          <div className="field">
-            <label htmlFor="lock-password">Password</label>
-            <input
-              id="lock-password"
-              ref={inputRef}
-              type="password"
-              autoComplete="current-password"
-              autoFocus
-              value={password}
-              aria-invalid={error ? true : undefined}
-              disabled={wait > 0}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </div>
-          {wait > 0 ? (
-            <p className="error-text">
-              <span role="alert">Too many tries.</span> Try again in <span role="timer">{clock(wait)}</span>.
+    <div className="lf-screen">
+      <LockBackdrop />
+      <div className="lf-dim" aria-hidden="true" />
+      <div className="lf-drag" aria-hidden="true" />
+      <div className="lf-stage">
+        {forgot ? (
+          <div
+            className="lf-card lf-confirm"
+            role="alertdialog"
+            aria-labelledby="reset-title"
+            aria-describedby="reset-body"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && !resetting) setForgot(false)
+            }}
+          >
+            <h1 id="reset-title" className="lf-confirm-title">
+              Reset the app lock?
+            </h1>
+            <p id="reset-body" className="lf-confirm-body">
+              Every account signs out and the linked inbox is unlinked. Your account list, names, groups and tags stay.
             </p>
-          ) : (
-            error && (
-              <p className="error-text" role="alert">
-                {error}
-              </p>
-            )
-          )}
-          <button type="submit" className="btn btn-primary" disabled={!password || busy || wait > 0}>
-            {busy ? 'Unlocking…' : 'Unlock'}
-          </button>
-          {bio && (
-            <button type="button" className="btn" disabled={asking} onClick={() => void unlockBiometric()}>
-              <Fingerprint size={16} aria-hidden />
-              Unlock with {bio}
+            <div className="lf-confirm-actions">
+              <button type="button" className="lf-btn" autoFocus disabled={resetting} onClick={() => setForgot(false)}>
+                Cancel
+              </button>
+              <button type="button" className="lf-btn lf-btn-danger" disabled={resetting} onClick={() => void reset()}>
+                {resetting ? 'Signing out…' : 'Sign out and reset'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form className="lf-card" onSubmit={submit}>
+            <div className="lf-glyph" aria-hidden="true">
+              <LockKeyhole size={20} />
+            </div>
+            <h1 className="lf-title">
+              <span className="lf-wordmark" aria-hidden="true">
+                HAM
+              </span>
+              <span className="lf-sr">Locked</span>
+            </h1>
+            <div className="lf-field">
+              <label htmlFor="lock-password">Password</label>
+              <div className="lf-input">
+                <input
+                  id="lock-password"
+                  ref={inputRef}
+                  type="password"
+                  autoComplete="current-password"
+                  autoFocus
+                  value={password}
+                  aria-invalid={error ? true : undefined}
+                  disabled={fieldOff}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="lf-go"
+                  aria-label="Unlock"
+                  aria-busy={busy || undefined}
+                  disabled={!password || busy || fieldOff}
+                >
+                  {busy ? <LoaderCircle size={15} className="lf-spin" aria-hidden /> : <ArrowRight size={15} strokeWidth={2.2} aria-hidden />}
+                </button>
+              </div>
+              {wait > 0 ? (
+                <p className="lf-error">
+                  <span role="alert">Too many tries.</span> Try again in <span role="timer">{clock(wait)}</span>.
+                </p>
+              ) : (
+                error && (
+                  <p className="lf-error" role="alert">
+                    {error}
+                  </p>
+                )
+              )}
+            </div>
+            {bio && (
+              <button
+                type="button"
+                className="lf-btn lf-bio"
+                disabled={asking}
+                aria-busy={asking || undefined}
+                onClick={() => void unlockBiometric()}
+              >
+                {asking ? <LoaderCircle size={15} className="lf-spin" aria-hidden /> : <Fingerprint size={15} aria-hidden />}
+                Unlock with {bio}
+              </button>
+            )}
+            <button type="button" className="lf-link" onClick={() => setForgot(true)}>
+              Forgot password?
             </button>
-          )}
-          <button type="button" className="btn-link" onClick={() => setForgot(true)}>
-            Forgot password?
-          </button>
-        </form>
-      )}
+          </form>
+        )}
+      </div>
     </div>
   )
 }

@@ -1,0 +1,240 @@
+// @vitest-environment happy-dom
+// The Settings sheet (sections and nav) and the toolbar's quick settings popover, against a fake preload bridge.
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_VIEW, type AppState, type LockStatus } from '../../src/shared/types'
+import { SettingsDialog, type SettingsSection } from '../../src/renderer/src/components/SettingsDialog'
+import { QuickSettings } from '../../src/renderer/src/components/QuickSettings'
+
+const lockOff: LockStatus = { enabled: false, locked: false, biometry: null, biometrics: false, idleMinutes: 15, retryAt: null }
+
+function state(patch: Partial<AppState> = {}, platform = 'linux'): AppState {
+  return {
+    accounts: [],
+    slackFields: [],
+    groups: [],
+    tags: [],
+    info: { version: '1.2.3', platform, mock: true },
+    update: null,
+    theme: 'system',
+    view: DEFAULT_VIEW,
+    inbox: { state: 'off', email: null, host: null, error: null },
+    autoSlack: false,
+    lock: lockOff,
+    ...patch
+  }
+}
+
+function mockHam() {
+  const ham = {
+    settings: {
+      setTheme: vi.fn(async () => undefined),
+      setAutoSlack: vi.fn(async () => undefined),
+      checkForUpdates: vi.fn(async () => ({ status: 'current' }))
+    },
+    inbox: { link: vi.fn(async () => ({ ok: true })), unlink: vi.fn(async () => undefined) },
+    lock: { lock: vi.fn(async () => undefined), enable: vi.fn(async () => ({ ok: true })) },
+    openExternal: vi.fn()
+  }
+  ;(window as unknown as { ham: unknown }).ham = ham
+  return ham
+}
+
+function settings(app = state(), section?: SettingsSection) {
+  const ham = mockHam()
+  const onView = vi.fn()
+  const onClose = vi.fn()
+  render(<SettingsDialog app={app} section={section} onView={onView} onClose={onClose} />)
+  return { ham, onView, onClose }
+}
+
+const nav = () => within(screen.getByRole('navigation', { name: 'Settings sections' }))
+const current = () => nav().getAllByRole('button').find((b) => b.getAttribute('aria-current') === 'page')
+
+afterEach(() => cleanup())
+
+describe('Settings sheet', () => {
+  it('opens on Appearance by default, with every section in the nav', () => {
+    settings()
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
+    expect(nav().getAllByRole('button').map((b) => b.textContent)).toEqual(['Appearance', 'Linked inbox', 'App lock', 'Slack', 'Keyboard shortcuts', 'Advanced', 'About'])
+    expect(current()?.textContent).toBe('Appearance')
+    expect(screen.getByRole('heading', { level: 2, name: 'Appearance' })).toBeTruthy()
+    expect(document.activeElement).toBe(current())
+  })
+
+  it('opens on the section it is given', () => {
+    settings(state(), 'lock')
+    expect(current()?.textContent).toBe('App lock')
+    expect(screen.getByRole('button', { name: 'Set a password' })).toBeTruthy()
+  })
+
+  it('switches sections from the nav, by click and by arrow keys', () => {
+    settings()
+    fireEvent.click(nav().getByRole('button', { name: 'Linked inbox' }))
+    expect(screen.getByRole('heading', { level: 2, name: 'Linked inbox' })).toBeTruthy()
+    expect(document.getElementById('imap-email')).toBeTruthy()
+    fireEvent.keyDown(current()!, { key: 'ArrowDown' })
+    expect(current()?.textContent).toBe('App lock')
+    expect(document.activeElement).toBe(current())
+    fireEvent.keyDown(nav().getByRole('button', { name: 'Appearance' }), { key: 'ArrowUp' })
+    expect(current()?.textContent).toBe('About')
+  })
+
+  it('changes the theme, density and detail panel', () => {
+    const { ham, onView } = settings(state({ theme: 'light' }))
+    const theme = screen.getByRole('radiogroup', { name: 'Theme' })
+    expect(within(theme).getByRole('radio', { name: 'Light' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(within(theme).getByRole('radio', { name: 'Dark' }))
+    expect(ham.settings.setTheme).toHaveBeenCalledWith('dark')
+
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Density' })).getByRole('radio', { name: 'Comfortable' }))
+    expect(onView).toHaveBeenLastCalledWith({ ...DEFAULT_VIEW, density: 'comfortable' })
+    const panel = within(screen.getByRole('radiogroup', { name: 'Detail panel' }))
+    // One tab stop: the checked radio; arrow keys choose the next one.
+    expect(panel.getByRole('radio', { name: 'Right' }).tabIndex).toBe(0)
+    expect(panel.getByRole('radio', { name: 'Bottom' }).tabIndex).toBe(-1)
+    fireEvent.keyDown(panel.getByRole('radio', { name: 'Right' }), { key: 'ArrowRight' })
+    expect(onView).toHaveBeenLastCalledWith({ ...DEFAULT_VIEW, panel: 'bottom' })
+  })
+
+  it('links an inbox, and keeps what was typed across sections', async () => {
+    const { ham } = settings(state(), 'inbox')
+    const link = screen.getByRole('button', { name: 'Link inbox' }) as HTMLButtonElement
+    expect(link.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'me@example.com' } })
+    fireEvent.click(nav().getByRole('button', { name: 'About' }))
+    fireEvent.click(nav().getByRole('button', { name: 'Linked inbox' }))
+    expect((screen.getByLabelText('Email address') as HTMLInputElement).value).toBe('me@example.com')
+    fireEvent.change(screen.getByLabelText('App password'), { target: { value: 'secret' } })
+    fireEvent.click(screen.getByRole('radio', { name: 'Fastmail' }))
+    expect((screen.getByLabelText('IMAP server') as HTMLInputElement).value).toBe('imap.fastmail.com:993')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Link inbox' }))
+    })
+    expect(ham.inbox.link).toHaveBeenCalledWith({ email: 'me@example.com', password: 'secret', host: 'imap.fastmail.com:993' })
+  })
+
+  it('shows a linked inbox with Unlink', () => {
+    settings(state({ inbox: { state: 'connected', email: 'me@example.com', host: 'imap.gmail.com:993', error: null } }), 'inbox')
+    expect(screen.getByText('me@example.com')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Unlink' })).toBeTruthy()
+    expect(document.getElementById('imap-email')).toBeNull()
+  })
+
+  it('turns Slack auto sign-in on, as a checkbox', () => {
+    const { ham } = settings(state(), 'slack')
+    const box = screen.getByRole('checkbox', { name: 'Sign in to Slack automatically' })
+    expect(box.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(box)
+    expect(ham.settings.setAutoSlack).toHaveBeenCalledWith(true)
+  })
+
+  it('switches template columns in Advanced', () => {
+    const { onView } = settings(state({ view: { ...DEFAULT_VIEW, templateColumns: true } }), 'advanced')
+    const sw = screen.getByRole('switch', { name: 'Template columns' })
+    expect(sw.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(sw)
+    expect(onView).toHaveBeenCalledWith({ ...DEFAULT_VIEW, templateColumns: false })
+  })
+
+  it('lists keyboard shortcuts by group, with the platform’s keys', () => {
+    settings(state({}, 'darwin'), 'shortcuts')
+    expect(screen.getByRole('heading', { name: 'General' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Grid' })).toBeTruthy()
+    const row = screen.getByText('Search accounts and actions').closest('li')!
+    expect([...row.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['⌘', 'K'])
+    cleanup()
+    settings(state(), 'shortcuts')
+    const linux = screen.getByText('Search accounts and actions').closest('li')!
+    expect([...linux.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['Ctrl', 'K'])
+    // Alternatives read as "or".
+    expect(screen.getByText('Edit a cell').closest('li')!.textContent).toContain('or')
+  })
+
+  it('shows the version and checks for updates', async () => {
+    const { ham } = settings(state(), 'about')
+    expect(screen.getByText('Version 1.2.3')).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }))
+    })
+    expect(ham.settings.checkForUpdates).toHaveBeenCalled()
+  })
+
+  it('shows lock controls when the app lock is on', () => {
+    settings(state({ lock: { ...lockOff, enabled: true, biometry: 'touch-id' } }, 'darwin'), 'lock')
+    expect(screen.getByRole('button', { name: 'Lock now' }).getAttribute('aria-keyshortcuts')).toBe('Meta+L')
+    expect(screen.getByRole('button', { name: 'Change password' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Turn off' })).toBeTruthy()
+    expect(screen.getByLabelText('Lock when idle')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Unlock with Touch ID' })).toBeTruthy()
+  })
+
+  it('closes from the close button', () => {
+    const { onClose } = settings()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(onClose).toHaveBeenCalled()
+  })
+})
+
+describe('Quick settings', () => {
+  function quick(app = state()) {
+    const ham = mockHam()
+    const props = { onView: vi.fn(), onShortcuts: vi.fn(), onAllSettings: vi.fn() }
+    render(
+      <QuickSettings app={app} {...props}>
+        <button aria-label="Settings">gear</button>
+      </QuickSettings>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    return { ham, ...props }
+  }
+  const popover = () => screen.queryByRole('dialog', { name: 'Quick settings' })
+
+  it('opens from its trigger with theme, density and panel', () => {
+    const { ham, onView } = quick(state({ theme: 'dark' }))
+    expect(popover()).toBeTruthy()
+    const theme = within(screen.getByRole('radiogroup', { name: 'Theme' }))
+    expect(theme.getByRole('radio', { name: 'Dark' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(theme.getByRole('radio', { name: 'System' }))
+    expect(ham.settings.setTheme).toHaveBeenCalledWith('system')
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Density' })).getByRole('radio', { name: 'Comfortable' }))
+    expect(onView).toHaveBeenLastCalledWith({ ...DEFAULT_VIEW, density: 'comfortable' })
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Panel' })).getByRole('radio', { name: 'Bottom' }))
+    expect(onView).toHaveBeenLastCalledWith({ ...DEFAULT_VIEW, panel: 'bottom' })
+    // Choosing a setting keeps it open.
+    expect(popover()).toBeTruthy()
+  })
+
+  it('offers Lock now only while the app lock is on', () => {
+    quick()
+    expect(screen.queryByRole('button', { name: 'Lock now' })).toBeNull()
+    cleanup()
+    const { ham } = quick(state({ lock: { ...lockOff, enabled: true } }))
+    fireEvent.click(screen.getByRole('button', { name: 'Lock now' }))
+    expect(ham.lock.lock).toHaveBeenCalled()
+    expect(popover()).toBeNull()
+  })
+
+  it('opens keyboard shortcuts and all settings, closing itself', () => {
+    const a = quick()
+    fireEvent.click(screen.getByRole('button', { name: 'Keyboard shortcuts' }))
+    expect(a.onShortcuts).toHaveBeenCalled()
+    expect(popover()).toBeNull()
+    cleanup()
+    const b = quick(state({}, 'darwin'))
+    const all = screen.getByRole('button', { name: 'All settings…' })
+    expect(all.getAttribute('aria-keyshortcuts')).toBe('Meta+,')
+    expect(all.querySelector('kbd')?.textContent).toBe('⌘,')
+    fireEvent.click(all)
+    expect(b.onAllSettings).toHaveBeenCalled()
+    expect(popover()).toBeNull()
+  })
+
+  it('shows Ctrl shortcuts off macOS', () => {
+    quick()
+    const item = screen.getByRole('button', { name: 'Keyboard shortcuts' })
+    expect(item.querySelector('kbd')?.textContent).toBe('Ctrl+/')
+    expect(item.getAttribute('aria-keyshortcuts')).toBe('Control+/')
+  })
+})

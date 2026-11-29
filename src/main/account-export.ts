@@ -281,6 +281,8 @@ export function viewFromImport(view: ExportedView, tags: AccountTag[], current: 
   const { filter } = view
   const tagIds = filter.tags.map((n) => ids.get(lower(n))).filter((id): id is string => !!id)
   return {
+    // The grid's own layout (columns, density, saved views) stays as it is here.
+    ...current,
     sortBy: view.sortBy,
     sortDir: view.sortDir,
     groupBy: view.groupBy,

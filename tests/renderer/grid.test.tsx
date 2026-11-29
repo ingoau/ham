@@ -1,0 +1,239 @@
+// @vitest-environment happy-dom
+// The account grid inside the whole window: editing cells, copy and paste, fill, undo, and Apply.
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_VIEW, type Account, type AppState, type ViewSettings } from '../../src/shared/types'
+import { App } from '../../src/renderer/src/App'
+import { VIRTUAL_AFTER, cellId } from '../../src/renderer/src/components/AccountGrid'
+import { acct } from './helpers'
+
+vi.mock('../../src/renderer/src/templates', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/src/templates')>()),
+  useTemplates: () => null
+}))
+
+function autoMock(given: Record<string, unknown>): unknown {
+  const cache = new Map<PropertyKey, unknown>()
+  return new Proxy(given, {
+    get(target, key) {
+      if (key in target) {
+        const v = target[key as string]
+        return v && typeof v === 'object' && !Array.isArray(v) ? autoMock(v as Record<string, unknown>) : v
+      }
+      if (key === 'then') return undefined
+      if (!cache.has(key)) cache.set(key, vi.fn(async () => undefined))
+      return cache.get(key)
+    }
+  })
+}
+
+const COLUMNS = ['name', 'f:first', 'f:last', 'email']
+
+function state(accounts: Account[], view: Partial<ViewSettings> = {}): AppState {
+  return {
+    accounts,
+    slackFields: [],
+    groups: [],
+    tags: [],
+    info: { version: '0.0.0', platform: 'linux', mock: true },
+    update: null,
+    theme: 'light',
+    view: { ...DEFAULT_VIEW, sortBy: 'manual', columns: COLUMNS, ...view },
+    inbox: { state: 'off', email: null, host: null, error: null },
+    autoSlack: false,
+    lock: { enabled: false, locked: false, biometry: null, biometrics: false, idleMinutes: 15, retryAt: null }
+  }
+}
+
+async function mount(accounts: Account[], view: Partial<ViewSettings> = {}) {
+  const ham = {
+    getState: vi.fn(async () => state(accounts, view)),
+    onEvent: vi.fn(() => () => {}),
+    ui: { contextMenu: vi.fn(async () => null) },
+    settings: { setView: vi.fn(async () => undefined) },
+    accounts: { save: vi.fn(async () => ({ ok: true })), saveSlack: vi.fn(async () => ({ ok: true })), setLocalName: vi.fn(async () => undefined) }
+  }
+  ;(window as unknown as { ham: unknown }).ham = autoMock(ham)
+  localStorage.clear()
+  render(<App />)
+  await act(async () => {})
+  return ham
+}
+
+const cell = (a: Account, col: string) => document.getElementById(cellId(a.id, col))!
+const sink = () => document.querySelector('.grid-sink') as HTMLTextAreaElement
+const key = (k: string, extra: Record<string, unknown> = {}) => fireEvent.keyDown(sink(), { key: k, ...extra })
+const pick = (a: Account, col: string, shift = false) => fireEvent.mouseDown(cell(a, col), { button: 0, shiftKey: shift })
+const editor = () => document.querySelector('.cell-editor') as HTMLInputElement | null
+const text = (a: Account, col: string) => cell(a, col).textContent
+const pendingCount = () => document.querySelectorAll('.grid-cell.pending').length
+
+describe('grid editing', () => {
+  beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => {}))
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  it('edits a cell with Enter, commits on Enter and moves down', async () => {
+    const [a, b] = [acct({ firstName: 'Ann' }), acct({ firstName: 'Bo' })]
+    await mount([a, b])
+    pick(a, 'f:first')
+    key('Enter')
+    expect(editor()!.value).toBe('Ann')
+    fireEvent.change(editor()!, { target: { value: 'Annie' } })
+    fireEvent.keyDown(editor()!, { key: 'Enter' })
+    expect(editor()).toBeNull()
+    expect(text(a, 'f:first')).toBe('Annie')
+    expect(cell(a, 'f:first').classList.contains('pending')).toBe(true)
+    expect(cell(b, 'f:first').classList.contains('active')).toBe(true)
+  })
+
+  it('starts editing by typing, and Escape cancels', async () => {
+    const a = acct({ firstName: 'Ann' })
+    await mount([a])
+    pick(a, 'f:first')
+    key('Z')
+    expect(editor()!.value).toBe('Z')
+    fireEvent.keyDown(editor()!, { key: 'Escape' })
+    expect(editor()).toBeNull()
+    expect(text(a, 'f:first')).toBe('Ann')
+    expect(pendingCount()).toBe(0)
+  })
+
+  it('won’t edit a read-only cell and says why', async () => {
+    const a = acct({ status: 'signed-out' })
+    await mount([a])
+    pick(a, 'f:first')
+    key('Enter')
+    expect(editor()).toBeNull()
+    expect(await screen.findByText('Not signed in')).toBeTruthy()
+  })
+
+  it('pastes a block from a spreadsheet, skipping read-only cells', async () => {
+    const list = [acct(), acct(), acct({ status: 'signed-out' })]
+    await mount(list)
+    pick(list[0], 'f:first')
+    fireEvent.paste(sink(), { clipboardData: { getData: () => 'A1\tB1\nA2\tB2\nA3\tB3\n' } })
+    expect(text(list[0], 'f:first')).toBe('A1')
+    expect(text(list[1], 'f:last')).toBe('B2')
+    expect(text(list[2], 'f:first')).not.toBe('A3')
+    expect(pendingCount()).toBe(4)
+    expect(await screen.findByText('Pasted 4 cells · 2 read-only')).toBeTruthy()
+  })
+
+  it('copies the selection as tab-separated text', async () => {
+    const list = [acct({ firstName: 'Ann', lastName: 'Lee' }), acct({ firstName: 'Bo', lastName: 'Ray' })]
+    await mount(list)
+    pick(list[0], 'f:first')
+    pick(list[1], 'f:last', true)
+    const setData = vi.fn()
+    fireEvent.copy(sink(), { clipboardData: { setData } })
+    expect(setData).toHaveBeenCalledWith('text/plain', 'Ann\tLee\nBo\tRay')
+  })
+
+  it('fills down with ⌘D and clears with Backspace, each one undo step', async () => {
+    const list = [acct({ lastName: 'One' }), acct({ lastName: 'Two' }), acct({ lastName: 'Three' })]
+    await mount(list)
+    pick(list[0], 'f:last')
+    pick(list[2], 'f:last', true)
+    key('d', { ctrlKey: true })
+    expect(list.map((a) => text(a, 'f:last'))).toEqual(['One', 'One', 'One'])
+    key('Backspace')
+    expect(list.map((a) => text(a, 'f:last'))).toEqual(['', '', ''])
+    key('z', { ctrlKey: true })
+    expect(list.map((a) => text(a, 'f:last'))).toEqual(['One', 'One', 'One'])
+    key('z', { ctrlKey: true })
+    expect(list.map((a) => text(a, 'f:last'))).toEqual(['One', 'Two', 'Three'])
+    key('z', { ctrlKey: true, shiftKey: true })
+    expect(list.map((a) => text(a, 'f:last'))).toEqual(['One', 'One', 'One'])
+  })
+
+  it('undoes from the Edit menu, which sends an editing command rather than a key', async () => {
+    const a = acct({ firstName: 'Ann' })
+    await mount([a])
+    pick(a, 'f:first')
+    key('Backspace')
+    expect(text(a, 'f:first')).toBe('')
+    const ev = new InputEvent('beforeinput', { inputType: 'historyUndo', cancelable: true })
+    act(() => void sink().dispatchEvent(ev))
+    expect(ev.defaultPrevented).toBe(true)
+    expect(text(a, 'f:first')).toBe('Ann')
+  })
+
+  it('drags the fill handle down to repeat a value', async () => {
+    const list = [acct({ lastName: 'Same' }), acct(), acct()]
+    await mount(list)
+    pick(list[0], 'f:last')
+    fireEvent.mouseDown(cell(list[0], 'f:last').querySelector('.fill-handle')!)
+    fireEvent.mouseEnter(cell(list[2], 'f:last'))
+    expect(cell(list[1], 'f:last').classList.contains('in-fill')).toBe(true)
+    act(() => void window.dispatchEvent(new MouseEvent('mouseup')))
+    expect(list.map((a) => text(a, 'f:last'))).toEqual(['Same', 'Same', 'Same'])
+    expect(await screen.findByText('Filled 2 cells')).toBeTruthy()
+  })
+})
+
+describe('grid apply', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  it('reviews then applies edits, one save per account, and clears them', async () => {
+    const a = acct({ firstName: 'Ann', lastName: 'Lee', phone: '1' })
+    const ham = await mount([a])
+    pick(a, 'f:first')
+    fireEvent.paste(sink(), { clipboardData: { getData: () => 'Annie\tLi' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    const dialog = screen.getByRole('dialog', { name: 'Apply 2 changes' })
+    expect(within(dialog).getByText('Annie')).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Apply 2 changes' }))
+    })
+    expect(ham.accounts.save).toHaveBeenCalledTimes(1)
+    expect(ham.accounts.save).toHaveBeenCalledWith(a.id, { firstName: 'Annie', lastName: 'Li', phone: '1' })
+    expect(pendingCount()).toBe(0)
+    expect(await screen.findByText('Applied 2 changes')).toBeTruthy()
+  })
+
+  it('keeps edits that failed to save', async () => {
+    const a = acct({ firstName: 'Ann' })
+    const ham = await mount([a])
+    ham.accounts.save.mockResolvedValueOnce({ ok: false } as never)
+    pick(a, 'f:first')
+    key('X')
+    fireEvent.keyDown(editor()!, { key: 'Enter' })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Apply 1 change' }))
+    })
+    expect(pendingCount()).toBe(1)
+    expect(await screen.findByText('Applied 0 changes · 1 failed')).toBeTruthy()
+  })
+})
+
+describe('grid rows', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  it('drags rows of a short list in manual order', async () => {
+    await mount([acct(), acct()])
+    expect(document.querySelectorAll('.row-grip')).toHaveLength(2)
+  })
+
+  it('only renders some rows of a long list, and turns dragging off', async () => {
+    // happy-dom has no layout: give the grid a viewport.
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('grid-scroll') ? 600 : 0
+    })
+    const many = Array.from({ length: VIRTUAL_AFTER + 50 }, () => acct())
+    await mount(many)
+    const rows = document.querySelectorAll('.grid-row').length
+    expect(rows).toBeGreaterThan(0)
+    expect(rows).toBeLessThan(many.length)
+    expect(document.querySelectorAll('.row-grip')).toHaveLength(0)
+  })
+})

@@ -1,0 +1,134 @@
+// The grid's columns: built-in ones (name, email, status…), one per profile
+// field ("f:<field id>") and, with template columns on, one per template
+// ("t:<template column id>"). A view keeps the ids of the columns it shows.
+import { fieldEditable, fieldValue, GROUP_HAM, type FieldDef } from '@shared/fields'
+import type { Account, AccountGroup, AccountTag, TemplateColumn, ViewSettings } from '@shared/types'
+import { skipReason } from './bulk'
+import { bestName, formatDate } from './util'
+
+export type ColumnKind = 'name' | 'email' | 'status' | 'tags' | 'group' | 'expires' | 'added' | 'field' | 'template'
+
+export interface Column {
+  id: string
+  kind: ColumnKind
+  label: string
+  /** Where it's listed in the Columns menu. */
+  section: string
+  width: number
+  /** The profile field behind a field column. */
+  field?: FieldDef
+  template?: TemplateColumn
+}
+
+export const SECTION_ACCOUNT = 'Account'
+export const SECTION_TEMPLATES = 'Template columns'
+
+const BUILTIN: Column[] = [
+  { id: 'name', kind: 'name', label: 'Name', section: SECTION_ACCOUNT, width: 220 },
+  { id: 'email', kind: 'email', label: 'Email', section: SECTION_ACCOUNT, width: 220 },
+  { id: 'status', kind: 'status', label: 'Status', section: SECTION_ACCOUNT, width: 130 },
+  { id: 'tags', kind: 'tags', label: 'Tags', section: SECTION_ACCOUNT, width: 150 },
+  { id: 'group', kind: 'group', label: 'Group', section: SECTION_ACCOUNT, width: 130 },
+  { id: 'expires', kind: 'expires', label: 'Session expires', section: SECTION_ACCOUNT, width: 130 },
+  { id: 'added', kind: 'added', label: 'Added', section: SECTION_ACCOUNT, width: 120 }
+]
+
+const WIDTH: Record<string, number> = { local: 150, first: 130, last: 130, phone: 150, real_name: 170, display_name: 140, title: 160, pronouns: 110, tz: 170 }
+
+export const fieldColumnId = (field: FieldDef) => `f:${field.id}`
+
+/** Every column there could be. */
+export function allColumns(fields: readonly FieldDef[], view: Pick<ViewSettings, 'templateColumns' | 'tplColumns'>): Column[] {
+  const cols = [...BUILTIN]
+  for (const field of fields) {
+    // The HAM field (local name) sits with the account's own columns.
+    const section = field.group === GROUP_HAM ? SECTION_ACCOUNT : field.group
+    cols.push({ id: fieldColumnId(field), kind: 'field', label: field.name, section, width: WIDTH[field.id] ?? 160, field })
+  }
+  if (view.templateColumns) {
+    for (const t of view.tplColumns) cols.push({ id: `t:${t.id}`, kind: 'template', label: t.name || 'Template', section: SECTION_TEMPLATES, width: 180, template: t })
+  }
+  return cols
+}
+
+/** The view's columns that exist (a Slack field can go away), name first. */
+export function visibleColumns(ids: readonly string[], all: readonly Column[]): Column[] {
+  const byId = new Map(all.map((c) => [c.id, c]))
+  const out = ids.map((id) => byId.get(id)).filter((c): c is Column => !!c)
+  const name = byId.get('name')
+  return name ? [name, ...out.filter((c) => c.id !== 'name')] : []
+}
+
+/** Why a cell can't be edited, or null when it can. */
+export function readOnlyReason(a: Account, col: Column): string | null {
+  if (col.kind !== 'field' || !col.field) return col.kind === 'template' ? 'Template column' : 'Read-only'
+  if (!fieldEditable(col.field)) return 'Only a Slack admin can change this'
+  return skipReason(a, col.field)
+}
+
+export const isEditable = (a: Account, col: Column) => readOnlyReason(a, col) === null
+
+export interface CellContext {
+  groups: readonly AccountGroup[]
+  tags: readonly AccountTag[]
+  /** Rendered template columns: column id → account id → value. */
+  templates: Map<string, Map<string, string>>
+  /** Unapplied edits (see pendingKey). */
+  pending: ReadonlyMap<string, string>
+}
+
+export const pendingKey = (accountId: string, fieldId: string) => `${accountId}\u0000${fieldId}`
+export const splitPendingKey = (key: string) => {
+  const i = key.indexOf('\u0000')
+  return { accountId: key.slice(0, i), fieldId: key.slice(i + 1) }
+}
+
+/** What a cell shows as text (and what copying it gives). */
+export function cellText(a: Account, col: Column, ctx: CellContext): string {
+  switch (col.kind) {
+    case 'name':
+      return a.fresh ? a.email : bestName(a)
+    case 'email':
+      return a.email
+    case 'status':
+      return statusLabel(a)
+    case 'tags':
+      return ctx.tags
+        .filter((t) => a.tagIds.includes(t.id))
+        .map((t) => t.name)
+        .join(', ')
+    case 'group':
+      return ctx.groups.find((g) => g.id === a.groupId)?.name ?? ''
+    case 'expires':
+      return a.expiresAt ? formatDate(a.expiresAt) : ''
+    case 'added':
+      return formatDate(a.addedAt)
+    case 'template':
+      return ctx.templates.get(col.id)?.get(a.id) ?? ''
+    case 'field': {
+      const key = pendingKey(a.id, col.field!.id)
+      return ctx.pending.has(key) ? ctx.pending.get(key)! : fieldValue(a, col.field!)
+    }
+  }
+}
+
+export function statusLabel(a: Account): string {
+  switch (a.status) {
+    case 'signed-in':
+      return 'Signed in'
+    case 'signed-out':
+      return 'Signed out'
+    case 'needs2fa':
+      return '2FA needed'
+    case 'failed':
+    case 'stuck':
+      return 'Couldn’t sign in'
+    case 'queued':
+      return 'Queued'
+    default:
+      return 'Signing in'
+  }
+}
+
+/** Accounts that need you: signed out, or stuck signing in. */
+export const needsAttention = (a: Account) => a.status === 'signed-out' || a.status === 'failed' || a.status === 'stuck' || a.status === 'needs2fa'
