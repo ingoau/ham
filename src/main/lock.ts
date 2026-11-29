@@ -75,6 +75,8 @@ const validIdle = (minutes: unknown): minutes is number => (IDLE_MINUTES as read
 export class LockService {
   private locked: boolean
   private biometryAvailable = false
+  /** Password checks run one at a time, so a burst of guesses can't all start before the first is counted. */
+  private checks: Promise<unknown> = Promise.resolve()
 
   constructor(
     private readonly store: Store,
@@ -140,7 +142,13 @@ export class LockService {
   }
 
   /** Check the password, counting wrong ones. With `andUnlock`, a right one also unlocks. */
-  private async verify(password: string, andUnlock: boolean): Promise<LockResult> {
+  private verify(password: string, andUnlock: boolean): Promise<LockResult> {
+    const run = this.checks.then(() => this.verifyNow(password, andUnlock))
+    this.checks = run.catch(() => undefined)
+    return run
+  }
+
+  private async verifyNow(password: string, andUnlock: boolean): Promise<LockResult> {
     const saved = this.store.lock
     if (!saved) return { ok: false, message: 'There’s no app lock password.' }
     if (saved.retryAt > this.now()) return { ok: false, message: 'Too many tries. Wait, then try again.', retryAt: saved.retryAt }
@@ -157,6 +165,8 @@ export class LockService {
     const wait = retryDelay(failures)
     const retryAt = wait ? this.now() + wait : 0
     this.store.lock = { ...current, failures, retryAt }
+    // Written now, so quitting straight after a wrong try doesn't lose it.
+    this.store.flush()
     this.hooks.onChange()
     return { ok: false, message: wait ? 'Wrong password. Too many tries: wait, then try again.' : 'Wrong password.', retryAt: retryAt || null }
   }
@@ -178,6 +188,8 @@ export class LockService {
   async enable(password: string, idleMinutes: number): Promise<LockResult> {
     if (this.enabled) return { ok: false, message: 'The app lock is already on.' }
     if (password.length < MIN_LOCK_PASSWORD) return { ok: false, message: `Use at least ${MIN_LOCK_PASSWORD} characters.` }
+    // It wouldn't be saved, so HAM wouldn't be locked next time.
+    if (this.store.problem?.kind === 'read-only') return { ok: false, message: 'HAM can’t save its settings, so it can’t keep a password.' }
     const hashed = await hashPassword(password, this.options.kdf)
     if (this.enabled) return { ok: false, message: 'The app lock is already on.' }
     this.store.lock = { ...hashed, idleMinutes: validIdle(idleMinutes) ? idleMinutes : DEFAULT_IDLE_MINUTES, biometrics: false, failures: 0, retryAt: 0 }
@@ -231,8 +243,11 @@ export class LockService {
 
   /** Forgot the password: every account signs out and the inbox unlinks, then the lock is off. */
   async reset(): Promise<void> {
-    if (!this.enabled) return
+    const reset = this.store.lock
+    if (!reset) return
     await this.hooks.forget()
+    // Only the password that was forgotten: not one set while accounts signed out.
+    if (this.store.lock?.hash !== reset.hash) return
     this.store.lock = null
     this.locked = false
     this.hooks.onChange()

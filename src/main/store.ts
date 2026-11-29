@@ -52,7 +52,8 @@ export interface LockSettings {
 }
 
 /** The newest file format this build reads and writes. */
-export const STORE_VERSION = 3
+/** v4: the app lock. Older builds open it read-only rather than drop the lock. */
+export const STORE_VERSION = 4
 /** Changes come in bursts (a bulk tag, a queue tick): write once they settle. */
 const WRITE_DELAY = 250
 
@@ -64,7 +65,7 @@ export type StoreProblem =
   | { kind: 'read-only'; reason: 'newer' | 'unreadable' }
 
 interface StoreFile {
-  version: 3
+  version: 4
   accounts: StoredAccount[]
   groups: AccountGroup[]
   tags: AccountTag[]
@@ -85,7 +86,7 @@ interface StoreFile {
 
 const EMPTY_PENDING = null
 
-/** Bring an older store up to v3 (v2: pending accounts, v3: best-name first line) and fill in newer fields. */
+/** Bring an older store up to v4 (v2: pending accounts, v3: best-name first line, v4: app lock) and fill in newer fields. */
 function migrate(raw: Record<string, unknown>): StoreFile {
   const version = typeof raw.version === 'number' ? raw.version : 1
   const view = withDefaults((raw.view as Partial<ViewSettings>) ?? {})
@@ -93,7 +94,7 @@ function migrate(raw: Record<string, unknown>): StoreFile {
   if (version < 3 && view.line1 === 'hca') view.line1 = 'best'
   const accounts = (Array.isArray(raw.accounts) ? raw.accounts : []) as (Partial<StoredAccount> | null)[]
   return {
-    version: 3,
+    version: 4,
     // A row without these can't be shown or signed in: drop it rather than crash on it.
     accounts: accounts.filter(isUsable).map((a) => ({
       id: a.id!,

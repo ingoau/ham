@@ -14,6 +14,7 @@ import { LockService } from './lock'
 import { isSafeExternalUrl } from './lockdown'
 import { buildMenu } from './menu'
 import { cancelHiddenSlack, closeAllSlack, signInSlackHidden } from './slack'
+import { isBackgroundWindow } from './windows'
 import { cancelSlackTokenRuns } from './slack-tokens'
 import { Store } from './store'
 import { checkForUpdate } from './updates'
@@ -76,8 +77,8 @@ function closeAccountWindows() {
   closeAllSlack()
   cancelSlackTokenRuns()
   for (const w of BrowserWindow.getAllWindows()) {
-    // Hidden Slack sign-ins carry on: nobody can see them.
-    if (w !== mainWindow && !w.isDestroyed() && (w.isVisible() || w.isMinimized())) w.destroy()
+    // Hidden Slack sign-ins carry on: nobody can see them, and they're never shown.
+    if (w !== mainWindow && !w.isDestroyed() && !isBackgroundWindow(w)) w.destroy()
   }
 }
 
@@ -209,6 +210,8 @@ function createWindow() {
   win.on('closed', () => {
     mainWindow = null
     cancelSlackTokenRuns()
+    // Popped-out dashboards belong to this window's manager: don't leave them orphaned.
+    dashboard?.closeAll()
     dashboard = null
     // Queued sign-ins first, so none takes a slot the cancelled ones free up.
     accounts.cancelSlackSignIns()
@@ -282,9 +285,10 @@ function start() {
         send({ type: 'lock', status: lock.status() })
         broadcastState()
       },
+      // The inbox first, so no code fills in while accounts sign out.
       forget: async () => {
-        await accounts.signOutAll()
         await inbox.unlink()
+        await accounts.signOutAll()
       }
     })
     void lock.refreshBiometry()

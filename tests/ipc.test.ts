@@ -112,6 +112,16 @@ describe('registerIpc', () => {
     expect(call('getState')).toEqual({ ok: true })
   })
 
+  it('doesn’t hand over an answer that arrives after HAM locked', async () => {
+    const { call, accounts, lock } = setup()
+    let answer: (v: unknown) => void = () => {}
+    accounts.refresh.mockReturnValueOnce(new Promise((r) => (answer = r)))
+    const pending = call('accounts.refresh', 'a') as Promise<unknown>
+    lock.locked = true
+    answer({ ok: true, account: { email: 'a@example.com' } })
+    await expect(pending).rejects.toThrow('HAM is locked')
+  })
+
   it('cleans the lock’s arguments', () => {
     const { call, lock } = setup()
     call('lock.unlock', { toString: () => 'x' })

@@ -97,6 +97,23 @@ describe('the app lock', () => {
     expect(store.lock).toMatchObject({ failures: 0, retryAt: 0 })
   })
 
+  it('checks one guess at a time, so a burst can’t get past the limit', async () => {
+    const { lock, store } = setup()
+    await lock.enable('right', 15)
+    lock.lock()
+    const results = await Promise.all(Array.from({ length: 8 }, () => lock.unlock('wrong')))
+    expect(store.lock!.failures).toBe(FREE_TRIES)
+    expect(results.filter((r) => !r.ok && r.message.startsWith('Too many tries'))).toHaveLength(8 - FREE_TRIES)
+  })
+
+  it('won’t take a password it can’t save', async () => {
+    const file = tempFile()
+    writeFileSync(file, JSON.stringify({ version: 99, accounts: [] }))
+    const { lock } = setup({ file })
+    expect(await lock.enable('abcd', 15)).toMatchObject({ ok: false })
+    expect(lock.status().enabled).toBe(false)
+  })
+
   it('locks once the computer has been idle for the chosen time, unless that’s never', async () => {
     const { lock } = setup()
     await lock.enable('abcd', 5)
@@ -138,6 +155,19 @@ describe('the app lock', () => {
     await lock.reset()
     expect(hooks.forget).toHaveBeenCalledTimes(1)
     expect(lock.status()).toMatchObject({ enabled: false, locked: false })
+  })
+
+  it('keeps a password set while accounts were signing out', async () => {
+    const { lock, hooks } = setup()
+    await lock.enable('abcd', 15)
+    lock.lock()
+    hooks.forget.mockImplementationOnce(async () => {
+      await lock.unlock('abcd')
+      await lock.disable('abcd')
+      await lock.enable('newer', 15)
+    })
+    await lock.reset()
+    expect(lock.status()).toMatchObject({ enabled: true })
   })
 
   it('stays locked if signing out fails', async () => {

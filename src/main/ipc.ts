@@ -119,10 +119,13 @@ export function registerIpc(ctx: IpcContext) {
       const partition = accounts.partitionOf(id)
       const backend = accounts.backendFor(id)
       if (!account || !partition || !backend || account.status !== 'signed-in') return
+      const hasSession = await backend.hasSlackSession()
+      // HAM may have locked meanwhile.
+      if (lock.isLocked()) return
       launchSlack({
         partition,
         email: account.email,
-        hasSession: await backend.hasSlackSession(),
+        hasSession,
         mock,
         onSignedIn: () => {
           if (mock) MockBackend.markSlackSession(partition)
@@ -162,7 +165,8 @@ export function registerIpc(ctx: IpcContext) {
       const win = ctx.mainWindow()
       const options = { defaultPath: join(app.getPath('documents'), exportFileName()), filters: jsonFilter }
       const picked = await (win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options))
-      if (picked.canceled || !picked.filePath) return { status: 'canceled' }
+      // A dialog left open when HAM locked saves nothing.
+      if (picked.canceled || !picked.filePath || lock.isLocked()) return { status: 'canceled' }
       try {
         await writeFile(picked.filePath, `${JSON.stringify(file, null, 2)}\n`)
         return { status: 'saved', count: file.accounts.length }
@@ -175,7 +179,7 @@ export function registerIpc(ctx: IpcContext) {
       const options = { properties: ['openFile' as const], filters: jsonFilter }
       const picked = await (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options))
       const path = picked.filePaths[0]
-      if (picked.canceled || !path) return { status: 'canceled' }
+      if (picked.canceled || !path || lock.isLocked()) return { status: 'canceled' }
       const read = await readImportFile(path)
       if (!read.ok) return { status: 'error', message: read.message }
       const parsed = parseExport(read.text)
@@ -327,7 +331,16 @@ export function registerIpc(ctx: IpcContext) {
     if (!win || event.sender !== win.webContents) throw new Error('Unauthorized caller')
     const handler = handlerFor<Handler>(handlers, method)
     if (!handler) throw new Error(`Unknown method ${String(method)}`)
-    if (lock.isLocked() && !WHILE_LOCKED.has(method as InvokeMethod)) throw new Error('HAM is locked')
-    return (handler as (...a: unknown[]) => unknown)(...args)
+    const gated = !WHILE_LOCKED.has(method as InvokeMethod)
+    if (gated && lock.isLocked()) throw new Error('HAM is locked')
+    const result = (handler as (...a: unknown[]) => unknown)(...args)
+    // An answer that arrives after HAM locked (Slack tokens, a profile) isn't handed over.
+    if (gated && result instanceof Promise) {
+      return result.then((value) => {
+        if (lock.isLocked()) throw new Error('HAM is locked')
+        return value
+      })
+    }
+    return result
   })
 }

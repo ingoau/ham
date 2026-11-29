@@ -11,6 +11,7 @@ import { BrowserWindow, nativeTheme, shell, type WebContents } from 'electron'
 import { AUTH_ORIGIN } from './auth/flow'
 import { isSafeExternalUrl } from './lockdown'
 import { installPermissions, slackContents } from './permissions'
+import { markBackground } from './windows'
 
 export const SLACK_CLIENT_URL = 'https://app.slack.com/client'
 
@@ -178,7 +179,7 @@ export function signInSlackHidden(partition: string, timeoutMs = HIDDEN_SIGN_IN_
   if (running) return running.promise
   let cancel = () => {}
   const promise = new Promise<HiddenSlackResult>((resolve) => {
-    const win = new BrowserWindow({
+    const win = markBackground(new BrowserWindow({
       show: false,
       width: 1240,
       height: 840,
@@ -191,7 +192,7 @@ export function signInSlackHidden(partition: string, timeoutMs = HIDDEN_SIGN_IN_
         // A hidden window's timers are throttled, which would stall Slack's redirects.
         backgroundThrottling: false
       }
-    })
+    }))
     const wc = win.webContents
     const ses = wc.session
     let done = false
