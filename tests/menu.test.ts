@@ -47,7 +47,7 @@ describe('routeMenuCommand', () => {
 describe('File menu', () => {
   it('exports and imports the account list', () => {
     const send = vi.fn()
-    buildMenu(send, () => null)
+    buildMenu(send, () => null, () => {})
     const file = built.template.find((m) => m.label === 'File')!.submenu!
     const item = (label: string) => file.find((i) => i.label === label)!
     item('Export Accounts…').click!(undefined, undefined, { triggeredByAccelerator: false })
@@ -58,7 +58,7 @@ describe('File menu', () => {
   it('brings HAM forward to export or import from another window', () => {
     const send = vi.fn()
     const main = { isDestroyed: () => false, isMinimized: () => true, restore: vi.fn(), focus: vi.fn(), contentView: { children: [] }, webContents: {} }
-    buildMenu(send, () => main as never)
+    buildMenu(send, () => main as never, () => {})
     const file = built.template.find((m) => m.label === 'File')!.submenu!
     const slackWindow = {}
     file.find((i) => i.label === 'Import Accounts…')!.click!(undefined, slackWindow, { triggeredByAccelerator: false })

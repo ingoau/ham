@@ -68,6 +68,18 @@ const api: HamApi = {
     reload: () => call('dashboard.reload'),
     popOut: (accountId) => call('dashboard.popOut', accountId)
   },
+  lock: {
+    status: () => call('lock.status'),
+    unlock: (password) => call('lock.unlock', password),
+    unlockBiometric: () => call('lock.unlockBiometric'),
+    reset: () => call('lock.reset'),
+    lock: () => call('lock.lock'),
+    enable: (password, idleMinutes) => call('lock.enable', password, idleMinutes),
+    changePassword: (current, next) => call('lock.changePassword', current, next),
+    disable: (current) => call('lock.disable', current),
+    setIdle: (minutes) => call('lock.setIdle', minutes),
+    setBiometrics: (on) => call('lock.setBiometrics', on)
+  },
   openExternal: (url) => call('openExternal', url),
   dismissUpdate: () => call('dismissUpdate'),
   onEvent: (listener) => {

@@ -714,3 +714,16 @@ textarea {
 .virtual-items { position: relative; width: 100%; }
 .virtual-item { position: absolute; top: 0; left: 0; width: 100%; }
 .cmdk-more { padding: 6px 10px 8px; font-size: 12px; color: var(--faint); }
+
+/* The app lock */
+.lock-screen { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--sidebar); }
+.lock-drag { position: absolute; inset: 0 0 auto 0; height: 52px; -webkit-app-region: drag; }
+.lock-panel { width: min(360px, 100%); display: flex; flex-direction: column; gap: 14px; padding: 28px; border: 1px solid var(--border); border-radius: 16px; background: var(--bg); }
+.lock-panel h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+.lock-panel .lead { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.lock-panel > .btn { justify-content: center; gap: 8px; }
+.lock-panel .btn-link { align-self: center; }
+.lock-icon { color: var(--accent); }
+.lock-form { display: flex; flex-direction: column; gap: 12px; }
+.lock-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lock-actions { display: flex; flex-wrap: wrap; gap: 8px; }

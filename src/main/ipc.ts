@@ -14,7 +14,8 @@ import { MockBackend, mockSlackTokens } from './auth/mock'
 import type { DashboardManager } from './dashboard'
 import type { InboxService } from './inbox'
 import { checkAccounts } from './inbox-match'
-import { bool, bounds, handlerFor, str, strArr } from './ipc-input'
+import { bool, bounds, handlerFor, num, str, strArr } from './ipc-input'
+import type { LockService } from './lock'
 import { isSafeExternalUrl } from './lockdown'
 import { closeSlack, launchSlack } from './slack'
 import { TokensFailed, TokensSignedOut, fetchSlackTokens } from './slack-tokens'
@@ -26,6 +27,7 @@ export interface IpcContext {
   store: Store
   accounts: AccountService
   inbox: InboxService
+  lock: LockService
   mainWindow(): BrowserWindow | null
   dashboard(): DashboardManager | null
   state(): AppState
@@ -37,6 +39,12 @@ export interface IpcContext {
 }
 
 type Handler = (...args: never[]) => unknown
+
+/**
+ * All the window may call while HAM is locked: the lock's own calls, and
+ * hiding the dashboard (the app's views do that as the lock screen replaces them).
+ */
+export const WHILE_LOCKED = new Set<InvokeMethod>(['lock.status', 'lock.unlock', 'lock.unlockBiometric', 'lock.reset', 'dashboard.hide'])
 
 /**
  * A picked import file's text. Only regular files: a FIFO or device could block a read
@@ -76,7 +84,7 @@ function cleanSlackChanges(changes: unknown): SlackProfile {
 }
 
 export function registerIpc(ctx: IpcContext) {
-  const { accounts, store, inbox, mock } = ctx
+  const { accounts, store, inbox, lock, mock } = ctx
   const tokenRuns = new Map<string, Promise<SlackTokensResult>>()
   /** The last checked import file, until it's confirmed. */
   let pendingImport: { token: string; plan: ImportPlan } | null = null
@@ -276,6 +284,16 @@ export function registerIpc(ctx: IpcContext) {
     openExternal: async (url: unknown) => {
       if (typeof url === 'string' && isSafeExternalUrl(url)) await shell.openExternal(url)
     },
+    'lock.status': () => lock.status(),
+    'lock.unlock': (password: unknown) => lock.unlock(str(password)),
+    'lock.unlockBiometric': () => lock.unlockWithBiometrics(),
+    'lock.reset': () => lock.reset(),
+    'lock.lock': () => void lock.lock(),
+    'lock.enable': (password: unknown, idleMinutes: unknown) => lock.enable(str(password), num(idleMinutes) ?? -1),
+    'lock.changePassword': (current: unknown, next: unknown) => lock.changePassword(str(current), str(next)),
+    'lock.disable': (current: unknown) => lock.disable(str(current)),
+    'lock.setIdle': (minutes: unknown) => lock.setIdle(num(minutes)),
+    'lock.setBiometrics': (on: unknown) => lock.setBiometrics(bool(on)),
     dismissUpdate: () => {
       const update = ctx.update()
       if (update) store.dismissedUpdate = update.version
@@ -309,6 +327,7 @@ export function registerIpc(ctx: IpcContext) {
     if (!win || event.sender !== win.webContents) throw new Error('Unauthorized caller')
     const handler = handlerFor<Handler>(handlers, method)
     if (!handler) throw new Error(`Unknown method ${String(method)}`)
+    if (lock.isLocked() && !WHILE_LOCKED.has(method as InvokeMethod)) throw new Error('HAM is locked')
     return (handler as (...a: unknown[]) => unknown)(...args)
   })
 }

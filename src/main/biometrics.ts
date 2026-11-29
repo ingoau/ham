@@ -1,0 +1,68 @@
+// The system's own unlock for the app lock: Touch ID on macOS (built in to
+// Electron) and Windows Hello on Windows (a small Rust add-on, native/hello).
+// Either only answers "is it the person?"; the password stays the real unlock.
+import { join } from 'node:path'
+import { app, systemPreferences, type BrowserWindow } from 'electron'
+import type { Biometrics, BiometryReason } from './lock'
+
+/** The Windows Hello add-on's exports (native/hello/src/lib.rs). */
+interface HelloAddon {
+  available(): Promise<boolean>
+  /** "verified", "canceled", or why it couldn't check. */
+  verify(hwnd: Buffer, message: string): Promise<string>
+}
+
+/** Where the add-on for this build's architecture is: next to the app once packaged, in native/hello/dist in development. */
+export function helloAddonPath(packaged = app.isPackaged, arch = process.arch): string {
+  const file = `hello-win32-${arch}.node`
+  return packaged ? join(process.resourcesPath, 'hello', file) : join(app.getAppPath(), 'native', 'hello', 'dist', file)
+}
+
+function loadHello(): HelloAddon | null {
+  try {
+    const mod = { exports: {} as HelloAddon }
+    process.dlopen(mod, helloAddonPath())
+    return typeof mod.exports.available === 'function' && typeof mod.exports.verify === 'function' ? mod.exports : null
+  } catch (err) {
+    console.warn('Windows Hello add-on not loaded:', (err as Error).message)
+    return null
+  }
+}
+
+function touchId(): Biometrics {
+  return {
+    kind: 'touch-id',
+    available: async () => systemPreferences.canPromptTouchID(),
+    // macOS words it as "HAM is trying to <reason>."
+    verify: (reason) =>
+      systemPreferences.promptTouchID(reason === 'unlock' ? 'unlock' : 'turn on Touch ID for HAM').then(
+        () => true,
+        () => false
+      )
+  }
+}
+
+const HELLO_MESSAGES: Record<BiometryReason, string> = { unlock: 'Unlock HAM', 'turn-on': 'Turn on Windows Hello for HAM' }
+
+function windowsHello(window: () => BrowserWindow | null): Biometrics | null {
+  const hello = loadHello()
+  if (!hello) return null
+  return {
+    kind: 'windows-hello',
+    available: () => hello.available(),
+    // The prompt belongs to HAM's window, so it opens in front of it.
+    verify: async (reason) => {
+      const win = window()
+      if (!win || win.isDestroyed()) return false
+      const result = await hello.verify(win.getNativeWindowHandle(), HELLO_MESSAGES[reason])
+      return result === 'verified'
+    }
+  }
+}
+
+/** This platform's system unlock, or null where HAM has none (Linux, or Windows without the add-on). */
+export function systemBiometrics(window: () => BrowserWindow | null): Biometrics | null {
+  if (process.platform === 'darwin') return touchId()
+  if (process.platform === 'win32') return windowsHello(window)
+  return null
+}

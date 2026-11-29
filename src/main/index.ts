@@ -1,17 +1,19 @@
-import { app, BrowserWindow, dialog, nativeTheme, net, protocol, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme, net, powerMonitor, protocol, screen, shell } from 'electron'
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { IPC } from '@shared/ipc'
 import type { AppState, HamEvent, MenuCommand, Theme, UpdateInfo } from '@shared/types'
 import { AccountService } from './accounts'
 import { AuthClient } from './auth/client'
+import { systemBiometrics } from './biometrics'
 import { MockBackend, seedMockData } from './auth/mock'
 import { DashboardManager } from './dashboard'
 import { InboxService } from './inbox'
 import { registerIpc } from './ipc'
+import { LockService } from './lock'
 import { isSafeExternalUrl } from './lockdown'
 import { buildMenu } from './menu'
-import { cancelHiddenSlack, signInSlackHidden } from './slack'
+import { cancelHiddenSlack, closeAllSlack, signInSlackHidden } from './slack'
 import { cancelSlackTokenRuns } from './slack-tokens'
 import { Store } from './store'
 import { checkForUpdate } from './updates'
@@ -58,12 +60,29 @@ let mainWindow: BrowserWindow | null = null
 let store: Store
 let accounts: AccountService
 let inbox: InboxService
+let lock: LockService
 let dashboard: DashboardManager | null = null
 let update: UpdateInfo | null = null
 
 function send(event: HamEvent) {
+  // While locked, the window learns nothing about the accounts.
+  if (lock?.isLocked() && event.type !== 'lock') return
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.event, event)
 }
+
+/** HAM just locked: close everything that shows an account, leaving only the main window (which shows the lock screen). */
+function closeAccountWindows() {
+  dashboard?.closeAll()
+  closeAllSlack()
+  cancelSlackTokenRuns()
+  for (const w of BrowserWindow.getAllWindows()) {
+    // Hidden Slack sign-ins carry on: nobody can see them.
+    if (w !== mainWindow && !w.isDestroyed() && (w.isVisible() || w.isMinimized())) w.destroy()
+  }
+}
+
+/** How often to check for no input, to lock after the chosen time. */
+const IDLE_CHECK_MS = 15_000
 
 function state(): AppState {
   return {
@@ -76,7 +95,8 @@ function state(): AppState {
     theme: store.theme,
     view: store.view,
     inbox: inbox.status(),
-    autoSlack: store.autoSlack
+    autoSlack: store.autoSlack,
+    lock: lock.status()
   }
 }
 
@@ -156,7 +176,10 @@ function createWindow() {
   dashboard = new DashboardManager(win, (id) => accounts.partitionOf(id), send, MOCK)
 
   win.once('ready-to-show', () => win.show())
-  win.on('focus', () => void accounts.refreshAll())
+  win.on('focus', () => {
+    void accounts.refreshAll()
+    void lock.refreshBiometry()
+  })
 
   const saveBounds = () => {
     if (win.isDestroyed() || win.isMinimized()) return
@@ -253,11 +276,28 @@ function start() {
     )
     accounts.markExpired()
 
+    lock = new LockService(store, systemBiometrics(() => mainWindow), {
+      onLock: closeAccountWindows,
+      onChange: () => {
+        send({ type: 'lock', status: lock.status() })
+        broadcastState()
+      },
+      forget: async () => {
+        await accounts.signOutAll()
+        await inbox.unlink()
+      }
+    })
+    void lock.refreshBiometry()
+    powerMonitor.on('lock-screen', () => lock.lock())
+    powerMonitor.on('suspend', () => lock.lock())
+    setInterval(() => lock.idleCheck(powerMonitor.getSystemIdleTime()), IDLE_CHECK_MS).unref()
+
     registerIpc({
       mock: MOCK,
       store,
       accounts,
       inbox,
+      lock,
       mainWindow: () => mainWindow,
       dashboard: () => dashboard,
       state,
@@ -267,7 +307,15 @@ function start() {
       update: () => update,
       setUpdate: (u) => (update = u)
     })
-    buildMenu((command: MenuCommand) => send({ type: 'menu', command }), () => mainWindow)
+    buildMenu(
+      (command: MenuCommand) => send({ type: 'menu', command }),
+      () => mainWindow,
+      () => {
+        // With no password yet, Lock HAM opens Settings to set one.
+        if (!lock.enabled) send({ type: 'menu', command: { type: 'open-settings' } })
+        else lock.lock()
+      }
+    )
     createWindow()
     const first = mainWindow
     first?.once('ready-to-show', () => reportStoreProblem(first))

@@ -1,7 +1,8 @@
 // Persists accounts, settings and window state as JSON in the app's data
 // folder. Session cookies never live here: Chromium keeps those (encrypted) in
 // each account's partition. The only secret is the linked inbox's app
-// password, which is encrypted with safeStorage before it's written.
+// password, which is encrypted with safeStorage before it's written. The app
+// lock's password is only kept as a salted scrypt hash.
 import { app } from 'electron'
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -33,6 +34,23 @@ export interface InboxSettings {
   folders: string[]
 }
 
+/** The app lock (see lock.ts). Null when it's off. */
+export interface LockSettings {
+  /** scrypt hash and salt of the password, base64, with the cost it was made with. */
+  hash: string
+  salt: string
+  N: number
+  r: number
+  p: number
+  /** Lock after this many minutes without input; 0 never does. */
+  idleMinutes: number
+  /** Unlock with Touch ID or Windows Hello as well as the password. */
+  biometrics: boolean
+  /** Wrong passwords in a row, and when the next try is allowed (ms since epoch). */
+  failures: number
+  retryAt: number
+}
+
 /** The newest file format this build reads and writes. */
 export const STORE_VERSION = 3
 /** Changes come in bursts (a bulk tag, a queue tick): write once they settle. */
@@ -59,6 +77,7 @@ interface StoreFile {
   inbox: InboxSettings | null
   /** Sign accounts on Slack in to Slack automatically. */
   autoSlack: boolean
+  lock: LockSettings | null
   /** Timestamps of recent POST /login and code checks, for the rate limits. */
   loginLog: number[]
   checkLog: number[]
@@ -109,8 +128,31 @@ function migrate(raw: Record<string, unknown>): StoreFile {
     view: migrateView(view),
     inbox: (raw.inbox as InboxSettings | null) ?? null,
     autoSlack: raw.autoSlack === true,
+    lock: lockFrom(raw.lock),
     loginLog: (raw.loginLog as number[]) ?? [],
     checkLog: (raw.checkLog as number[]) ?? []
+  }
+}
+
+const count = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : fallback)
+
+/** A saved lock, or null if there's none (or it's unusable: then there's no password to check). */
+function lockFrom(raw: unknown): LockSettings | null {
+  if (!raw || typeof raw !== 'object') return null
+  const l = raw as Partial<LockSettings>
+  if (typeof l.hash !== 'string' || typeof l.salt !== 'string' || !l.hash || !l.salt) return null
+  const [N, r, p] = [count(l.N, 0), count(l.r, 0), count(l.p, 0)]
+  if (!N || !r || !p) return null
+  return {
+    hash: l.hash,
+    salt: l.salt,
+    N,
+    r,
+    p,
+    idleMinutes: count(l.idleMinutes, 15),
+    biometrics: l.biometrics === true,
+    failures: count(l.failures, 0),
+    retryAt: count(l.retryAt, 0)
   }
 }
 
@@ -398,6 +440,14 @@ export class Store {
   }
   set autoSlack(on: boolean) {
     this.data.autoSlack = on
+    this.save()
+  }
+
+  get lock(): LockSettings | null {
+    return this.data.lock
+  }
+  set lock(lock: LockSettings | null) {
+    this.data.lock = lock
     this.save()
   }
 

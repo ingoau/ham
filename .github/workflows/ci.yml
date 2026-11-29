@@ -36,9 +36,34 @@ jobs:
       - name: UI smoke test (demo mode)
         run: xvfb-run --auto-servernum node scripts/smoke.mjs
 
+  hello:
+    name: Windows Hello add-on
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            native/hello/target
+          key: hello-${{ hashFiles('native/hello/Cargo.lock') }}
+      - name: Lint
+        working-directory: native/hello
+        run: |
+          rustup component add clippy rustfmt
+          cargo fmt --check
+          cargo clippy --locked -- -D warnings
+      - name: Build (x64 and arm64)
+        run: node scripts/build-native.mjs
+      - name: Load it and call it
+        run: node scripts/check-hello.mjs
+
   package:
     name: Package (${{ matrix.os }})
-    needs: check
+    needs: [check, hello]
     if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
@@ -54,6 +79,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - name: Build the Windows Hello add-on
+        if: runner.os == 'Windows'
+        run: pnpm native
       - run: pnpm exec electron-builder --publish never
       - uses: actions/upload-artifact@v4
         with:

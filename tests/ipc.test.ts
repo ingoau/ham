@@ -72,12 +72,14 @@ describe('registerIpc', () => {
     const accounts = new Proxy({} as Record<string, ReturnType<typeof vi.fn>>, {
       get: (target, key: string) => (target[key] ??= vi.fn())
     })
-    const dashboard = { show: vi.fn(), setBounds: vi.fn() }
+    const dashboard = { show: vi.fn(), setBounds: vi.fn(), hide: vi.fn() }
+    const lock = { locked: false, isLocked: () => lock.locked, status: vi.fn(() => ({ locked: lock.locked })), unlock: vi.fn(async () => ({ ok: true })), enable: vi.fn(), setIdle: vi.fn() }
     const ctx = {
       mock: true,
       store: {},
       accounts,
       inbox: {},
+      lock,
       mainWindow: () => ({ webContents: wc }),
       dashboard: () => dashboard,
       state: () => ({ ok: true }),
@@ -90,8 +92,35 @@ describe('registerIpc', () => {
     registerIpc(ctx)
     const handle = electron.handlers.get(IPC.invoke)!
     const call = (method: unknown, ...args: unknown[]) => handle({ sender: wc }, method, ...args)
-    return { call, handle, accounts, dashboard }
+    return { call, handle, accounts, dashboard, lock }
   }
+
+  it('answers only the lock’s own calls while HAM is locked', async () => {
+    const { call, accounts, dashboard, lock } = setup()
+    lock.locked = true
+    for (const m of ['getState', 'accounts.add', 'accounts.slackTokens', 'dashboard.show', 'copyText', 'lock.disable', 'lock.enable', 'settings.setTheme']) {
+      expect(() => call(m, 'x')).toThrow('HAM is locked')
+    }
+    expect(accounts.add).not.toHaveBeenCalled()
+    expect(call('lock.status')).toEqual({ locked: true })
+    await call('lock.unlock', 'pw')
+    expect(lock.unlock).toHaveBeenCalledWith('pw')
+    // The app's views hide the dashboard as the lock screen replaces them.
+    call('dashboard.hide')
+    expect(dashboard.hide).toHaveBeenCalled()
+    lock.locked = false
+    expect(call('getState')).toEqual({ ok: true })
+  })
+
+  it('cleans the lock’s arguments', () => {
+    const { call, lock } = setup()
+    call('lock.unlock', { toString: () => 'x' })
+    expect(lock.unlock).toHaveBeenCalledWith('')
+    call('lock.enable', 'secret', '5')
+    expect(lock.enable).toHaveBeenCalledWith('secret', -1)
+    call('lock.setIdle', 5)
+    expect(lock.setIdle).toHaveBeenCalledWith(5)
+  })
 
   it('only answers the main window', () => {
     const { handle } = setup()
@@ -155,6 +184,7 @@ describe('importing a file', () => {
       store: { groups: [], tags: [], view: DEFAULT_VIEW, pruneFilter: (v: unknown) => v },
       accounts,
       inbox: {},
+      lock: { isLocked: () => false },
       mainWindow: () => ({ webContents: wc }),
       dashboard: () => null,
       state: () => ({}),

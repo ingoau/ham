@@ -3,12 +3,15 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/outfit'
 import { App } from './App'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { LockGate } from './components/LockScreen'
 import './styles.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <App />
+      <LockGate>
+        <App />
+      </LockGate>
     </ErrorBoundary>
   </StrictMode>
 )

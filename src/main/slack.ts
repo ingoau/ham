@@ -237,6 +237,12 @@ export function cancelHiddenSlack() {
   for (const h of [...hidden.values()]) h.cancel()
 }
 
+/** Close every Slack window (HAM is locking). Hidden sign-ins carry on: nobody can see them. */
+export function closeAllSlack() {
+  for (const win of [...open.values()]) if (!win.isDestroyed()) win.destroy()
+  open.clear()
+}
+
 /** Close the partition's Slack window and stop any hidden sign-in (before signing out of Slack). */
 export function closeSlack(partition: string) {
   const win = open.get(partition)

@@ -7,3 +7,6 @@ dist/
 .env.*
 # local screenshot runs and scratch files
 .screenshots-tmp/
+# the Windows Hello add-on's build output (scripts/build-native.mjs)
+native/hello/target/
+native/hello/dist/

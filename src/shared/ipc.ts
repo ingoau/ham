@@ -9,6 +9,8 @@ import type {
   ImapLinkInput,
   ImportPreview,
   ImportResult,
+  LockResult,
+  LockStatus,
   ProfileInput,
   RefreshResult,
   SaveResult,
@@ -114,6 +116,22 @@ export interface HamApi {
     popOut(accountId: string): Promise<void>
   }
 
+  /** The app lock. While HAM is locked, only status, unlock, unlockBiometric and reset answer. */
+  lock: {
+    status(): Promise<LockStatus>
+    unlock(password: string): Promise<LockResult>
+    /** Ask for Touch ID or Windows Hello. A cancel comes back with an empty message. */
+    unlockBiometric(): Promise<LockResult>
+    /** Forgot the password: sign every account out, unlink the inbox and turn the lock off. */
+    reset(): Promise<void>
+    lock(): Promise<void>
+    enable(password: string, idleMinutes: number): Promise<LockResult>
+    changePassword(current: string, next: string): Promise<LockResult>
+    disable(current: string): Promise<LockResult>
+    setIdle(minutes: number): Promise<void>
+    setBiometrics(on: boolean): Promise<LockResult>
+  }
+
   openExternal(url: string): Promise<void>
   dismissUpdate(): Promise<void>
 
@@ -174,5 +192,15 @@ export type InvokeMethod =
   | 'dashboard.home'
   | 'dashboard.reload'
   | 'dashboard.popOut'
+  | 'lock.status'
+  | 'lock.unlock'
+  | 'lock.unlockBiometric'
+  | 'lock.reset'
+  | 'lock.lock'
+  | 'lock.enable'
+  | 'lock.changePassword'
+  | 'lock.disable'
+  | 'lock.setIdle'
+  | 'lock.setBiometrics'
   | 'openExternal'
   | 'dismissUpdate'
