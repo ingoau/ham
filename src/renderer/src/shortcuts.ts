@@ -22,19 +22,19 @@ export const SHORTCUTS: ShortcutGroup[] = [
   {
     name: 'General',
     shortcuts: [
-      s('palette', 'Search accounts and actions', ['mod', 'K']),
+      s('palette', 'Search accounts and actions', ['mod', 'K'], ['mod', 'F']),
       s('add', 'Add accounts', ['mod', 'N']),
       s('filter', 'Filter accounts', ['mod', 'shift', 'L']),
       s('settings', 'Settings', ['mod', ',']),
       s('shortcuts', 'Keyboard shortcuts', ['mod', '/']),
-      s('lock', 'Lock HAM', ['mod', 'L'])
+      s('lock', 'Lock HAM (with an app lock password)', ['mod', 'L'])
     ]
   },
   {
     name: 'Grid',
     shortcuts: [
-      s('move', 'Move between cells', ['←'], ['↑'], ['→'], ['↓']),
-      s('extend', 'Extend the selection', ['shift', '↑'], ['shift', '↓']),
+      s('move', 'Move between cells', ['←'], ['↑'], ['→'], ['↓'], ['Tab'], ['shift', 'Tab']),
+      s('extend', 'Extend the selection', ['shift', '←'], ['shift', '↑'], ['shift', '→'], ['shift', '↓']),
       s('edit', 'Edit a cell', ['↵'], ['F2']),
       s('cancel', 'Cancel editing', ['Esc']),
       s('copy', 'Copy cells', ['mod', 'C']),
@@ -51,6 +51,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
     name: 'Accounts',
     shortcuts: [
       s('panel', 'Show or hide the account panel', ['mod', 'I'], ['Space']),
+      s('pick', 'Select or deselect the row', ['shift', 'Space']),
       s('select-all', 'Select all accounts', ['mod', 'A']),
       s('deselect', 'Deselect all', ['mod', 'shift', 'A']),
       s('open-n', 'Open account 1 to 9', ['mod', '1–9']),

@@ -51,10 +51,15 @@ export function ColumnsMenu({ view, all, onView, onAddTemplate, onEditTemplate, 
     return [...sections]
   }, [all, shownIds, q])
 
+  // Changes go to the view's own list, which keeps columns that can't show right now
+  // (template columns while they're off, Slack fields not read yet).
   const setColumns = (columns: string[]) => onView({ ...view, columns })
+  const hide = (id: string) => setColumns(view.columns.filter((c) => c !== id))
+  const show = (id: string) => setColumns([...view.columns.filter((c) => c !== id), id])
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id || over.id === 'name') return
-    setColumns(arrayMove(shownIds, shownIds.indexOf(String(active.id)), shownIds.indexOf(String(over.id))))
+    const all = view.columns
+    setColumns(arrayMove(all, all.indexOf(String(active.id)), all.indexOf(String(over.id))))
   }
 
   return (
@@ -73,7 +78,7 @@ export function ColumnsMenu({ view, all, onView, onAddTemplate, onEditTemplate, 
                 <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVerticalAxis]} onDragEnd={onDragEnd}>
                   <SortableContext items={shownIds} strategy={verticalListSortingStrategy}>
                     {shown.map((c) => (
-                      <ShownRow key={c.id} col={c} onHide={() => setColumns(shownIds.filter((id) => id !== c.id))} />
+                      <ShownRow key={c.id} col={c} onHide={() => hide(c.id)} />
                     ))}
                   </SortableContext>
                 </DndContext>
@@ -86,7 +91,7 @@ export function ColumnsMenu({ view, all, onView, onAddTemplate, onEditTemplate, 
                   <div key={c.id} className="col-row">
                     <span className="col-grip off" aria-hidden />
                     <label className="col-check">
-                      <input type="checkbox" checked={false} onChange={() => setColumns([...shownIds, c.id])} />
+                      <input type="checkbox" checked={false} onChange={() => show(c.id)} />
                       <span>{c.label}</span>
                     </label>
                     {section === SECTION_TEMPLATES && (

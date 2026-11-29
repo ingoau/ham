@@ -190,11 +190,33 @@ function readRaw(file: string): ReadResult {
 }
 
 function migrateView(view: ViewSettings): ViewSettings {
-  return {
+  const v = {
     ...view,
     groupTpl: migrateTemplate(view.groupTpl),
     line1Tpl: migrateTemplate(view.line1Tpl),
     line2Tpl: migrateTemplate(view.line2Tpl)
+  }
+  return linesToColumns(v)
+}
+
+/**
+ * The list's template lines became the grid's template columns: carry a template
+ * first or second line over as a template column (once), so it isn't lost.
+ */
+export function linesToColumns(view: ViewSettings): ViewSettings {
+  const lines: { id: string; name: string; tpl: string; on: boolean }[] = [
+    { id: 'line1', name: 'First line', tpl: view.line1Tpl, on: view.line1 === 'tpl' },
+    { id: 'line2', name: 'Second line', tpl: view.line2Tpl, on: view.line2 === 'tpl' }
+  ]
+  const add = lines.filter((l) => l.on && !view.tplColumns.some((c) => c.id === l.id))
+  if (!add.length) return view.line1 === 'tpl' ? { ...view, line1: 'best' } : view
+  return {
+    ...view,
+    line1: view.line1 === 'tpl' ? 'best' : view.line1,
+    line2: view.line2 === 'tpl' ? 'email' : view.line2,
+    templateColumns: true,
+    tplColumns: [...view.tplColumns, ...add.map(({ id, name, tpl }) => ({ id, name, tpl }))],
+    columns: [...view.columns, ...add.map((l) => `t:${l.id}`).filter((c) => !view.columns.includes(c))]
   }
 }
 
@@ -427,8 +449,11 @@ export class Store {
   pruneFilter(view: ViewSettings): ViewSettings {
     const ids = new Set(this.data.tags.map((t) => t.id))
     const keep = (t: string) => (t === NO_TAGS ? ids.size > 0 : ids.has(t))
-    const f = view.filter
-    return f.tags.every(keep) ? view : { ...view, filter: { ...f, tags: f.tags.filter(keep) } }
+    const prune = <T extends { filter: ViewSettings['filter'] }>(v: T): T => (v.filter.tags.every(keep) ? v : { ...v, filter: { ...v.filter, tags: v.filter.tags.filter(keep) } })
+    // Saved views too: otherwise switching to one would always look edited.
+    const savedViews = view.savedViews.some((s) => !s.filter.tags.every(keep)) ? view.savedViews.map(prune) : view.savedViews
+    const pruned = prune(view)
+    return pruned === view && savedViews === view.savedViews ? view : { ...pruned, savedViews }
   }
 
   remove(id: string) {

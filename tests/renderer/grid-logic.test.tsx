@@ -156,6 +156,14 @@ describe('pending edits', () => {
     expect(result.current.pending.has('k')).toBe(false)
   })
 
+  it('keeps an edit typed again while it was being applied', () => {
+    const { result } = renderHook(() => usePendingEdits())
+    act(() => void result.current.change(new Map([['k', 'applied'], ['j', 'also']]), base))
+    act(() => void result.current.change(new Map([['k', 'retyped']]), base))
+    act(() => result.current.forget(['k', 'j'], new Map([['k', 'applied'], ['j', 'also']])))
+    expect([...result.current.pending]).toEqual([['k', 'retyped']])
+  })
+
   it('discards everything in one undoable step', () => {
     const { result } = renderHook(() => usePendingEdits())
     act(() => void result.current.change(new Map([['k', 'x']]), base))

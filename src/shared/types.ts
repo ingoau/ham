@@ -387,6 +387,8 @@ export type MenuCommand =
   | { type: 'refresh' }
   | { type: 'toggle-tab' }
   | { type: 'toggle-panel' }
+  | { type: 'undo' }
+  | { type: 'redo' }
   | { type: 'show-shortcuts' }
   | { type: 'select-index'; index: number }
   | { type: 'sign-out' }

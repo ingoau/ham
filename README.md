@@ -26,7 +26,7 @@ HAM signs in to [Hack Club Auth](https://auth.hackclub.com) with your email, kee
 - **Template columns** (turn them on in Settings › Advanced): columns worked out from a Jinja template for each account.
 - **Organise the list:** pin accounts to the top, drag them into your own order, sort them into groups, and add coloured tags (as many per account as you like). Deleting a group or tag can be undone.
 - **Filters** by tag (any or all of them, or untagged) and by status: signed in, signed out, needs attention, adding.
-- **Export and import the account list** as a JSON file: emails, local names, groups, tags, pins and order, plus view settings. No sessions or tokens go in it, so imported accounts sign in again through the queue. Accounts already in HAM are left as they are.
+- **Export and import the account list** as a JSON file: emails, local names, groups, tags, pins and order, plus the sort, grouping and filter. The grid's columns and saved views stay on this computer. No sessions or tokens go in it, so imported accounts sign in again through the queue. Accounts already in HAM are left as they are.
 - **Launch Slack** for any account in its own window, signed in through Hack Club. Sign a whole selection or group in to Slack at once from the right-click menu (hidden windows finish Hack Club's Slack sign-in, then close), or turn on **Sign in to Slack automatically** in Settings for every account that's on Slack. Sign out of Slack on one account without signing out of Hack Club.
 - **Slack tokens:** sign an account in to Slack afresh and copy its `xoxd` cookie and workspace and enterprise `xoxc` tokens, one at a time or all at once as a `.env` (`SLACK_XOXD`, `SLACK_TEAM_XOXC`, `SLACK_ENTERPRISE_XOXC`, the same names as [hc-slack-auth](https://github.com/ingoau/hc-slack-auth)).
 - **The Hack Club Auth dashboard** for each account in its own window, already signed in. It's locked to auth.hackclub.com: it can't be used to sign in to other apps, and other links open in your browser.
@@ -64,6 +64,7 @@ Cmd on macOS, Ctrl on Windows and Linux. Alt is Option on macOS.
 | Cmd+R | Refresh the account |
 | Cmd+Shift+D | Open Hack Club Auth |
 | Cmd+I or Space | Show or hide the account panel |
+| Shift+Space | Select or deselect the account the cursor is on |
 | Cmd+L | Lock HAM (with an app lock password set) |
 | Cmd+1 to Cmd+9 | Open account 1 to 9 |
 | Arrows, Tab | Move between cells |

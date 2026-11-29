@@ -112,33 +112,58 @@ export function AccountGrid(props: Props) {
     col: colIndex.get(p.col) ?? 0
   })
   const cur = pos(cursor)
-  const range = rangeOf(cur, pos(anchor))
+  // A corner whose row went away (filtered, collapsed) doesn't stretch the selection to the top.
+  const anchorPos = anchor.id !== null && rowIndex.has(anchor.id) ? pos(anchor) : cur
+  const range = rangeOf(cur, anchorPos)
   const hasRows = order.length > 0
   const at = (p: CellPos) => ({ id: order[p.row] ?? null, col: columns[p.col]?.id ?? 'name' })
 
-  // The open account follows the cursor's row.
+  // The open account follows the cursor's row (not where the cursor starts out, which may be a stand-in).
+  const firstCursor = useRef(cursor.id)
   useEffect(() => {
+    if (cursor.id === firstCursor.current) return
+    firstCursor.current = null
     if (cursor.id && rowIndex.has(cursor.id)) props.onCursorRow(cursor.id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cursor.id])
 
-  // Opening an account elsewhere (the palette, ⌘1) moves the cursor to it.
+  // Opening an account elsewhere (the palette, ⌘1) moves the cursor to it and scrolls it into view.
   useEffect(() => {
     if (selectedId && selectedId !== cursor.id && rowIndex.has(selectedId)) {
       const p = { id: selectedId, col: cursor.col }
       setCursor(p)
       setAnchor(p)
+      requestAnimationFrame(() => reveal(pos(p)))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId])
 
+  // When rows move (a re-sort, an account changing status), a selected range would cover other accounts: shrink it to the cursor.
+  const orderKey = order.join('\n')
+  const lastOrder = useRef(orderKey)
+  useEffect(() => {
+    if (lastOrder.current === orderKey) return
+    lastOrder.current = orderKey
+    setAnchor((an) => (an.id === cursor.id && an.col === cursor.col ? an : cursor))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderKey])
+
   const focusSink = () => sinkRef.current?.focus({ preventScroll: true })
+
+  // The row being edited left the grid (filtered out, signed out): keep what was typed as an edit.
+  useEffect(() => {
+    if (!editing || rowIndex.has(editing.id)) return
+    const col = columns.find((c) => c.id === editing.col)
+    if (col?.field) props.onEdit({ values: new Map([[pendingKey(editing.id, col.field.id), editing.value]]), skipped: 0, verb: null })
+    setEditing(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, rowIndex])
 
   // ---------- rows: plain, or virtual past VIRTUAL_AFTER ----------
   const items = useMemo(() => {
     const out: Item[] = []
     for (const g of groups) {
-      if (g.rows.length === 0 && (!g.groupId || filtering || !dragging)) continue
+      if (g.rows.length === 0 && !dragging && (!g.groupId || filtering)) continue
       if (g.name !== '') out.push({ kind: 'header', key: sectionId(g), group: g })
       if (!g.open) continue
       for (const row of g.rows) out.push({ kind: 'row', key: row.account.id, group: g, row, index: rowIndex.get(row.account.id) ?? -1 })
@@ -196,20 +221,21 @@ export function AccountGrid(props: Props) {
 
   // Focusing the grid again blurs the editor, which would commit it a second time (or commit a cancelled edit).
   const closing = useRef(false)
-  const closeEditor = () => {
+  const closeEditor = (refocus = true) => {
     closing.current = true
     setEditing(null)
-    focusSink()
+    if (refocus) focusSink()
     closing.current = false
   }
 
-  const commitEdit = (e: Editing, move?: [number, number]) => {
+  /** Save the editor's value as an edit. From a blur, focus stays wherever it went. */
+  const commitEdit = (e: Editing, move?: [number, number], refocus = true) => {
     if (closing.current) return
     const a = accountsById.get(e.id)
     const col = columns.find((c) => c.id === e.col)
     if (a && col?.field && e.value !== cellText(a, col, ctx)) props.onEdit({ values: new Map([[pendingKey(a.id, col.field.id), e.value]]), skipped: 0, verb: null })
     if (move) go(moveBy(pos({ id: e.id, col: e.col }), move[0], move[1], order.length, columns.length), false)
-    closeEditor()
+    closeEditor(refocus)
   }
 
   // ---------- writing several cells ----------
@@ -292,7 +318,10 @@ export function AccountGrid(props: Props) {
         return startEdit(cur)
       case ' ':
         e.preventDefault()
-        if (order[cur.row]) props.onTogglePanel(order[cur.row])
+        if (!order[cur.row]) return
+        // Shift+Space selects the row (for bulk edits); Space shows it in the panel.
+        if (e.shiftKey) props.onTogglePick(order[cur.row], false)
+        else props.onTogglePanel(order[cur.row])
         return
       case 'Escape':
         if (rangeSize(range) > 1) {
@@ -424,6 +453,13 @@ export function AccountGrid(props: Props) {
   const fillRange: CellRange | null = fillTo !== null && fillTo > range.r1 ? { r0: range.r1 + 1, r1: fillTo, c0: range.c0, c1: range.c1 } : null
   const rangeEditable = columns.slice(range.c0, range.c1 + 1).some((c) => c.kind === 'field')
   const activeId = hasRows && order[cur.row] && columns[cur.col] ? cellId(order[cur.row], columns[cur.col].id) : undefined
+  // Screen readers hear the active cell: the focused field is hidden, so it can't describe it itself.
+  const activeAccount = accountsById.get(order[cur.row])
+  const activeCol = columns[cur.col]
+  const announce =
+    activeAccount && activeCol
+      ? `${activeCol.kind === 'name' ? '' : `${cellText(activeAccount, columns[0], ctx)}, `}${activeCol.label}: ${cellText(activeAccount, activeCol, ctx) || 'empty'}${isEditable(activeAccount, activeCol) ? '' : ', read-only'}${rangeSize(range) > 1 ? `, ${rangeSize(range)} cells selected` : ''}`
+      : ''
   const anyPicked = picked.size > 0
   const sortFor = (c: Column) => SORT_FOR[c.id]
 
@@ -477,7 +513,7 @@ export function AccountGrid(props: Props) {
             closeEditor()
           }
         }}
-        onEditBlur={() => editing && commitEdit(editing)}
+        onEditBlur={() => editing && commitEdit(editing, undefined, false)}
       />
     )
   }
@@ -551,6 +587,9 @@ export function AccountGrid(props: Props) {
         value=""
         onChange={() => {}}
       />
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {announce}
+      </div>
       <div ref={scrollRef} className="grid-scroll" style={{ scrollPaddingLeft: columns[0]?.width ?? 0 }} role="grid" aria-label="Accounts" aria-rowcount={order.length} aria-colcount={columns.length} aria-multiselectable="true">
         {virtual ? (
           <div className="grid-body" style={{ height: virtualizer.getTotalSize(), minWidth: width }}>
@@ -576,7 +615,7 @@ export function AccountGrid(props: Props) {
               onDragEnd={onDragEnd}
             >
               {groups.map((g) => {
-                if (g.rows.length === 0 && (!g.groupId || filtering || !dragging)) return null
+                if (g.rows.length === 0 && !dragging && (!g.groupId || filtering)) return null
                 const ids = g.rows.map((r) => r.account.id)
                 return (
                   <div key={g.key || 'all'} role="rowgroup" aria-label={g.name || undefined}>
@@ -796,12 +835,14 @@ function SectionHeader({
   const { setNodeRef, isOver } = useSortable({ id, disabled: { draggable: true, droppable: !droppable } })
   return (
     <div role="row" className="grid-group-row">
+      <div role="gridcell" aria-colspan={99} className="grid-group-cell">
       <button ref={setNodeRef} className={`group-header${isOver ? ' drop-target' : ''}`} aria-expanded={group.open} onClick={onToggle} onContextMenu={onContextMenu}>
         <ChevronDown size={13} aria-hidden style={{ transform: group.open ? undefined : 'rotate(-90deg)' }} />
         {group.pinned && <Pin size={11} aria-hidden />}
         <span className="group-name">{group.name}</span>
         <span className="group-count">{group.rows.length}</span>
       </button>
+      </div>
     </div>
   )
 }

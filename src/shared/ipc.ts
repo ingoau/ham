@@ -1,6 +1,5 @@
 import type {
   AppState,
-  Bounds,
   CodeResult,
   ContextMenuItem,
   ExportResult,
@@ -106,13 +105,8 @@ export interface HamApi {
     findAddresses(): Promise<FindResult>
   }
 
+  /** Hack Club Auth for an account, in its own window. */
   dashboard: {
-    show(accountId: string, bounds: Bounds): Promise<void>
-    setBounds(bounds: Bounds): Promise<void>
-    hide(): Promise<void>
-    back(): Promise<void>
-    home(): Promise<void>
-    reload(): Promise<void>
     popOut(accountId: string): Promise<void>
   }
 
@@ -185,12 +179,6 @@ export type InvokeMethod =
   | 'inbox.link'
   | 'inbox.unlink'
   | 'inbox.findAddresses'
-  | 'dashboard.show'
-  | 'dashboard.setBounds'
-  | 'dashboard.hide'
-  | 'dashboard.back'
-  | 'dashboard.home'
-  | 'dashboard.reload'
   | 'dashboard.popOut'
   | 'lock.status'
   | 'lock.unlock'

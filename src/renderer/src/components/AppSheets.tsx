@@ -55,7 +55,7 @@ export function AppSheets({ latch, app, inboxOn, onSheet, onAddEmails, onCreateG
         />
       )
     case 'settings':
-      return <SettingsDialog key={latch.n} open={latch.open} app={app} section={sheet.section} onView={onView} onClose={close} />
+      return <SettingsDialog key={latch.n} open={latch.open} app={app} section={sheet.section} request={sheet} onView={onView} onClose={close} />
     case 'new-group':
       return (
         <GroupNameDialog

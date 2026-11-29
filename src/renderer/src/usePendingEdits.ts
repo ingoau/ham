@@ -16,8 +16,11 @@ export interface PendingEdits {
    * instead. Returns how many edits changed.
    */
   change(values: ReadonlyMap<string, string>, base: (key: string) => string): number
-  /** Drop some edits without an undo step (they were applied or saved elsewhere). */
-  forget(keys: Iterable<string>): void
+  /**
+   * Drop some edits without an undo step (they were applied or saved elsewhere).
+   * With `applied`, an edit only goes if it still has the value that was applied.
+   */
+  forget(keys: Iterable<string>, applied?: ReadonlyMap<string, string>): void
   undo(): boolean
   redo(): boolean
   /** Throw every edit away (one undo step). */
@@ -55,8 +58,10 @@ export function usePendingEdits(): PendingEdits {
     [commit]
   )
 
-  const forget = useCallback((keys: Iterable<string>) => {
+  const forget = useCallback((keyList: Iterable<string>, applied?: ReadonlyMap<string, string>) => {
     const s = ref.current
+    // An edit typed again while it was being applied stays.
+    const keys = [...keyList].filter((k) => !applied || !s.now.has(k) || s.now.get(k) === applied.get(k))
     const next = new Map(s.now)
     let changed = false
     for (const k of keys) changed = next.delete(k) || changed
@@ -64,7 +69,7 @@ export function usePendingEdits(): PendingEdits {
     // Applied edits can't come back through undo: history keeps only what's still unapplied.
     const drop = (p: Pending) => {
       const m = new Map(p)
-      for (const k of keys) m.delete(k)
+      for (const k of keys) if (!applied || m.get(k) === applied.get(k)) m.delete(k)
       return m
     }
     const st = { now: next, past: s.past.map(drop), future: s.future.map(drop) }

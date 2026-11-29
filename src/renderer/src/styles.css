@@ -14,9 +14,9 @@
   --pop: #ffffff;
   --row-line: #f1f0ee;
   --group-bg: #fafaf9;
-  --range: rgba(204, 42, 67, 0.09);
-  --pending-bg: #fff4d1;
-  --pending-mark: #d99a00;
+  --range: rgba(204, 42, 67, 0.14);
+  --pending-bg: #ffeeb8;
+  --pending-mark: #a86f00;
   --text: #1c1917;
   --muted: #57534e;
   --faint: #78716c;

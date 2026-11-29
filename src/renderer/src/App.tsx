@@ -16,7 +16,7 @@ import {
   type TemplateColumn,
   type ViewSettings
 } from '@shared/types'
-import { contextFor, setTemplateFields, type BulkPlan } from './bulk'
+import { contextFor, linkProblem, setTemplateFields, type BulkPlan } from './bulk'
 import { allColumns, needsAttention, pendingKey, splitPendingKey, visibleColumns, type CellContext, type Column } from './columns'
 import { useStableCallback } from './hooks'
 import { useLatched } from './latch'
@@ -154,6 +154,8 @@ export function App() {
   const bulk = useBulkJob()
   const edits = usePendingEdits()
   const menuRef = useRef<(c: MenuCommand) => void>(() => {})
+  // When ⌘Z last reached the page: the Edit menu's Undo shouldn't do it a second time.
+  const undoKeyAt = useRef(0)
 
   useEffect(() => {
     void window.ham.getState().then((s) => {
@@ -777,18 +779,40 @@ export function App() {
     return { done, failed, stopped: outcome.stopped }
   }
 
-  /** The grid's unapplied edits, as review rows. */
+  /** The grid's unapplied edits, as review rows; edits for accounts or fields that went away are left out. */
   const reviewRows: ReviewRow[] = useMemo(() => {
     const rows: ReviewRow[] = []
+    // A Slack link's two halves are checked together, with the other half's own edit if it has one.
+    const withEdits = new Map<string, Account>()
+    const edited = (a: Account) => {
+      let e = withEdits.get(a.id)
+      if (!e) {
+        const profile = { ...a.slack.profile }
+        for (const [k, v] of edits.pending) {
+          const { accountId, fieldId } = splitPendingKey(k)
+          if (accountId === a.id && isSlackField(fieldById.get(fieldId) ?? FIXED_FIELDS[0])) profile[fieldId] = v
+        }
+        e = { ...a, slack: { ...a.slack, profile } }
+        withEdits.set(a.id, e)
+      }
+      return e
+    }
     for (const [key, value] of edits.pending) {
       const { accountId, fieldId } = splitPendingKey(key)
       const a = accounts.find((x) => x.id === accountId)
       const f = fieldById.get(fieldId)
       if (!a || !f) continue
-      rows.push({ key, who: bestName(a), field: f.name, before: fieldValue(a, f), after: value, problem: checkValue(f, value) })
+      rows.push({ key, who: bestName(a), field: f.name, before: fieldValue(a, f), after: value, problem: checkValue(f, value) || linkProblem(edited(a), f, value) })
     }
     return rows
   }, [edits.pending, accounts, fieldById])
+
+  // Edits for an account that was removed (or a Slack field that went away) can't be applied: let them go.
+  useEffect(() => {
+    if (reviewRows.length === edits.pending.size || customFields.length === 0) return
+    const live = new Set(reviewRows.map((r) => r.key))
+    edits.forget([...edits.pending.keys()].filter((k) => !live.has(k)))
+  }, [reviewRows, edits, customFields])
   const invalidEdits = reviewRows.filter((r) => r.problem).length
 
   /** Apply the grid's edits (all but invalid ones), then offer Undo. */
@@ -809,7 +833,11 @@ export function App() {
     if (!items.length) return
     const result = await runWrites('Applying changes', items)
     if (!result) return busyToast()
-    edits.forget(result.done.map((d) => pendingKey(d.account.id, d.field.id)))
+    const applied = new Map(items.flatMap(({ account, values }) => values.map(([f, v]) => [pendingKey(account.id, f.id), v] as [string, string])))
+    edits.forget(
+      result.done.map((d) => pendingKey(d.account.id, d.field.id)),
+      applied
+    )
     const n = result.done.length
     const text = `${result.stopped ? 'Stopped. ' : ''}Applied ${plural(n, 'change')}${result.failed ? ` · ${result.failed} failed` : ''}`
     if (n === 0) return void toast.error(text)
@@ -940,7 +968,14 @@ export function App() {
   const deleteTemplateColumn = (column: TemplateColumn) => {
     if (!app) return
     setTplDialog(null)
-    setView({ ...app.view, tplColumns: app.view.tplColumns.filter((c) => c.id !== column.id), columns: app.view.columns.filter((c) => c !== `t:${column.id}`) })
+    const id = `t:${column.id}`
+    setView({
+      ...app.view,
+      tplColumns: app.view.tplColumns.filter((c) => c.id !== column.id),
+      columns: app.view.columns.filter((c) => c !== id),
+      // Saved views drop it too, or the active one would look edited for good.
+      savedViews: app.view.savedViews.map((s) => (s.columns.includes(id) ? { ...s, columns: s.columns.filter((c) => c !== id) } : s))
+    })
   }
 
   const openShortcuts = () => setSheet({ kind: 'settings', section: 'shortcuts' })
@@ -998,6 +1033,16 @@ export function App() {
     }
     if (command.type === 'filter') {
       if (!overlayOpen || filterOpen) setFilterOpen((o) => !o)
+      return
+    }
+    if (command.type === 'undo' || command.type === 'redo') {
+      // The key press already did it (the grid, or the browser in a text field): the menu item only fills in where it didn't.
+      if (Date.now() - undoKeyAt.current < 400) return
+      const el = document.activeElement
+      if (isEditable(el) && !el?.classList.contains('grid-sink')) return void document.execCommand(command.type)
+      if (overlayOpen) return
+      if (command.type === 'undo') undoEdit()
+      else redoEdit()
       return
     }
     if (overlayOpen) return
@@ -1058,6 +1103,7 @@ export function App() {
   // ⌘A / ⇧⌘A also live here so they work wherever the menu accelerator doesn't fire.
   const onKey = useStableCallback((e: KeyboardEvent) => {
     const inGrid = document.activeElement?.classList.contains('grid-sink')
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) undoKeyAt.current = Date.now()
     if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'a') {
       if (overlayOpen || (isEditable(document.activeElement) && !inGrid)) return
       e.preventDefault()
@@ -1255,7 +1301,7 @@ export function App() {
         columns={columnsAll}
         onAddTemplate={() => setTplDialog({ column: null })}
         onEditTemplate={(c) => c.template && setTplDialog({ column: c.template })}
-        pending={edits.pending.size}
+        pending={reviewRows.length}
         invalid={invalidEdits}
         onUndo={undoEdit}
         onDiscard={discardEdits}

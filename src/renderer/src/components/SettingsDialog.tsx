@@ -137,12 +137,20 @@ interface Props {
   app: AppState
   /** The section to open on. */
   section?: SettingsSection
+  /** The request that opened it: a new one while it's open switches to its section. */
+  request?: object
   onView(view: ViewSettings): void
   onClose(): void
 }
 
-export function SettingsDialog({ open = true, app, section: initial = 'appearance', onView, onClose }: Props) {
+export function SettingsDialog({ open = true, app, section: initial = 'appearance', request, onView, onClose }: Props) {
   const [section, setSection] = useState<SettingsSection>(initial)
+  // Asked for again while open (⌘/ for shortcuts, say): go to that section.
+  const [seen, setSeen] = useState(request)
+  if (request !== seen) {
+    setSeen(request)
+    setSection(initial)
+  }
   const [provider, setProvider] = useState<string | null>(PROVIDERS[0].id)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')

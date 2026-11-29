@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_VIEW } from '../src/shared/types'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
-const { Store, withDefaults, STORE_VERSION } = await import('../src/main/store')
+const { Store, withDefaults, linesToColumns, STORE_VERSION } = await import('../src/main/store')
 const { account, removeTempDirs, tempFile } = await import('./main-helpers')
 
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
@@ -79,6 +79,15 @@ describe('loading', () => {
     ])
     expect(view.activeView).toBe('v1')
     expect(withDefaults({}).columns).toEqual(DEFAULT_VIEW.columns)
+  })
+
+  it('carries a template first line over as a template column, once', () => {
+    const old = { ...DEFAULT_VIEW, line1: 'tpl' as const, line1Tpl: '{{ account.email }}' }
+    const v = linesToColumns(old)
+    expect(v).toMatchObject({ line1: 'best', templateColumns: true, tplColumns: [{ id: 'line1', name: 'First line', tpl: '{{ account.email }}' }] })
+    expect(v.columns.at(-1)).toBe('t:line1')
+    expect(linesToColumns(v)).toBe(v)
+    expect(linesToColumns(DEFAULT_VIEW)).toBe(DEFAULT_VIEW)
   })
 
   it('keeps only the named view settings, and replaces odd values', () => {

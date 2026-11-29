@@ -207,3 +207,9 @@
   .st-overlay, .st-sheet, .st-quick { animation-duration: 0.01s; }
   .st-switch, .st-switch-knob { transition: none; }
 }
+
+/* The linked inbox's state. */
+.st-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.st-dot-connected { background: var(--tag-green); }
+.st-dot-connecting { background: var(--tag-yellow); }
+.st-dot-error { background: var(--danger); }

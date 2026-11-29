@@ -332,10 +332,11 @@ try {
   step('switches the theme')
 
   await open('orpheus.dino@example.com')
+  const authWindows = async () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible()).length)
+  const before = await authWindows()
   await page.getByRole('button', { name: 'Hack Club Auth' }).click()
-  const windows = async () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
-  for (let i = 0; i < 50 && (await windows()) < 2; i++) await page.waitForTimeout(100)
-  if ((await windows()) < 2) throw new Error('Hack Club Auth did not open in its own window')
+  for (let i = 0; i < 50 && (await authWindows()) <= before; i++) await page.waitForTimeout(100)
+  if ((await authWindows()) <= before) throw new Error('Hack Club Auth did not open in its own window')
   step('opens Hack Club Auth in its own window')
 
   // The app lock: set a password, lock from the menu with the dashboard window open, unlock.

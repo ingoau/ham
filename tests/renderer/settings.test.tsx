@@ -69,6 +69,20 @@ describe('Settings sheet', () => {
     expect(screen.getByRole('button', { name: 'Set a password' })).toBeTruthy()
   })
 
+  it('goes to the section of a new request while it is open (⌘/ with Settings open)', () => {
+    mockHam()
+    const app = state()
+    const first = { kind: 'settings' as const }
+    const { rerender } = render(<SettingsDialog app={app} request={first} onView={vi.fn()} onClose={vi.fn()} />)
+    expect(current()?.textContent).toBe('Appearance')
+    // The same request re-rendering leaves the chosen section alone.
+    fireEvent.click(nav().getByRole('button', { name: 'Slack' }))
+    rerender(<SettingsDialog app={app} request={first} onView={vi.fn()} onClose={vi.fn()} />)
+    expect(current()?.textContent).toBe('Slack')
+    rerender(<SettingsDialog app={app} section="shortcuts" request={{ kind: 'settings', section: 'shortcuts' }} onView={vi.fn()} onClose={vi.fn()} />)
+    expect(current()?.textContent).toBe('Keyboard shortcuts')
+  })
+
   it('switches sections from the nav, by click and by arrow keys', () => {
     settings()
     fireEvent.click(nav().getByRole('button', { name: 'Linked inbox' }))
@@ -143,11 +157,11 @@ describe('Settings sheet', () => {
     expect(screen.getByRole('heading', { name: 'General' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Grid' })).toBeTruthy()
     const row = screen.getByText('Search accounts and actions').closest('li')!
-    expect([...row.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['⌘', 'K'])
+    expect([...row.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['⌘', 'K', '⌘', 'F'])
     cleanup()
     settings(state(), 'shortcuts')
     const linux = screen.getByText('Search accounts and actions').closest('li')!
-    expect([...linux.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['Ctrl', 'K'])
+    expect([...linux.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['Ctrl', 'K', 'Ctrl', 'F'])
     // Alternatives read as "or".
     expect(screen.getByText('Edit a cell').closest('li')!.textContent).toContain('or')
   })

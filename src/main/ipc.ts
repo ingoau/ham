@@ -14,7 +14,7 @@ import { MockBackend, mockSlackTokens } from './auth/mock'
 import type { DashboardManager } from './dashboard'
 import type { InboxService } from './inbox'
 import { checkAccounts } from './inbox-match'
-import { bool, bounds, handlerFor, num, str, strArr } from './ipc-input'
+import { bool, handlerFor, num, str, strArr } from './ipc-input'
 import type { LockService } from './lock'
 import { isSafeExternalUrl } from './lockdown'
 import { closeSlack, launchSlack } from './slack'
@@ -40,11 +40,8 @@ export interface IpcContext {
 
 type Handler = (...args: never[]) => unknown
 
-/**
- * All the window may call while HAM is locked: the lock's own calls, and
- * hiding the dashboard (the app's views do that as the lock screen replaces them).
- */
-export const WHILE_LOCKED = new Set<InvokeMethod>(['lock.status', 'lock.unlock', 'lock.unlockBiometric', 'lock.reset', 'dashboard.hide'])
+/** All the window may call while HAM is locked: the lock's own calls. */
+export const WHILE_LOCKED = new Set<InvokeMethod>(['lock.status', 'lock.unlock', 'lock.unlockBiometric', 'lock.reset'])
 
 /**
  * A picked import file's text. Only regular files: a FIFO or device could block a read
@@ -272,18 +269,6 @@ export function registerIpc(ctx: IpcContext) {
       // Addresses only seen in Slack mail might not have a Hack Club account: ask HCA.
       return r.ok ? { ok: true, addresses: await checkAccounts(r.addresses, mock ? mockAccountExists : hcaAccountExists) } : r
     },
-    'dashboard.show': (accountId: unknown, raw: unknown) => {
-      const b = bounds(raw)
-      if (b) ctx.dashboard()?.show(str(accountId), b)
-    },
-    'dashboard.setBounds': (raw: unknown) => {
-      const b = bounds(raw)
-      if (b) ctx.dashboard()?.setBounds(b)
-    },
-    'dashboard.hide': () => ctx.dashboard()?.hide(),
-    'dashboard.back': () => ctx.dashboard()?.back(),
-    'dashboard.home': () => ctx.dashboard()?.home(),
-    'dashboard.reload': () => ctx.dashboard()?.reload(),
     'dashboard.popOut': (accountId: unknown) => ctx.dashboard()?.popOut(str(accountId)),
     openExternal: async (url: unknown) => {
       if (typeof url === 'string' && isSafeExternalUrl(url)) await shell.openExternal(url)

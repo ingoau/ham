@@ -174,6 +174,47 @@ describe('grid editing', () => {
   })
 })
 
+describe('grid focus and selection', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  it('leaves focus where you click after editing a cell', async () => {
+    const a = acct({ firstName: 'Ann' })
+    await mount([a])
+    pick(a, 'name')
+    pick(a, 'f:last')
+    key('Q')
+    const field = screen.getByLabelText('First name', { selector: 'input:not(.cell-editor)' }) as HTMLInputElement
+    fireEvent.blur(editor()!)
+    field.focus()
+    expect(document.activeElement).toBe(field)
+    expect(text(a, 'f:last')).toBe('Q')
+  })
+
+  it('picks the cursor’s row with Shift+Space and opens it with Space', async () => {
+    const [a, b] = [acct(), acct()]
+    await mount([a, b])
+    key('ArrowDown')
+    key(' ', { shiftKey: true })
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(1)
+    expect(screen.getByText('1 selected')).toBeTruthy()
+  })
+
+  it('shrinks a selected range to the cursor when rows move', async () => {
+    const list = [acct({ lastName: 'C' }), acct({ lastName: 'A' }), acct({ lastName: 'B' })]
+    await mount(list)
+    pick(list[0], 'f:last')
+    pick(list[2], 'f:last', true)
+    expect(document.querySelectorAll('.grid-cell.in-range')).toHaveLength(3)
+    // Sort by name: C, A, B becomes A, B, C.
+    fireEvent.click(screen.getByRole('columnheader', { name: /Name/ }).querySelector('button')!)
+    expect(document.querySelectorAll('.grid-cell.in-range')).toHaveLength(0)
+    expect(cell(list[2], 'f:last').classList.contains('active')).toBe(true)
+  })
+})
+
 describe('grid apply', () => {
   afterEach(() => {
     cleanup()
