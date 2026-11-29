@@ -2,7 +2,7 @@
 // The account grid inside the whole window: editing cells, copy and paste, fill, undo, and Apply.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_VIEW, type Account, type AppState, type ViewSettings } from '../../src/shared/types'
+import { DEFAULT_VIEW, type Account, type AppState, type HamEvent, type MenuCommand, type ViewSettings } from '../../src/shared/types'
 import { App } from '../../src/renderer/src/App'
 import { VIRTUAL_AFTER, cellId } from '../../src/renderer/src/components/AccountGrid'
 import { acct } from './helpers'
@@ -46,13 +46,19 @@ function state(accounts: Account[], view: Partial<ViewSettings> = {}): AppState 
   }
 }
 
+let emitEvent: (e: HamEvent) => void = () => {}
+const emitMenu = (command: MenuCommand) => emitEvent({ type: 'menu', command })
+
 async function mount(accounts: Account[], view: Partial<ViewSettings> = {}) {
   const ham = {
     getState: vi.fn(async () => state(accounts, view)),
-    onEvent: vi.fn(() => () => {}),
+    onEvent: vi.fn((cb: (e: HamEvent) => void) => {
+      emitEvent = cb
+      return () => {}
+    }),
     ui: { contextMenu: vi.fn(async () => null) },
     settings: { setView: vi.fn(async () => undefined) },
-    accounts: { save: vi.fn(async () => ({ ok: true })), saveSlack: vi.fn(async () => ({ ok: true })), setLocalName: vi.fn(async () => undefined) }
+    accounts: { save: vi.fn(async () => ({ ok: true })), saveSlack: vi.fn(async () => ({ ok: true })), setLocalName: vi.fn(async () => undefined), setPinned: vi.fn(async () => undefined) }
   }
   ;(window as unknown as { ham: unknown }).ham = autoMock(ham)
   localStorage.clear()
@@ -64,7 +70,11 @@ async function mount(accounts: Account[], view: Partial<ViewSettings> = {}) {
 const cell = (a: Account, col: string) => document.getElementById(cellId(a.id, col))!
 const sink = () => document.querySelector('.grid-sink') as HTMLTextAreaElement
 const key = (k: string, extra: Record<string, unknown> = {}) => fireEvent.keyDown(sink(), { key: k, ...extra })
-const pick = (a: Account, col: string, shift = false) => fireEvent.mouseDown(cell(a, col), { button: 0, shiftKey: shift })
+/** Click a cell (press and let go); `hold` keeps the button down, to drag out a range. */
+const pick = (a: Account, col: string, shift = false, hold = false) => {
+  fireEvent.mouseDown(cell(a, col), { button: 0, shiftKey: shift })
+  if (!hold) act(() => void window.dispatchEvent(new MouseEvent('mouseup')))
+}
 const editor = () => document.querySelector('.cell-editor') as HTMLInputElement | null
 const text = (a: Account, col: string) => cell(a, col).textContent
 const pendingCount = () => document.querySelectorAll('.grid-cell.pending').length
@@ -253,7 +263,7 @@ describe('selection', () => {
   it('treats a range over several rows as selecting those accounts, once the mouse is let go', async () => {
     const list = [acct(), acct(), acct()]
     await mount(list)
-    pick(list[0], 'email')
+    pick(list[0], 'email', false, true)
     fireEvent.mouseEnter(cell(list[2], 'email'))
     // Still dragging: the panel doesn't flip to the bulk editor yet.
     expect(screen.queryByText('3 accounts selected')).toBeNull()
@@ -285,6 +295,30 @@ describe('selection', () => {
     expect(all.getAttribute('aria-checked')).toBe('true')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Deselect all accounts' }))
     expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(0)
+  })
+
+  it('keeps a range’s accounts selected, as ticks, when rows move', async () => {
+    const list = [acct({ lastName: 'C' }), acct({ lastName: 'A' }), acct({ lastName: 'B' })]
+    await mount(list)
+    pick(list[0], 'email', false, true)
+    fireEvent.mouseEnter(cell(list[1], 'email'))
+    act(() => void window.dispatchEvent(new MouseEvent('mouseup')))
+    expect(screen.getByText('2 accounts selected')).toBeTruthy()
+    fireEvent.click(screen.getByRole('columnheader', { name: /Name/ }).querySelector('.grid-sort')!)
+    expect(screen.getByText('2 accounts selected')).toBeTruthy()
+    expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(2)
+  })
+
+  it('acts on a range from the menu, and ⇧⌘A clears it', async () => {
+    const list = [acct(), acct(), acct()]
+    const ham = await mount(list)
+    pick(list[0], 'email')
+    key('ArrowDown', { shiftKey: true })
+    expect(screen.getByText('2 accounts selected')).toBeTruthy()
+    act(() => emitMenu({ type: 'toggle-pin' }))
+    expect(ham.accounts.setPinned).toHaveBeenCalledWith([list[0].id, list[1].id], true)
+    act(() => emitMenu({ type: 'deselect-all' }))
+    expect(screen.queryByText('2 accounts selected')).toBeNull()
   })
 
   it('clears the selection when you click empty space', async () => {

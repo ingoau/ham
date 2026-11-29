@@ -111,17 +111,45 @@ export function FilterMenu({ open, onOpenChange, filter, tags, accounts, onChang
             <div className="filter-head">
               <h3 id="filter-group">Group by</h3>
             </div>
-            <div role="radiogroup" aria-labelledby="filter-group">
+            <div
+              role="radiogroup"
+              aria-labelledby="filter-group"
+              // One Tab stop; the arrow keys move the choice, as in any radio group.
+              onKeyDown={(e) => {
+                const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
+                if (!step) return
+                e.preventDefault()
+                const i = GROUPS.findIndex(([g]) => g === groupBy)
+                const next = GROUPS[(i + step + GROUPS.length) % GROUPS.length][0]
+                onGroup({ groupBy: next })
+                const group = e.currentTarget
+                requestAnimationFrame(() => (group.querySelector(`[data-group="${next}"]`) as HTMLElement | null)?.focus())
+              }}
+            >
               {GROUPS.map(([g, label]) => (
                 <div key={g} className="filter-item">
-                  <button className="filter-check" role="radio" aria-checked={groupBy === g} onClick={() => onGroup({ groupBy: g })}>
+                  <button
+                    className="filter-check"
+                    role="radio"
+                    data-group={g}
+                    tabIndex={groupBy === g ? 0 : -1}
+                    aria-checked={groupBy === g}
+                    onClick={() => onGroup({ groupBy: g })}
+                  >
                     <span className={`radio${groupBy === g ? ' on' : ''}`} aria-hidden />
                     <span className="filter-label">{label}</span>
                   </button>
                 </div>
               ))}
             </div>
-            {groupBy === 'tpl' && <TemplateRow id="view-group-tpl" label="Group template" value={groupTpl} onChange={(v) => onGroup({ groupTpl: v })} />}
+            {groupBy === 'tpl' && (
+              <>
+                <TemplateRow id="view-group-tpl" label="Group template" value={groupTpl} onChange={(v) => onGroup({ groupTpl: v })} />
+                <button className="btn-link strong inline small" onClick={() => void window.ham.openExternal('https://jinja.palletsprojects.com/en/stable/templates/')}>
+                  Jinja syntax
+                </button>
+              </>
+            )}
           </section>
           <div className="view-foot">
             <button className="btn-link strong inline" disabled={!filterActive(filter, known)} onClick={() => onChange(EMPTY_FILTER)}>

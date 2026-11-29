@@ -168,6 +168,8 @@ export function App() {
   const bulk = useBulkJob()
   const edits = usePendingEdits()
   const menuRef = useRef<(c: MenuCommand) => void>(() => {})
+  const appRef = useRef<AppState | null>(null)
+  appRef.current = app
 
   useEffect(() => {
     void window.ham.getState().then((s) => {
@@ -278,8 +280,11 @@ export function App() {
   }
 
   /** Accounts an action applies to: the selection, or the open account (or the cursor's). */
+  /** The selection: ticked accounts, or the rows a settled cell range covers. */
+  const currentSelection = () => (picked.size > 0 ? picked : new Set(rangeRows.length > 1 ? rangeRows : []))
   const targets = (): Account[] => {
-    if (picked.size > 0) return accounts.filter((a) => picked.has(a.id))
+    const sel = currentSelection()
+    if (sel.size > 0) return accounts.filter((a) => sel.has(a.id))
     const a = selected ?? accounts.find((x) => x.id === cursorRow.current)
     return a ? [a] : []
   }
@@ -1022,9 +1027,9 @@ export function App() {
       case 'select-all':
         return pickAll()
       case 'new-group':
-        return setSheet({ kind: 'new-group', ids: [...picked] })
+        return setSheet({ kind: 'new-group', ids: [...currentSelection()] })
       case 'new-tag':
-        return setSheet({ kind: 'tag', tag: null, ids: [...picked] })
+        return setSheet({ kind: 'tag', tag: null, ids: [...currentSelection()] })
       case 'filter':
         return setFilterOpen(true)
       case 'export':
@@ -1098,7 +1103,7 @@ export function App() {
         break
       }
       case 'deselect-all':
-        setPicked(new Set())
+        clearSelection()
         break
       case 'toggle-pin': {
         const list = targets()
@@ -1109,10 +1114,10 @@ export function App() {
         move(command.direction)
         break
       case 'new-group':
-        setSheet({ kind: 'new-group', ids: [...picked] })
+        setSheet({ kind: 'new-group', ids: [...currentSelection()] })
         break
       case 'new-tag':
-        setSheet({ kind: 'tag', tag: null, ids: [...picked] })
+        setSheet({ kind: 'tag', tag: null, ids: [...currentSelection()] })
         break
       case 'sign-out':
         confirmRemove(targets())
@@ -1407,11 +1412,20 @@ export function App() {
             onHeaderMenu={(c) => void showHeaderMenu(c)}
             onView={(v) => {
               // Sorting from a header leaves your own order: say so, with a way back.
-              if (view.sortBy === 'manual' && v.sortBy !== 'manual') toast('Sorted by a column', { action: { label: 'Use my order', onClick: () => setView({ ...v, sortBy: 'manual', sortDir: 'asc' }) } })
+              if (view.sortBy === 'manual' && v.sortBy !== 'manual')
+                toast('Sorted by a column', {
+                  // From the view as it is then (columns may have moved since).
+                  action: { label: 'Use my order', onClick: () => appRef.current && setView({ ...appRef.current.view, sortBy: 'manual', sortDir: 'asc' }) }
+                })
               setView(v)
             }}
             onReorder={reorder}
             onToggleAll={() => (viewModel.order.length > 0 && viewModel.order.every((id) => picked.has(id)) ? clearSelection() : changePicked(() => setPicked(new Set(viewModel.order))))}
+            onRangeToPicks={(ids) => {
+              // Rows moved (a pin, a re-sort): the range's accounts stay selected, as ticks.
+              setPicked(new Set(ids))
+              setRangeRows([])
+            }}
             onRangeRows={(ids) => {
               // Several rows replace the open account's forms with the bulk editor: ask first if they have edits.
               if (ids.length > 1 && picked.size === 0 && rangeRows.length < 2) leaveProfile(() => setRangeRows(ids))
@@ -1541,7 +1555,11 @@ export function App() {
         <DiscardDialog
           key={discardLatch.n}
           open={discardLatch.open}
-          onCancel={() => setDiscard(null)}
+          onCancel={() => {
+            setDiscard(null)
+            // A cell range that would have replaced the forms goes back to the cursor.
+            setCollapse((n) => n + 1)
+          }}
           onDiscard={() => {
             const next = discardLatch.value!
             setDiscard(null)

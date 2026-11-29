@@ -51,6 +51,8 @@ interface Hub {
   saveFolders(id: string, folders: string[]): void
   expectations(): Expectation[]
   readonly used: Set<string>
+  /** Message-IDs by message key, so a used email counts as used in every inbox. */
+  readonly messageIds: Map<string, string>
   /** A code turned up (passed on unless another inbox got there first). */
   hit(accountId: string, code: string, key: string): void
   changed(): void
@@ -142,12 +144,22 @@ class InboxConnection {
         return
       }
       this.client = client
-      this.retryMs = 5_000
       this.primary = settings.folders[0] ?? 'INBOX'
       this.setState({ state: 'connected', error: null })
       if (settings.folders.length === 0) void this.discoverFolders(client)
-      await this.idleOnPrimary(client)
+      try {
+        await this.idleOnPrimary(client)
+      } catch (err) {
+        // A remembered folder that's gone (deleted or renamed): forget it and watch INBOX instead.
+        if (this.primary === 'INBOX') throw err
+        debug(this.id, 'folder gone', this.primary, err)
+        this.hub.saveFolders(this.id, settings.folders.filter((f) => f !== this.primary))
+        this.primary = 'INBOX'
+        await this.idleOnPrimary(client)
+      }
       if (stale()) return
+      // Only a working session resets the backoff, so a failure after login can't reconnect in a tight loop.
+      this.retryMs = 5_000
       this.schedulePoll()
       void this.check()
     } catch (err) {
@@ -298,6 +310,10 @@ class InboxConnection {
             const at = msg.internalDate ? new Date(msg.internalDate).getTime() : 0
             if (at < earliest - 120_000) continue
             const key = this.key(path, msg.uid)
+            // The same email in another inbox (a forwarded copy) shares its Message-ID: once used, it's used everywhere.
+            const mid = msg.envelope?.messageId
+            if (mid && this.hub.used.has(`mid:${mid}`)) continue
+            if (mid) this.hub.messageIds.set(key, mid)
             pathOf.set(key, path)
             mails.push({ key, code, recipients: recipientsOf(msg.envelope, msg.headers?.toString('utf8') ?? ''), receivedAt: at })
           }
@@ -383,6 +399,9 @@ export class InboxService {
   private readonly expecting = new Map<string, Expectation>()
   private readonly hub: Hub
 
+  /** Bumped by unlinkAll, so a link in progress knows to give up. */
+  private resets = 0
+
   constructor(
     private readonly store: Store,
     private readonly onCode: CodeListener,
@@ -392,6 +411,7 @@ export class InboxService {
     this.hub = {
       mock,
       used: new Set<string>(),
+      messageIds: new Map<string, string>(),
       settings: (id) => this.store.inboxes.find((i) => i.id === id) ?? null,
       saveFolders: (id, folders) => {
         this.store.inboxes = this.store.inboxes.map((i) => (i.id === id ? { ...i, folders } : i))
@@ -451,6 +471,7 @@ export class InboxService {
       return { ok: false, message: "This computer can't encrypt the password, so HAM won't store it." }
     }
     const email = input.email.trim().toLowerCase()
+    const resets = this.resets
     if (this.mock) {
       if (input.password === 'wrong') return { ok: false, message: 'The email address or app password was rejected.' }
     } else {
@@ -466,6 +487,8 @@ export class InboxService {
         return { ok: false, message: friendly(err) }
       }
     }
+    // Everything was unlinked (a lock reset) while the password was being checked.
+    if (resets !== this.resets) return { ok: false, message: 'Linking was cancelled.' }
     const before = this.store.inboxes.find((i) => i.email === email)
     const settings: InboxSettings = {
       id: before?.id ?? randomUUID(),
@@ -493,6 +516,8 @@ export class InboxService {
 
   /** Unlink every inbox (the app lock's forgotten password). */
   async unlinkAll() {
+    // A link still testing its password mustn't save after this.
+    this.resets++
     const conns = [...this.conns.values()]
     this.conns.clear()
     await Promise.all(conns.map((c) => c.disconnect(true)))
@@ -521,6 +546,8 @@ export class InboxService {
 
   markUsed(key: string) {
     this.hub.used.add(key)
+    const mid = this.hub.messageIds.get(key)
+    if (mid) this.hub.used.add(`mid:${mid}`)
   }
 
   // --- finding accounts ----------------------------------------------------

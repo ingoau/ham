@@ -2,14 +2,14 @@
 .grid { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* The hidden field that holds focus for keyboard, copy and paste while the grid is in use. */
 .grid-sink { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; pointer-events: none; }
-.grid-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; scroll-padding-top: 28px; user-select: none; }
+.grid-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; user-select: none; }
 .grid-body { position: relative; }
 .grid .virtual-item { position: absolute; top: 0; left: 0; right: 0; }
 
 .grid-head {
   position: sticky;
   top: 0;
-  z-index: 3;
+  z-index: 6;
   height: 28px;
   display: grid;
   align-items: stretch;
@@ -102,7 +102,7 @@
 .cell-tags { display: flex; gap: 4px; overflow: hidden; }
 .tag-chip.small { height: 18px; padding: 0 6px; font-size: 11px; gap: 4px; cursor: inherit; }
 
-.grid-group-row { position: sticky; top: 28px; z-index: 2; height: 28px; display: flex; align-items: stretch; background: var(--group-bg); border-bottom: 1px solid var(--row-line); }
+.grid-group-row { position: sticky; top: 28px; z-index: 5; height: 28px; display: flex; align-items: stretch; background: var(--group-bg); border-bottom: 1px solid var(--row-line); }
 .grid-group-cell { position: sticky; left: 0; display: flex; align-items: stretch; }
 .grid-group-row .group-header {
   display: flex;

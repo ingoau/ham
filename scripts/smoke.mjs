@@ -34,7 +34,7 @@ const chooseInMenu = (label) =>
   }, label)
 /** The gear's menu, then the full settings on a section. */
 const settings = async (sectionName) => {
-  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'All settings…' }).click()
   if (sectionName) await page.getByRole('dialog').getByRole('button', { name: sectionName, exact: true }).click()
 }
@@ -348,7 +348,7 @@ try {
   await page.getByRole('menuitemradio', { name: /All accounts/ }).click()
   step('groups by status and saves and switches views')
 
-  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('radio', { name: 'Dark' }).click()
   const dark = await app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)
   if (dark !== 'dark') throw new Error('theme did not change')

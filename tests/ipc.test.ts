@@ -295,5 +295,8 @@ describe('inbox calls', () => {
     expect(inbox.findAddresses).toHaveBeenLastCalledWith(undefined)
     await call('inbox.findAddresses', 'a')
     expect(inbox.findAddresses).toHaveBeenLastCalledWith(undefined)
+    // Inboxes that couldn't be searched still reach the dialog.
+    inbox.findAddresses.mockResolvedValueOnce({ ok: true, addresses: [], failed: [{ email: 'b@example.com', message: 'Timed out' }] } as never)
+    expect(await call('inbox.findAddresses')).toMatchObject({ ok: true, failed: [{ email: 'b@example.com', message: 'Timed out' }] })
   })
 })

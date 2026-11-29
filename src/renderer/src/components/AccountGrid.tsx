@@ -73,6 +73,8 @@ interface Props {
   onToggleAll(): void
   /** The accounts a cell range covers once it's settled (empty for one row). */
   onRangeRows(ids: string[]): void
+  /** Rows moved under a range that was the selection: keep those accounts selected as ticks. */
+  onRangeToPicks(ids: string[]): void
   /** Bumped to shrink the cell range back to the cursor. */
   collapse: number
   onClearSelection(): void
@@ -107,6 +109,10 @@ export function AccountGrid(props: Props) {
     return m
   }, [groups])
   const colIndex = useMemo(() => new Map(columns.map((c, i) => [c.id, i])), [columns])
+  // The row order (to notice rows moving), and the cell range's rows as last settled.
+  const orderKey = order.join('\n')
+  const lastOrder = useRef(orderKey)
+  const settledKey = useRef('')
 
   // The cursor and the selection's other corner, by account and column id so they survive re-sorts.
   const start = props.initialRow && rowIndex.has(props.initialRow) ? props.initialRow : (order[0] ?? null)
@@ -147,11 +153,12 @@ export function AccountGrid(props: Props) {
   }, [cursor.id])
 
   // When rows move (a re-sort, an account changing status), a selected range would cover other accounts: shrink it to the cursor.
-  const orderKey = order.join('\n')
-  const lastOrder = useRef(orderKey)
   useEffect(() => {
     if (lastOrder.current === orderKey) return
     lastOrder.current = orderKey
+    // A range that was the selection keeps its accounts selected, as ticks.
+    if (settledKey.current) props.onRangeToPicks(settledKey.current.split('\n'))
+    settledKey.current = ''
     setAnchor((an) => (an.id === cursor.id && an.col === cursor.col ? an : cursor))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderKey])
@@ -169,8 +176,13 @@ export function AccountGrid(props: Props) {
   }, [selectedId])
 
   // A range over several rows selects those accounts (for the panel and the right-click menu), once it's settled.
-  const rangeRowsKey = !selecting && range.r1 > range.r0 ? order.slice(range.r0, range.r1 + 1).join('\n') : ''
+  // While the mouse is still dragging it out, the last settled range stands (no flicker on a shift-click).
+  const liveKey = range.r1 > range.r0 ? order.slice(range.r0, range.r1 + 1).join('\n') : ''
+  const rangeRowsKey = selecting ? settledKey.current : liveKey
   useEffect(() => {
+    // Rows just moved: the effect below turns the range into ticks instead.
+    if (lastOrder.current !== orderKey) return
+    settledKey.current = rangeRowsKey
     props.onRangeRows(rangeRowsKey ? rangeRowsKey.split('\n') : [])
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rangeRowsKey])
@@ -758,11 +770,15 @@ export function AccountGrid(props: Props) {
       <div
         ref={scrollRef}
         className="grid-scroll"
-        style={{ scrollPaddingLeft: columns[0] ? widthOf(columns[0]) : 0 }}
+        // Keep keyboard moves clear of the frozen Name column, the header and a stuck section header.
+        style={{ scrollPaddingLeft: columns[0] ? widthOf(columns[0]) : 0, scrollPaddingTop: groups.some((g) => g.name !== '') ? HEADER_HEIGHT * 2 : HEADER_HEIGHT }}
         // A click below the rows (or beside them) clears the selection.
         onMouseDown={(e) => {
           const t = e.target as HTMLElement
-          if (e.button === 0 && (t === e.currentTarget || t.classList.contains('grid-body') || t.getAttribute('role') === 'rowgroup')) {
+          const el = e.currentTarget
+          // Not the scrollbars, which are part of the scroller.
+          const onScrollbar = t === el && el.clientWidth > 0 && (e.nativeEvent.offsetX >= el.clientWidth || e.nativeEvent.offsetY >= el.clientHeight)
+          if (e.button === 0 && !onScrollbar && (t === el || t.classList.contains('grid-body') || t.getAttribute('role') === 'rowgroup')) {
             setAnchor(cursor)
             props.onClearSelection()
           }

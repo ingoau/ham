@@ -46,7 +46,6 @@ export function ViewOptions({ view, columns = [], onChange, children }: { view: 
   const sorts: [SortBy, string][] = [...fixed, ...colSorts]
   if (!sorts.some(([v]) => v === view.sortBy)) sorts.push([view.sortBy, 'A hidden column'])
   const dates = sortsNewestFirst(view.sortBy, columns)
-  const anyTpl = false
   return (
     <Popover.Root>
       <Popover.Trigger asChild>{children}</Popover.Trigger>
@@ -69,13 +68,7 @@ export function ViewOptions({ view, columns = [], onChange, children }: { view: 
             </div>
           </div>
           <div className="view-foot">
-            {anyTpl ? (
-              <button className="btn-link strong inline" onClick={() => void window.ham.openExternal('https://jinja.palletsprojects.com/en/stable/templates/')}>
-                Jinja syntax
-              </button>
-            ) : (
-              <span />
-            )}
+            <span />
             <Popover.Close className="btn btn-small">Done</Popover.Close>
           </div>
         </Popover.Content>

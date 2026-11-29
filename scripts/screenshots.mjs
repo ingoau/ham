@@ -74,7 +74,7 @@ const open = (page, text) => row(page, text).locator('.kind-name .name').first()
   await page.waitForSelector('.grid-row')
 
   // A fuller grid: link the demo inbox so a pasted list signs in by itself.
-  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'All settings…' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Linked inbox', exact: true }).click()
   await page.locator('#imap-email').fill('me@example.com')
@@ -145,7 +145,7 @@ const open = (page, text) => row(page, text).locator('.kind-name .name').first()
   await page.keyboard.press('Escape')
 
   // Settings: the gear's menu, the full sheet, and keyboard shortcuts.
-  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await shot(app, 'quick-settings')
   await page.getByRole('button', { name: 'All settings…' }).click()
   await shot(app, 'settings')
@@ -167,13 +167,13 @@ const open = (page, text) => row(page, text).locator('.kind-name .name').first()
 
   // The panel along the bottom, in dark mode.
   await theme(app, 'dark')
-  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('radio', { name: 'Bottom' }).click()
   await page.keyboard.press('Escape')
   await open(page, 'fiona-leads')
   await page.evaluate(() => document.activeElement?.blur())
   await shot(app, 'profile-dark')
-  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('radio', { name: 'Right' }).click()
   await page.keyboard.press('Escape')
 

@@ -268,7 +268,8 @@ export function registerIpc(ctx: IpcContext) {
     'inbox.findAddresses': async (ids: unknown): Promise<FindResult> => {
       const r = await inbox.findAddresses(Array.isArray(ids) ? strArr(ids) : undefined)
       // Addresses only seen in Slack mail might not have a Hack Club account: ask HCA.
-      return r.ok ? { ok: true, addresses: await checkAccounts(r.addresses, mock ? mockAccountExists : hcaAccountExists) } : r
+      // Keep the rest of the result (which inboxes couldn't be searched).
+      return r.ok ? { ...r, addresses: await checkAccounts(r.addresses, mock ? mockAccountExists : hcaAccountExists) } : r
     },
     'dashboard.popOut': (accountId: unknown) => ctx.dashboard()?.popOut(str(accountId)),
     openExternal: async (url: unknown) => {
