@@ -7,7 +7,7 @@ import { app } from 'electron'
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { migrateTemplate } from '@shared/fields'
-import { COLUMN_WIDTH, DEFAULT_COLUMNS, DEFAULT_VIEW, PANEL_SIZE, GROUP_BYS, LINE_KINDS, NO_TAGS, SORT_BYS, STATUS_FILTERS, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type SlackFieldDef, type Theme, type ViewSettings } from '@shared/types'
+import { COLUMN_WIDTH, DEFAULT_COLUMNS, DEFAULT_VIEW, PANEL_SIZE, GROUP_BYS, LINE_KINDS, NO_TAGS, STATUS_FILTERS, isSortBy, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type SlackFieldDef, type Theme, type ViewSettings } from '@shared/types'
 
 export interface StoredAccount extends Account {
   /** Electron session partition holding this account's cookies. */
@@ -247,7 +247,7 @@ export function withDefaults(view: Partial<ViewSettings>): ViewSettings {
             id: s.id.slice(0, 100),
             name: s.name.slice(0, MAX_NAME),
             filter: filterOf(s.filter),
-            sortBy: oneOf(s.sortBy, SORT_BYS, DEFAULT_VIEW.sortBy),
+            sortBy: isSortBy(s.sortBy) ? s.sortBy : DEFAULT_VIEW.sortBy,
             sortDir: oneOf(s.sortDir, ['asc', 'desc'] as const, DEFAULT_VIEW.sortDir),
             groupBy: oneOf(s.groupBy, GROUP_BYS, DEFAULT_VIEW.groupBy),
             groupTpl: tpl(s.groupTpl, DEFAULT_VIEW.groupTpl),
@@ -258,7 +258,7 @@ export function withDefaults(view: Partial<ViewSettings>): ViewSettings {
       : []
   )
   return {
-    sortBy: oneOf(v.sortBy, SORT_BYS, DEFAULT_VIEW.sortBy),
+    sortBy: isSortBy(v.sortBy) ? v.sortBy : DEFAULT_VIEW.sortBy,
     sortDir: oneOf(v.sortDir, ['asc', 'desc'] as const, DEFAULT_VIEW.sortDir),
     groupBy: oneOf(v.groupBy, GROUP_BYS, DEFAULT_VIEW.groupBy),
     groupTpl: tpl(v.groupTpl, DEFAULT_VIEW.groupTpl),
@@ -307,7 +307,8 @@ function size(v: unknown, limits: { min: number; max: number }, fallback: number
 function widthsOf(raw: unknown): Record<string, number> {
   const out: Record<string, number> = {}
   if (!isObj(raw)) return out
-  for (const [id, w] of Object.entries(raw).slice(0, MAX_COLUMNS)) {
+  // The newest widths win once there are too many (older ones are often for columns that are gone).
+  for (const [id, w] of Object.entries(raw).slice(-MAX_COLUMNS)) {
     if (id.length <= 200 && typeof w === 'number' && Number.isFinite(w)) out[id] = size(w, COLUMN_WIDTH, 0)
   }
   return out

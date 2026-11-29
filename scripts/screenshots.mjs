@@ -110,7 +110,7 @@ const open = (page, text) => row(page, text).locator('.kind-name .name').first()
   await page.keyboard.press('Enter')
   await toastsGone(page)
   await shot(app, 'grid-editing')
-  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await page.locator('.apply-btn').click()
   await shot(app, 'apply-review')
   await page.keyboard.press('Escape')
 

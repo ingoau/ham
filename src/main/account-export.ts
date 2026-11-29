@@ -1,7 +1,7 @@
 // The account list as a file: emails and how they're organised, to move to
 // another computer. No sessions, tokens, inbox details or HAM's own ids: groups
 // and tags travel by name, and accounts sign in again after an import.
-import { GROUP_BYS, LINE_KINDS, NO_TAGS, SORT_BYS, STATUS_FILTERS, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type GroupBy, type LineKind, type SortBy, type StatusFilter, type TagColor, type ViewSettings } from '@shared/types'
+import { GROUP_BYS, LINE_KINDS, NO_TAGS, STATUS_FILTERS, isSortBy, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type GroupBy, type LineKind, type SortBy, type StatusFilter, type TagColor, type ViewSettings } from '@shared/types'
 
 export const EXPORT_FORMAT = 'ham-accounts'
 export const EXPORT_VERSION = 1
@@ -121,6 +121,11 @@ function text(v: unknown, what: string, max: number, empty = false): string {
   return s
 }
 
+function sortOf(v: unknown): SortBy {
+  if (!isSortBy(v)) throw new Invalid('The sort order isn’t valid.')
+  return v
+}
+
 function oneOf<T extends string>(v: unknown, allowed: readonly T[], what: string): T {
   if (!allowed.includes(v as T)) throw new Invalid(`${what} isn’t valid.`)
   return v as T
@@ -172,7 +177,7 @@ function readView(v: unknown): ExportedView {
     return x.slice(0, 2000)
   }
   return {
-    sortBy: oneOf(v.sortBy, SORT_BYS, 'The sort order'),
+    sortBy: sortOf(v.sortBy),
     sortDir: oneOf(v.sortDir, ['asc', 'desc'] as const, 'The sort direction'),
     groupBy: oneOf(v.groupBy, GROUP_BYS, 'Group by'),
     groupTpl: tpl(v.groupTpl, 'The group template'),

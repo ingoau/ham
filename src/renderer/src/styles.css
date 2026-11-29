@@ -168,6 +168,8 @@ input:focus-visible { outline-offset: 0; }
 .panel-header h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .panel-header .email { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .panel-actions { display: flex; gap: 0; }
+.panel-links { flex: none; display: flex; gap: 6px; padding: 0 14px 8px; }
+.panel-links .btn { gap: 5px; }
 .panel-sub { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 14px 10px; border-bottom: 1px solid var(--border); }
 .panel-sub .tag-list { flex: 1; }
 .panel-sub .btn { gap: 6px; }
@@ -238,6 +240,10 @@ html.platform-darwin .toolbar { padding-left: 80px; }
 .tool-btn:hover { background: var(--hover); }
 .tool-btn.active { color: var(--accent); }
 .tool-btn .icon-badge { position: static; margin-left: 2px; }
+.tool-icon { position: relative; }
+.tool-icon.active { color: var(--accent); }
+.tool-icon .icon-badge { position: absolute; top: 1px; right: 0; }
+.sort-mark { position: absolute; right: 4px; bottom: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 .search-button {
   width: 180px;
   height: 26px;
@@ -273,9 +279,7 @@ html.platform-darwin .toolbar { padding-left: 80px; }
 .progress-bar span { display: block; height: 100%; background: var(--accent); transition: width 0.3s ease; }
 
 .pending-cluster { display: flex; align-items: center; gap: 2px; margin-right: 6px; }
-.pending-count { height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; margin-right: 2px; border-radius: 6px; background: var(--pending-bg); color: var(--warn-text); font-size: 12px; font-weight: 600; white-space: nowrap; }
-.pending-count .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--pending-mark); }
-.pending-count.has-invalid { background: var(--accent-soft); color: var(--danger); }
+.apply-btn { font-variant-numeric: tabular-nums; }
 
 .badge { flex: none; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
 .tone-warn { color: var(--warn-text); background: var(--warn-bg); }

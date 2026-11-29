@@ -6,8 +6,8 @@ import { CSS } from '@dnd-kit/utilities'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Check, ChevronDown, GripVertical, Lock, Pin } from 'lucide-react'
 import { checkValue } from '@shared/fields'
-import { COLUMN_WIDTH, type Account, type AccountTag, type Density, type SortBy, type ViewSettings } from '@shared/types'
-import { cellText, isEditable, pendingKey, readOnlyReason, type CellContext, type Column } from '../columns'
+import { COLUMN_WIDTH, type Account, type AccountTag, type Density, type ViewSettings } from '@shared/types'
+import { cellText, isDateColumn, isEditable, pendingKey, readOnlyReason, sortFor, type CellContext, type Column } from '../columns'
 import { fillDownTargets, fillTargets, inRange, moveBy, parseTsv, pasteTargets, rangeOf, rangeSize, toTsv, type CellPos, type CellRange } from '../grid'
 import { useStableCallback } from '../hooks'
 import { badgeFor, statusText, type GroupModel, type RowModel } from '../view'
@@ -26,8 +26,6 @@ export const VIRTUAL_AFTER = 200
 const ROW_HEIGHT: Record<Density, number> = { compact: 30, comfortable: 42 }
 const HEADER_HEIGHT = 28
 
-/** Columns a header click can sort by. */
-const SORT_FOR: Record<string, SortBy> = { name: 'line1', email: 'email', status: 'status', added: 'added', 'f:display_name': 'sdisplay', 'f:first': 'hca' }
 
 export interface GridEdit {
   /** pendingKey → value, editable cells only. */
@@ -483,12 +481,17 @@ export function AccountGrid(props: Props) {
 
   /** Double-click a header's edge: as wide as its widest cell (or its title). */
   const fitWidth = (c: Column) => {
-    const suffix = `-${c.id.replace(/[^\w-]/g, '_')}`
-    const cells = [...(scrollRef.current?.querySelectorAll<HTMLElement>(`[id$="${suffix}"]`) ?? [])]
-    const head = scrollRef.current?.querySelector<HTMLElement>(`[data-col="${c.id}"]`)
+    const sel = `[data-col="${window.CSS.escape(c.id)}"]`
+    const cells = [...(scrollRef.current?.querySelectorAll<HTMLElement>(`.grid-row ${sel}`) ?? [])]
+    const head = scrollRef.current?.querySelector<HTMLElement>(`.grid-head ${sel}`)
+    // A part's own content width: the name stack stretches, so measure the text inside it.
+    const partWidth = (k: HTMLElement) => {
+      if (!k.classList.contains('name-stack')) return k.scrollWidth
+      return Math.max(...[...k.querySelectorAll<HTMLElement>('.name, .tag-dots, .sub')].map((t) => (t.classList.contains('tag-dots') ? t.offsetWidth + 6 : t.scrollWidth)), 0) + (k.querySelector('.tag-dots') ? 6 : 0)
+    }
     const contentOf = (el: HTMLElement) => {
       const kids = [...el.children].filter((k) => !k.classList.contains('pending-mark') && !k.classList.contains('fill-handle') && !k.classList.contains('col-resize')) as HTMLElement[]
-      return kids.reduce((n, k) => n + k.scrollWidth, 0) + Math.max(0, kids.length - 1) * 8 + 24
+      return kids.reduce((n, k) => n + partWidth(k), 0) + Math.max(0, kids.length - 1) * 8 + 24
     }
     const widest = Math.max(head ? contentOf(head) : 0, ...cells.map(contentOf))
     if (widest > 0) setWidth(c, widest)
@@ -505,7 +508,6 @@ export function AccountGrid(props: Props) {
       ? `${activeCol.kind === 'name' ? '' : `${cellText(activeAccount, columns[0], ctx)}, `}${activeCol.label}: ${cellText(activeAccount, activeCol, ctx) || 'empty'}${isEditable(activeAccount, activeCol) ? '' : ', read-only'}${rangeSize(range) > 1 ? `, ${rangeSize(range)} cells selected` : ''}`
       : ''
   const anyPicked = picked.size > 0
-  const sortFor = (c: Column) => SORT_FOR[c.id]
 
   const renderRow = (it: Extract<Item, { kind: 'row' }>) => {
     const { row, index } = it
@@ -603,7 +605,9 @@ export function AccountGrid(props: Props) {
             {sort ? (
               <button
                 className="grid-sort"
-                onClick={() => props.onView({ ...view, sortBy: sort, sortDir: sorted && view.sortDir === 'asc' ? 'desc' : 'asc' })}
+                title={sorted ? 'Reverse the order' : `Sort by ${c.label}`}
+                // Dates start with the latest; everything else A–Z.
+                onClick={() => props.onView({ ...view, sortBy: sort, sortDir: sorted ? (view.sortDir === 'asc' ? 'desc' : 'asc') : isDateColumn(c) ? 'desc' : 'asc' })}
               >
                 {label}
               </button>
@@ -659,7 +663,7 @@ export function AccountGrid(props: Props) {
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
         {announce}
       </div>
-      <div ref={scrollRef} className="grid-scroll" style={{ scrollPaddingLeft: columns[0]?.width ?? 0 }} role="grid" aria-label="Accounts" aria-rowcount={order.length} aria-colcount={columns.length} aria-multiselectable="true">
+      <div ref={scrollRef} className="grid-scroll" style={{ scrollPaddingLeft: columns[0] ? widthOf(columns[0]) : 0 }} role="grid" aria-label="Accounts" aria-rowcount={order.length} aria-colcount={columns.length} aria-multiselectable="true">
         {virtual ? (
           <div className="grid-body" style={{ height: virtualizer.getTotalSize(), minWidth: width }}>
             {head}
@@ -855,6 +859,7 @@ const GridRow = memo(function GridRow(p: RowProps) {
           <div
             key={col.id}
             id={cellId(a.id, col.id)}
+            data-col={col.id}
             role="gridcell"
             aria-colindex={ci + 1}
             aria-selected={sel}

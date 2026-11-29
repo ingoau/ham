@@ -40,7 +40,7 @@ export function applyChoice(view: ViewSettings, choice: ViewChoice): ViewSetting
 
 /** What saving the current view as `name` (or over `id`) keeps. */
 export function snapshot(view: ViewSettings, id: string, name: string): SavedView {
-  // Widths go along for the columns it shows, but resizing doesn't count as changing the view.
+  // Widths go along for the columns it shows.
   const colWidths = Object.fromEntries(Object.entries(view.colWidths).filter(([c]) => view.columns.includes(c)))
   return { id, name, filter: view.filter, sortBy: view.sortBy, sortDir: view.sortDir, groupBy: view.groupBy, groupTpl: view.groupTpl, columns: view.columns, colWidths }
 }
@@ -59,7 +59,9 @@ export function isModified(view: ViewSettings, choice: ViewChoice | undefined): 
     view.sortDir !== s.sortDir ||
     view.groupBy !== s.groupBy ||
     (view.groupBy === 'tpl' && view.groupTpl !== s.groupTpl) ||
-    view.columns.join() !== s.columns.join()
+    view.columns.join() !== s.columns.join() ||
+    // A view saved with widths: resizing one of its columns can be saved to it.
+    (!!s.colWidths && view.columns.some((c) => (view.colWidths[c] ?? 0) !== (s.colWidths![c] ?? 0)))
   )
 }
 

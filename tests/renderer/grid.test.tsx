@@ -215,6 +215,34 @@ describe('grid focus and selection', () => {
   })
 })
 
+describe('sorting', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  const names = () => [...document.querySelectorAll('.grid-row .kind-name .name')].map((n) => n.textContent)
+
+  it('sorts by any column from its header, empty cells last both ways', async () => {
+    const list = [acct({ firstName: 'Ann', lastName: 'Zed' }), acct({ firstName: 'Bo', lastName: '' }), acct({ firstName: 'Cy', lastName: 'Ash' })]
+    await mount(list)
+    const header = () => screen.getByRole('columnheader', { name: /Last name/ })
+    fireEvent.click(within(header()).getByRole('button'))
+    expect(names()).toEqual(['Cy Ash', 'Ann Zed', 'Bo'])
+    expect(header().getAttribute('aria-sort')).toBe('ascending')
+    fireEvent.click(within(header()).getByRole('button'))
+    expect(names()).toEqual(['Ann Zed', 'Cy Ash', 'Bo'])
+    expect(header().getAttribute('aria-sort')).toBe('descending')
+  })
+
+  it('offers the columns on show in the sort menu', async () => {
+    await mount([acct()])
+    fireEvent.click(screen.getByRole('button', { name: 'Sort and group' }))
+    const options = [...(document.getElementById('view-sort') as HTMLSelectElement).options].map((o) => o.textContent)
+    expect(options).toEqual(expect.arrayContaining(['Name', 'First name', 'Last name']))
+  })
+})
+
 describe('resizing', () => {
   afterEach(() => {
     cleanup()
@@ -267,7 +295,7 @@ describe('grid apply', () => {
     const ham = await mount([a])
     pick(a, 'f:first')
     fireEvent.paste(sink(), { clipboardData: { getData: () => 'Annie\tLi' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply 2 changes' }))
     const dialog = screen.getByRole('dialog', { name: 'Apply 2 changes' })
     expect(within(dialog).getByText('Annie')).toBeTruthy()
     await act(async () => {
@@ -286,7 +314,7 @@ describe('grid apply', () => {
     pick(a, 'f:first')
     key('X')
     fireEvent.keyDown(editor()!, { key: 'Enter' })
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply 1 change' }))
     await act(async () => {
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Apply 1 change' }))
     })

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ExternalLink, KeyRound, Lock, MessageSquare, Plus, RotateCw, Settings, Tag, UserPlus, X } from 'lucide-react'
+import { ExternalLink, Lock, MessageSquare, MoreHorizontal, Plus, RotateCw, Settings, ShieldCheck, Tag, UserPlus, X } from 'lucide-react'
 import { Toaster, toast } from 'sonner'
 import { FIXED_FIELDS, checkValue, fieldValue, isSlackField, slackCustomFields, type FieldDef } from '@shared/fields'
 import {
@@ -18,10 +18,10 @@ import {
   DEFAULT_VIEW
 } from '@shared/types'
 import { contextFor, linkProblem, setTemplateFields, type BulkPlan } from './bulk'
-import { allColumns, needsAttention, pendingKey, splitPendingKey, visibleColumns, type CellContext, type Column } from './columns'
+import { allColumns, needsAttention, pendingKey, sortValue, splitPendingKey, visibleColumns, type CellContext, type Column } from './columns'
 import { useStableCallback } from './hooks'
 import { useLatched } from './latch'
-import { accountMenu, chipMenu, choiceFor, groupItems, onSlack, sectionMenu, slackTargets, swapped, tagItems, tagMenu } from './menus'
+import { accountMenu, chipMenu, choiceFor, groupItems, sectionMenu, slackTargets, swapped, tagItems, tagMenu } from './menus'
 import { shortcutText } from './shortcuts'
 import { useTemplates } from './templates'
 import { useBulkJob } from './useBulkJob'
@@ -201,19 +201,25 @@ export function App() {
   }, [customFields])
 
   const tv = useGroupTemplates(accounts, app?.view, customFields)
+  const columnsAll = useMemo(() => (app ? allColumns(allFieldDefs, app.view) : []), [app, allFieldDefs])
+  const columns = useMemo(() => visibleColumns(app?.view.columns ?? [], columnsAll), [app?.view.columns, columnsAll])
+  const templates = useColumnTemplates(accounts, columns, customFields)
+  // Sorting by a column (col:<id>) sorts by what it shows.
+  const sortBy = app?.view.sortBy
+  const colKey = useMemo(() => {
+    const col = sortBy?.startsWith('col:') ? columnsAll.find((c) => `col:${c.id}` === sortBy) : undefined
+    return col ? (a: Account) => sortValue(a, col, { groups, tags, templates }) : undefined
+  }, [sortBy, columnsAll, groups, tags, templates])
   // Countdowns tick in their own leaf components (Ticking), so the view is only rebuilt when the data changes.
   const viewModel = useMemo(
     () =>
       app
         ? // The name column is always the best name; its sort is "line1".
-          buildView(accounts, { ...app.view, line1: 'best' }, tv, inboxOn, Date.now(), app.groups, knownTags)
+          buildView(accounts, { ...app.view, line1: 'best' }, tv, inboxOn, Date.now(), app.groups, knownTags, colKey)
         : { groups: [], order: [], visible: [], total: 0, filtering: false, showSub: true, draggable: false },
-    [app, accounts, tv, inboxOn, knownTags]
+    [app, accounts, tv, inboxOn, knownTags, colKey]
   )
 
-  const columnsAll = useMemo(() => (app ? allColumns(allFieldDefs, app.view) : []), [app, allFieldDefs])
-  const columns = useMemo(() => visibleColumns(app?.view.columns ?? [], columnsAll), [app?.view.columns, columnsAll])
-  const templates = useColumnTemplates(accounts, columns, customFields)
   const cellCtx: CellContext = useMemo(() => ({ groups, tags, templates, pending: edits.pending }), [groups, tags, templates, edits.pending])
 
   const selected = selectedId ? (accounts.find((a) => a.id === selectedId) ?? null) : null
@@ -1143,6 +1149,8 @@ export function App() {
   const pickedAccounts = accounts.filter((a) => picked.has(a.id))
   const attention = accounts.filter(needsAttention).length
   const showPanel = bulkMode || !!selected
+  // A drag can't outlive the panel.
+  if (!showPanel && livePanel !== null) setLivePanel(null)
   const panelSize = livePanel ?? clampPanel(view.panel, view.panel === 'right' ? view.panelWidth : view.panelHeight)
 
   const empty =
@@ -1205,25 +1213,34 @@ export function App() {
         </div>
         <div className="panel-actions">
           {signedIn && (
-            <button className="icon-btn" aria-label="Launch Slack" title="Launch Slack" onClick={() => launchSlack(selected)}>
-              <MessageSquare size={15} aria-hidden />
-            </button>
-          )}
-          {signedIn && onSlack(selected) && (
-            <button className="icon-btn" aria-label="Slack tokens" title="Slack tokens" onClick={() => setSheet({ kind: 'slack-tokens', account: selected })}>
-              <KeyRound size={15} aria-hidden />
-            </button>
-          )}
-          {signedIn && (
             <button className="icon-btn" aria-label="Refresh" title={`Refresh (${mod}R)`} onClick={() => void refresh()} disabled={refreshing}>
               <RotateCw size={15} aria-hidden className={refreshing ? 'spin' : undefined} />
             </button>
           )}
+          {/* Everything else for the account (Slack tokens among it), as on a right-click. */}
+          <button className="icon-btn" aria-label="More actions" title="More actions" aria-haspopup="menu" onClick={() => void showContextMenu(selected)}>
+            <MoreHorizontal size={15} aria-hidden />
+          </button>
           <button className="icon-btn" aria-label="Close panel" title="Close (Esc)" onClick={closePanel}>
             <X size={15} aria-hidden />
           </button>
         </div>
       </header>
+      {signedIn && (
+        <div className="panel-links">
+          {/* The two places the account opens in its own window. */}
+          <button className="btn btn-small" onClick={() => launchSlack(selected)}>
+            <MessageSquare size={12} aria-hidden />
+            Slack
+            <ExternalLink size={11} aria-hidden className="muted" />
+          </button>
+          <button className="btn btn-small" onClick={() => openHca(selected)} title={`Open Hack Club Auth (${shortcutText('hca', mac)})`}>
+            <ShieldCheck size={12} aria-hidden />
+            Hack Club Auth
+            <ExternalLink size={11} aria-hidden className="muted" />
+          </button>
+        </div>
+      )}
       <div className="panel-sub">
         <div className="tag-list" aria-label="Tags" role="group">
           {tagsOf(selected).map((t) => (
@@ -1242,12 +1259,6 @@ export function App() {
             {!tagsOf(selected).length && 'Add tag'}
           </button>
         </div>
-        {signedIn && (
-          <button className="btn btn-small" onClick={() => openHca(selected)} title={`Open Hack Club Auth (${shortcutText('hca', mac)})`}>
-            Hack Club Auth
-            <ExternalLink size={12} aria-hidden />
-          </button>
-        )}
       </div>
       <div className="panel-body">
         {pending ? (
@@ -1315,6 +1326,7 @@ export function App() {
         onSaveOverView={saveViewOver}
         onViewMenu={(c) => void showViewMenu(c)}
         columns={columnsAll}
+        shownColumns={columns}
         onAddTemplate={() => setTplDialog({ column: null })}
         onEditTemplate={(c) => c.template && setTplDialog({ column: c.template })}
         pending={reviewRows.length}
@@ -1326,6 +1338,7 @@ export function App() {
         onCancelProgress={bulk.cancel}
         mod={mod}
         undoKey={shortcutText('undo', mac)}
+        filterKey={shortcutText('filter', mac)}
         onOpenPalette={() => setPaletteOpen(true)}
         onAdd={() => setSheet({ kind: 'add', mode: 'one' })}
         settings={

@@ -18,7 +18,10 @@ const GRID_MIN = { right: 360, bottom: 160 }
 
 /** The panel can't push the grid below its minimum, whatever the saved size. */
 export function clampPanel(side: PanelSide, size: number): number {
-  const room = (side === 'right' ? window.innerWidth : window.innerHeight - 40) - GRID_MIN[side]
+  // The space below the toolbar (and any banner), shared by the grid and the panel.
+  const area = document.querySelector('.workspace')?.getBoundingClientRect()
+  const total = side === 'right' ? (area?.width || window.innerWidth) : (area?.height || window.innerHeight - 40)
+  const room = total - GRID_MIN[side]
   return Math.round(Math.max(PANEL_SIZE.min, Math.min(size, PANEL_SIZE.max, Math.max(PANEL_SIZE.min, room))))
 }
 
@@ -37,16 +40,22 @@ export function PanelSplitter({ side, size, onLive, onSize, onReset }: Props) {
       next = clampPanel(side, size - ((horizontal ? ev.clientX : ev.clientY) - p0))
       onLive(next)
     }
+    let done = false
     const up = () => {
+      if (done) return
+      done = true
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', up)
       el.removeEventListener('pointercancel', up)
+      el.removeEventListener('lostpointercapture', up)
       onLive(null)
       if (next !== size) onSize(next)
     }
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', up)
     el.addEventListener('pointercancel', up)
+    // Also if the border goes away mid-drag (Esc closes the panel).
+    el.addEventListener('lostpointercapture', up)
   }
   return (
     <div
@@ -56,7 +65,7 @@ export function PanelSplitter({ side, size, onLive, onSize, onReset }: Props) {
       aria-label="Resize the account panel"
       aria-valuenow={size}
       aria-valuemin={PANEL_SIZE.min}
-      aria-valuemax={PANEL_SIZE.max}
+      aria-valuemax={clampPanel(side, PANEL_SIZE.max)}
       tabIndex={0}
       title="Drag to resize, double-click to reset"
       onPointerDown={start}

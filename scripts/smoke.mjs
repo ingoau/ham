@@ -22,6 +22,16 @@ const firstNames = () => page.locator('.grid-row [id$="-f_first"]').allTextConte
 /** Open an account in the panel: a click on its name. */
 const open = (text) => row(text).locator('.kind-name .name').first().click()
 const section = (name) => page.getByRole('rowgroup', { name })
+/** Pick `label` in the next native context menu HAM shows (Playwright can't click those). */
+const chooseInMenu = (label) =>
+  app.evaluate(({ Menu }, label) => {
+    const popup = Menu.prototype.popup
+    Menu.prototype.popup = function (options) {
+      Menu.prototype.popup = popup
+      this.items.find((i) => i.label === label)?.click()
+      options?.callback?.()
+    }
+  }, label)
 /** The gear's menu, then the full settings on a section. */
 const settings = async (sectionName) => {
   await page.getByRole('button', { name: 'Settings' }).click()
@@ -47,11 +57,11 @@ try {
   await row('fiona-leads').locator('[id$="-f_first"]').click()
   await page.keyboard.type('Fifi')
   await page.keyboard.press('Enter')
-  await page.locator('.pending-count', { hasText: '1 change' }).waitFor({ timeout: 5_000 })
+  await page.getByRole('button', { name: 'Apply 1 change' }).waitFor({ timeout: 5_000 })
   await page.keyboard.press('ControlOrMeta+z')
-  await page.locator('.pending-count').waitFor({ state: 'detached', timeout: 5_000 })
+  await page.locator('.apply-btn').waitFor({ state: 'detached', timeout: 5_000 })
   await page.keyboard.press('ControlOrMeta+Shift+z')
-  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await page.locator('.apply-btn').click()
   await page.getByRole('dialog', { name: 'Apply 1 change' }).getByRole('button', { name: 'Apply 1 change' }).click()
   await page.getByText(/^Applied 1 change$/).waitFor({ timeout: 10_000 })
   if (!(await row('fiona-leads').locator('[id$="-f_first"]').textContent()).includes('Fifi')) throw new Error('grid edit did not apply')
@@ -141,7 +151,9 @@ try {
   step('edits the Slack profile, with fields from Slack')
 
   // Slack tokens: a fresh sign-in's tokens, copied one by one or as a .env.
-  await page.getByRole('button', { name: 'Slack tokens' }).click()
+  // Slack tokens live in the account's menu (⋯, or a right-click on its row): answer the native menu.
+  await chooseInMenu('Get Slack Tokens…')
+  await page.getByRole('button', { name: 'More actions' }).click()
   const tokens = page.getByRole('dialog', { name: 'Slack tokens' })
   await tokens.getByRole('list', { name: 'Tokens' }).waitFor({ timeout: 10_000 })
   if ((await tokens.locator('.token-key').allTextContents()).join() !== 'SLACK_XOXD,SLACK_TEAM_XOXC,SLACK_ENTERPRISE_XOXC') throw new Error('Slack tokens missing')

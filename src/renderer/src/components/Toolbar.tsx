@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { AlertTriangle, ArrowDownUp, ChevronDown, Columns3, ListFilter, Plus, Search, Undo2 } from 'lucide-react'
-import { EMPTY_FILTER, type Account, type AccountFilter, type AccountTag, type ViewSettings } from '@shared/types'
-import type { Column } from '../columns'
+import { DEFAULT_VIEW, EMPTY_FILTER, type Account, type AccountFilter, type AccountTag, type ViewSettings } from '@shared/types'
+import { sortFor, type Column } from '../columns'
 import type { BulkProgress } from '../useBulkJob'
 import { filterCount as countFilters } from '../view'
 import { activeChoice, countFor, isModified, viewChoices, type ViewChoice } from '../views'
@@ -30,6 +30,8 @@ interface Props {
   onSaveOverView(choice: ViewChoice): void
   onViewMenu(choice: ViewChoice): void
   columns: Column[]
+  /** The columns on show, which the sort menu offers. */
+  shownColumns: Column[]
   onAddTemplate(): void
   onEditTemplate(column: Column): void
   pending: number
@@ -41,6 +43,7 @@ interface Props {
   onCancelProgress(): void
   mod: string
   undoKey: string
+  filterKey: string
   onOpenPalette(): void
   onAdd(): void
   /** The settings button with its menu. */
@@ -53,6 +56,11 @@ export function Toolbar(p: Props) {
   const modified = isModified(view, active)
   const activeCount = active ? countFor(p.accounts, active.filter, p.knownTags) : p.shown
   const filterN = countFilters(view.filter, p.knownTags)
+  // Lit only when the order or grouping isn't the default (name A–Z, your own groups).
+  const sorted = view.sortBy !== DEFAULT_VIEW.sortBy || view.sortDir !== DEFAULT_VIEW.sortDir || view.groupBy !== DEFAULT_VIEW.groupBy
+  const sortCol = p.shownColumns.find((c) => sortFor(c) === view.sortBy)
+  const sortName = view.sortBy === 'manual' ? 'your order' : (sortCol?.label ?? 'Name')
+  const sortTitle = `Sort and group: by ${sortName}${view.sortBy !== 'manual' && view.sortDir === 'desc' ? ', reversed' : ''}${view.groupBy !== 'none' ? ', grouped' : ''}`
   return (
     <header className="toolbar">
       <span className="brand">HAM</span>
@@ -89,23 +97,32 @@ export function Toolbar(p: Props) {
         onNewTag={p.onNewTag}
         onTagMenu={p.onTagMenu}
       >
-        <button data-filter-button className={`tool-btn${p.filtering ? ' active' : ''}`} aria-label={p.filtering ? `Filter (${filterN} on)` : 'Filter'}>
-          <ListFilter size={14} aria-hidden />
-          <span className="tool-label">Filter</span>
+        <button
+          data-filter-button
+          className={`icon-btn tool-icon${p.filtering ? ' active' : ''}`}
+          aria-label={p.filtering ? `Filter (${filterN} on)` : 'Filter'}
+          title={`Filter (${p.filterKey})`}
+        >
+          <ListFilter size={15} aria-hidden />
           {p.filtering && <span className="icon-badge" aria-hidden>{filterN}</span>}
         </button>
       </FilterMenu>
+      <ViewOptions view={view} columns={p.shownColumns} onChange={p.onView}>
+        <button className={`icon-btn tool-icon${sorted ? ' active' : ''}`} aria-label="Sort and group" title={sortTitle}>
+          <ArrowDownUp size={15} aria-hidden />
+          {sorted && <span className="sort-mark" aria-hidden />}
+        </button>
+      </ViewOptions>
+      <ColumnsMenu view={view} all={p.columns} onView={p.onView} onAddTemplate={p.onAddTemplate} onEditTemplate={p.onEditTemplate}>
+        <button className="icon-btn tool-icon" aria-label="Columns" title="Columns">
+          <Columns3 size={15} aria-hidden />
+        </button>
+      </ColumnsMenu>
       {p.filtering && (
         <button className="btn-link strong inline clear-filter" onClick={() => p.onFilter(EMPTY_FILTER)}>
           Clear filter
         </button>
       )}
-      <ViewOptions view={view} onChange={p.onView}>
-        <button className="tool-btn" aria-label="Sort and group">
-          <ArrowDownUp size={14} aria-hidden />
-          <span className="tool-label">Sort</span>
-        </button>
-      </ViewOptions>
 
       <span className="toolbar-space" />
 
@@ -125,19 +142,20 @@ export function Toolbar(p: Props) {
 
       {p.pending > 0 && (
         <div className="pending-cluster" role="group" aria-label="Unapplied changes">
-          <span className={`pending-count${p.invalid ? ' has-invalid' : ''}`} role="status">
-            <span className="dot" aria-hidden />
-            {p.pending} {p.pending === 1 ? 'change' : 'changes'}
-            {p.invalid > 0 && ` · ${p.invalid} invalid`}
-          </span>
           <button className="icon-btn" aria-label="Undo" title={`Undo (${p.undoKey})`} onClick={p.onUndo}>
             <Undo2 size={14} aria-hidden />
           </button>
           <button className="btn btn-small btn-quiet" onClick={p.onDiscard}>
             Discard
           </button>
-          <button className="btn btn-small btn-primary" onClick={p.onApply}>
-            Apply
+          <button
+            className={`btn btn-small btn-primary apply-btn${p.invalid ? ' has-invalid' : ''}`}
+            title={p.invalid ? `${p.invalid} can’t be applied as typed` : undefined}
+            onClick={p.onApply}
+          >
+            {p.invalid > 0 && <AlertTriangle size={12} aria-hidden />}
+            Apply {p.pending} {p.pending === 1 ? 'change' : 'changes'}
+            {p.invalid > 0 && <span className="visually-hidden">, {p.invalid} invalid</span>}
           </button>
         </div>
       )}
@@ -147,11 +165,6 @@ export function Toolbar(p: Props) {
         <span className="search-label">Search</span>
         <kbd>{p.mod}K</kbd>
       </button>
-      <ColumnsMenu view={view} all={p.columns} onView={p.onView} onAddTemplate={p.onAddTemplate} onEditTemplate={p.onEditTemplate}>
-        <button className="icon-btn" aria-label="Columns" title="Columns">
-          <Columns3 size={15} aria-hidden />
-        </button>
-      </ColumnsMenu>
       <button className="icon-btn" aria-label="Add account" title={`Add accounts (${p.mod}N)`} onClick={p.onAdd}>
         <Plus size={16} aria-hidden />
       </button>

@@ -129,10 +129,13 @@ export interface UpdateInfo {
 export type Theme = 'system' | 'light' | 'dark'
 
 export type LineKind = 'best' | 'local' | 'hca' | 'sfull' | 'sdisplay' | 'email' | 'tpl' | 'none'
-export type SortBy = 'manual' | 'line1' | 'hca' | 'sdisplay' | 'email' | 'added' | 'status'
+/** A fixed sort, or `col:<column id>`: by what a grid column shows. */
+export type SortBy = 'manual' | 'line1' | 'hca' | 'sdisplay' | 'email' | 'added' | 'status' | `col:${string}`
 export type GroupBy = 'none' | 'status' | 'domain' | 'slack' | 'tpl'
 export const LINE_KINDS: readonly LineKind[] = ['best', 'local', 'hca', 'sfull', 'sdisplay', 'email', 'tpl', 'none']
 export const SORT_BYS: readonly SortBy[] = ['manual', 'line1', 'hca', 'sdisplay', 'email', 'added', 'status']
+export const isSortBy = (v: unknown): v is SortBy =>
+  typeof v === 'string' && ((SORT_BYS as readonly string[]).includes(v) || (v.startsWith('col:') && v.length > 4 && v.length <= 200))
 export const GROUP_BYS: readonly GroupBy[] = ['none', 'status', 'domain', 'slack', 'tpl']
 
 export interface ViewSettings {

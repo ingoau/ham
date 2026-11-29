@@ -2,9 +2,10 @@
 // field ("f:<field id>") and, with template columns on, one per template
 // ("t:<template column id>"). A view keeps the ids of the columns it shows.
 import { fieldEditable, fieldValue, GROUP_HAM, type FieldDef } from '@shared/fields'
-import type { Account, AccountGroup, AccountTag, TemplateColumn, ViewSettings } from '@shared/types'
+import type { Account, AccountGroup, AccountTag, SortBy, TemplateColumn, ViewSettings } from '@shared/types'
 import { skipReason } from './bulk'
 import { bestName, formatDate } from './util'
+import { STATUS_RANK } from './view'
 
 export type ColumnKind = 'name' | 'email' | 'status' | 'tags' | 'group' | 'expires' | 'added' | 'field' | 'template'
 
@@ -111,6 +112,42 @@ export function cellText(a: Account, col: Column, ctx: CellContext): string {
     }
   }
 }
+
+/** The sort for a column: a fixed one where there is one, otherwise by what the column shows. */
+export function sortFor(col: Column): SortBy {
+  switch (col.kind) {
+    case 'name':
+      return 'line1'
+    case 'email':
+      return 'email'
+    case 'status':
+      return 'status'
+    case 'added':
+      return 'added'
+    default:
+      return `col:${col.id}`
+  }
+}
+
+export const isDateColumn = (col: Column | undefined) => col?.kind === 'expires' || col?.kind === 'added'
+
+/** What a column sorts an account by (saved values, not unapplied edits): null when it's empty. */
+export function sortValue(a: Account, col: Column, ctx: Omit<CellContext, 'pending'>): string | number | null {
+  switch (col.kind) {
+    case 'status':
+      return STATUS_RANK[a.status]
+    case 'expires':
+      return a.expiresAt ? Date.parse(a.expiresAt) || null : null
+    case 'added':
+      return Date.parse(a.addedAt) || null
+    default: {
+      const text = cellText(a, col, { ...ctx, pending: NO_PENDING }).trim()
+      return text ? text : null
+    }
+  }
+}
+
+const NO_PENDING: ReadonlyMap<string, string> = new Map()
 
 export function statusLabel(a: Account): string {
   switch (a.status) {
