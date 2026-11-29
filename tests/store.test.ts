@@ -103,7 +103,8 @@ describe('an unreadable file', () => {
     expect(read(file).accounts[0].id).toBe('a')
   })
 
-  it('is left alone when it can’t be read at all, and nothing is written this session', () => {
+  // chmod 000 doesn't stop reads on Windows.
+  it.skipIf(process.platform === 'win32')('is left alone when it can’t be read at all, and nothing is written this session', () => {
     const file = tempFile()
     const text = JSON.stringify({ version: 3, accounts: [account('a')] })
     writeFileSync(file, text)
