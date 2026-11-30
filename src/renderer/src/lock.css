@@ -152,8 +152,8 @@
   display: grid;
   place-items: center;
   border-radius: 12px;
-  background: var(--neutral-bg);
-  color: var(--neutral-text);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .lf-title { margin: 0; line-height: 1; }
 .lf-wordmark {
