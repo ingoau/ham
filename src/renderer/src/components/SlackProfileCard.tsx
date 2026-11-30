@@ -164,7 +164,7 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
     // Without a session the fields are hidden, so there's nothing to lose.
     isDirty: () => session && changed.some((f) => (draft[f.id] ?? '') !== (base.current.values[f.id] ?? '')),
     revert: () => {
-      if (!dirty) return false
+      if (!session || !dirty) return false
       revert()
       return true
     }

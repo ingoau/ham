@@ -4,7 +4,8 @@
 import { GROUP_BYS, LINE_KINDS, NO_TAGS, STATUS_FILTERS, isSortBy, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type GroupBy, type LineKind, type SortBy, type StatusFilter, type TagColor, type ViewSettings } from '@shared/types'
 
 export const EXPORT_FORMAT = 'ham-accounts'
-export const EXPORT_VERSION = 1
+/** v2: None grouping ('flat') and the parts of Needs attention in the filter, which older HAM can't read. */
+export const EXPORT_VERSION = 2
 /** Bigger files aren't read. */
 export const MAX_EXPORT_BYTES = 20 * 1024 * 1024
 const MAX_ACCOUNTS = 10_000
@@ -206,7 +207,7 @@ export function parseExport(raw: string): ParseResult {
   if (!isObject(data) || data.format !== EXPORT_FORMAT) return { ok: false, message: 'This file isn’t a HAM accounts file' }
   if (typeof data.version !== 'number') return { ok: false, message: 'This file has no version' }
   if (data.version > EXPORT_VERSION) return { ok: false, message: 'This file is from a newer version of HAM. Update HAM to import it.' }
-  if (data.version !== EXPORT_VERSION) return { ok: false, message: `HAM can’t read version ${data.version} of this file` }
+  if (data.version < 1 || !Number.isInteger(data.version)) return { ok: false, message: `HAM can’t read version ${data.version} of this file` }
   try {
     const accounts = distinct(
       list(data.accounts, 'Accounts', MAX_ACCOUNTS).map((a, i) => readAccount(a, i + 1)),

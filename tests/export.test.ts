@@ -34,7 +34,7 @@ afterAll(removeTempDirs)
 describe('buildExport', () => {
   it('keeps the list, its organisation and the view, by name', () => {
     const file = buildExport(src, null, NOW)
-    expect(file).toMatchObject({ format: 'ham-accounts', version: 1, exportedAt: NOW.toISOString() })
+    expect(file).toMatchObject({ format: 'ham-accounts', version: 2, exportedAt: NOW.toISOString() })
     expect(file.accounts).toEqual([
       { email: 'ada@example.com', localName: 'Ada (main)', group: 'Clubs', tags: ['Lead', 'Test'], pinned: true },
       { email: 'bob@example.com', localName: '', group: null, tags: [], pinned: false },
@@ -101,8 +101,12 @@ describe('parseExport', () => {
     expect(r.ok && r.file.view).not.toHaveProperty('secret')
   })
 
+  it('reads files from older HAM', () => {
+    expect(parseExport(fileText({ version: 1 }))).toMatchObject({ ok: true, file: { version: 2 } })
+  })
+
   it('refuses unknown versions', () => {
-    expect(parseExport(fileText({ version: 2 }))).toMatchObject({ ok: false, message: expect.stringContaining('newer version') })
+    expect(parseExport(fileText({ version: 3 }))).toMatchObject({ ok: false, message: expect.stringContaining('newer version') })
     expect(parseExport(fileText({ version: 0 }))).toMatchObject({ ok: false, message: expect.stringContaining('version 0') })
     expect(parseExport(fileText({ version: '1' }))).toMatchObject({ ok: false })
   })

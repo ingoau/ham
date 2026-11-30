@@ -111,6 +111,14 @@ describe('loading', () => {
     expect(write({ activeView: 'attention', filter: { ...old, tags: ['a'] } }).filter.status).toEqual(['signed-out', 'attention'])
   })
 
+  it('runs the v6 view migrations once, so a later My groups or Signed out pick stays', () => {
+    const file = tempFile()
+    writeFileSync(file, JSON.stringify({ version: 6, accounts: [], view: { groupBy: 'none', activeView: 'attention', filter: { tags: [], tagMode: 'any', status: ['signed-out', 'attention'] } } }))
+    const view = new Store(file).view
+    expect(view.groupBy).toBe('none')
+    expect(view.filter.status).toEqual(['signed-out', 'attention'])
+  })
+
   it('fills in missing view settings', () => {
     const view = withDefaults({ filter: { tags: ['a', 3 as unknown as string], tagMode: 'bogus' as 'any', status: ['signed-in', 'nope' as 'adding'] } })
     expect(view).toMatchObject({ ...DEFAULT_VIEW, filter: { tags: ['a'], tagMode: 'any', status: ['signed-in'] } })
