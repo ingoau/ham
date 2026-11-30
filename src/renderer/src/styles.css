@@ -46,9 +46,11 @@
   --accent-text: #ffffff;
   --accent-soft: #fdecee;
   /* One role per colour: ink for primary actions, red for destructive actions and errors, blue for focus, selection and links. */
-  --primary: #1c1917;
-  --primary-hover: #3a3532;
+  --primary: #cc2a43;
+  --primary-hover: #b3243b;
   --primary-text: #ffffff;
+  --control: #1c1917;
+  --control-text: #ffffff;
   --select-soft: rgba(37, 99, 235, 0.1);
   --link: #1d4ed8;
   --focus: #2563eb;
@@ -60,7 +62,7 @@
   --scroll-thumb: rgba(28, 25, 23, 0.22);
   --scroll-thumb-hover: rgba(28, 25, 23, 0.38);
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2357534e' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  accent-color: var(--primary);
+  accent-color: var(--control);
   --danger-border: #e8b9c1;
   --warn-bg: #fff4e0;
   --warn-border: #f3d9a8;
@@ -123,9 +125,11 @@
     --accent-hover: #e04a60;
     --accent-text: #ffffff;
     --accent-soft: rgba(211, 58, 80, 0.16);
-    --primary: #f5f5f4;
-    --primary-hover: #d6d3d1;
-    --primary-text: #1c1917;
+    --primary: #d33a50;
+    --primary-hover: #e04a60;
+    --primary-text: #ffffff;
+    --control: #f5f5f4;
+    --control-text: #1c1917;
     --select-soft: rgba(79, 143, 247, 0.18);
     --link: #7aa9ff;
     --focus: #6ea2ff;
@@ -444,7 +448,7 @@ button.error-chip:active { background: color-mix(in srgb, var(--danger) 26%, var
   justify-content: center;
   color: #ffffff;
 }
-.checkbox.on { background: var(--primary); border-color: var(--primary); color: var(--primary-text); display: flex; }
+.checkbox.on { background: var(--control); border-color: var(--control); color: var(--control-text); display: flex; }
 
 .avatar {
   position: relative;

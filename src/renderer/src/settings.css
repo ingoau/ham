@@ -136,7 +136,7 @@
 .st-tile { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 0; border-radius: 9px; background: transparent; color: var(--text); font-size: 13px; text-align: left; }
 .st-tile:hover { background: var(--hover); }
 .st-tile[aria-checked='true'] { font-weight: 600; }
-.st-tile[aria-checked='true'] .st-tile-preview { box-shadow: 0 0 0 2px var(--primary); }
+.st-tile[aria-checked='true'] .st-tile-preview { box-shadow: 0 0 0 2px var(--control); }
 .st-tile[aria-checked='true']:hover { background: transparent; }
 .st-tile-preview { height: 60px; display: flex; overflow: hidden; border: 1px solid var(--tile-border); border-radius: 6px; }
 .st-tile-preview > span:first-child { width: 34%; }
@@ -156,8 +156,8 @@
 
 /* Switch. */
 .st-switch { position: relative; width: 32px; height: 19px; flex: none; padding: 0; border: 0; border-radius: 10px; background: var(--border-strong); transition: background 0.12s; }
-.st-switch[aria-checked='true'] { background: var(--primary); }
-.st-switch[aria-checked='true'] .st-switch-knob { background: var(--primary-text); }
+.st-switch[aria-checked='true'] { background: var(--control); }
+.st-switch[aria-checked='true'] .st-switch-knob { background: var(--control-text); }
 .st-switch-knob { position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); transition: transform 0.12s; }
 .st-switch[aria-checked='true'] .st-switch-knob { transform: translateX(13px); }
 
