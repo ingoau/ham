@@ -98,6 +98,19 @@ describe('loading', () => {
     expect(new Store(tempFile()).view.groupBy).toBe('flat')
   })
 
+  it('moves the Needs attention view off its old filter, which took in Signed out', () => {
+    const write = (view: object) => {
+      const file = tempFile()
+      writeFileSync(file, JSON.stringify({ version: 5, accounts: [], view }))
+      return new Store(file).view
+    }
+    const old = { tags: [], tagMode: 'any', status: ['signed-out', 'attention'] }
+    expect(write({ activeView: 'attention', filter: old }).filter.status).toEqual(['attention'])
+    // The same statuses picked by hand on another view, or with tags, stay as they are.
+    expect(write({ activeView: 'all', filter: old }).filter.status).toEqual(['signed-out', 'attention'])
+    expect(write({ activeView: 'attention', filter: { ...old, tags: ['a'] } }).filter.status).toEqual(['signed-out', 'attention'])
+  })
+
   it('fills in missing view settings', () => {
     const view = withDefaults({ filter: { tags: ['a', 3 as unknown as string], tagMode: 'bogus' as 'any', status: ['signed-in', 'nope' as 'adding'] } })
     expect(view).toMatchObject({ ...DEFAULT_VIEW, filter: { tags: ['a'], tagMode: 'any', status: ['signed-in'] } })

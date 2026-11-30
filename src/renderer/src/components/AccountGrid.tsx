@@ -135,6 +135,7 @@ export function AccountGrid(props: Props) {
   const orderKey = order.join('\n')
   const lastOrder = useRef(orderKey)
   const settledKey = useRef('')
+  const settledCol = useRef<string | undefined>(undefined)
 
   // The cursor and the selection's other corner, by account and column id so they survive re-sorts.
   const start = props.initialRow && rowIndex.has(props.initialRow) ? props.initialRow : (order[0] ?? null)
@@ -185,6 +186,7 @@ export function AccountGrid(props: Props) {
     // A range that was the selection keeps its accounts selected, as ticks.
     if (settledKey.current) props.onRangeToPicks(settledKey.current.split('\n'))
     settledKey.current = ''
+    settledCol.current = undefined
     setAnchor((an) => (an.id === cursor.id && an.col === cursor.col ? an : cursor))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderKey])
@@ -205,6 +207,9 @@ export function AccountGrid(props: Props) {
   // While the mouse is still dragging it out, the last settled range stands (no flicker on a shift-click).
   const liveKey = range.r1 > range.r0 ? order.slice(range.r0, range.r1 + 1).join('\n') : ''
   const rangeRowsKey = selecting ? settledKey.current : liveKey
+  // The range's one column (for the bulk panel), held like the rows while the mouse is still down.
+  const liveCol = liveKey && range.c0 === range.c1 ? columns[range.c0]?.id : undefined
+  const rangeColId = selecting ? settledCol.current : liveCol
   const rangeOrder = useRef(orderKey)
   useEffect(() => {
     // Rows just moved: the effect above has turned the range into ticks and collapses it, so these rows aren't the range's accounts.
@@ -213,9 +218,10 @@ export function AccountGrid(props: Props) {
       return
     }
     settledKey.current = rangeRowsKey
-    props.onRangeRows(rangeRowsKey ? rangeRowsKey.split('\n') : [], range.c0 === range.c1 ? columns[range.c0]?.id : undefined)
+    settledCol.current = rangeColId
+    props.onRangeRows(rangeRowsKey ? rangeRowsKey.split('\n') : [], rangeColId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rangeRowsKey, orderKey])
+  }, [rangeRowsKey, rangeColId, orderKey])
 
   // Asked to drop the selection (the × on the selection bar, a click on empty space).
   useEffect(() => {

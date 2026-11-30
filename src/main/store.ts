@@ -104,6 +104,10 @@ function migrate(raw: Record<string, unknown>): StoreFile {
     if (view.groupBy === 'none') view.groupBy = 'flat'
     view.savedViews = view.savedViews.map((s) => (s.groupBy === 'none' ? { ...s, groupBy: 'flat' } : s))
   }
+  // Needs attention no longer takes in Signed out: a store left on that view with its old filter would still show signed-out accounts.
+  const st = view.filter.status
+  if (view.activeView === 'attention' && !view.filter.tags.length && st.length === 2 && st.includes('attention') && st.includes('signed-out'))
+    view.filter = { ...view.filter, status: ['attention'] }
   const accounts = (Array.isArray(raw.accounts) ? raw.accounts : []) as (Partial<StoredAccount> | null)[]
   return {
     version: 5,

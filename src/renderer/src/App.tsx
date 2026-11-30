@@ -581,7 +581,7 @@ export function App() {
       case 'select':
         return togglePick(account.id, false)
       case 'deselect':
-        return setPicked(new Set())
+        return clearSelection()
       case 'export':
         return void exportAccounts(list)
       case 'copy':
