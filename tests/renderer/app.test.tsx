@@ -189,7 +189,7 @@ describe('App: range selection', () => {
     fireEvent.click(check(list[2]), { shiftKey: true })
     const checked = [...document.querySelectorAll('.grid-row.checked .kind-name')].map((el) => el.id)
     expect(checked).toEqual([list[0], list[1], list[2]].map((a) => cellId(a.id, 'name')))
-    expect(screen.getByText('3 selected')).toBeTruthy()
+    expect(screen.getByText('3 accounts selected')).toBeTruthy()
   })
 
   it('extends the cell selection with Shift+arrow', async () => {

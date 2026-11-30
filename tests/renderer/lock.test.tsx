@@ -69,7 +69,7 @@ describe('the lock gate', () => {
   })
 
   it('unlocks with the password and shows what went wrong', async () => {
-    const api = await mount(status(), { unlock: vi.fn(async () => ({ ok: false, message: 'Wrong password.' })) })
+    const api = await mount(status(), { unlock: vi.fn(async () => ({ ok: false, message: 'Wrong password' })) })
     expect(screen.queryByText('accounts')).toBeNull()
     const input = screen.getByLabelText('Password') as HTMLInputElement
     fireEvent.change(input, { target: { value: 'guess' } })
@@ -77,7 +77,7 @@ describe('the lock gate', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Unlock' }))
     })
     expect(api.unlock).toHaveBeenCalledWith('guess')
-    expect(screen.getByRole('alert').textContent).toBe('Wrong password.')
+    expect(screen.getByRole('alert').textContent).toBe('Wrong password')
     expect(input.value).toBe('')
   })
 
@@ -134,7 +134,7 @@ describe('the lock gate', () => {
   it('resets only after confirming', async () => {
     const api = await mount(status())
     fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }))
-    expect(screen.getByRole('heading', { name: 'Reset the app lock?' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Sign out of all accounts and reset app lock?' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(api.reset).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }))

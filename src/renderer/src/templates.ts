@@ -85,7 +85,7 @@ export class TemplateEngine {
         const chunk = this.inFlight
         this.inFlight = null
         this.disarm()
-        chunk.resolve(data.results)
+        chunk.resolve(data.results.map((r, i) => (r.ok ? r : { ok: false, error: formatTemplateError(r.error, chunk.jobs[i]?.tpl) })))
         this.pump()
       }
     }
@@ -144,6 +144,42 @@ export class TemplateEngine {
     }
     return keys.map((k) => found.get(k)!)
   }
+}
+
+/** The bracket left open in a tag's expression, if the tag holds more ( or [ than it closes. */
+function unclosedBracket(tag: string): string | null {
+  const open: string[] = []
+  // Brackets inside string literals don't count.
+  for (const ch of tag.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '')) {
+    if (ch === '(' || ch === '[') open.push(ch)
+    else if ((ch === ')' && open.at(-1) === '(') || (ch === ']' && open.at(-1) === '[')) open.pop()
+  }
+  return open.at(-1) ?? null
+}
+
+/**
+ * A parser error as people read it: nunjucks' own wording ("unexpected token: }}", "parseAggregate: expected comma")
+ * tidied up and starting with a capital ("Unexpected }}"). With the template, an "Unexpected }}" after an open
+ * bracket says so ("Unclosed ( before }}").
+ */
+export function formatTemplateError(message: string, tpl?: string): string {
+  const unexpectedEnd = /^(?:\w+:\s+)?unexpected token:\s*(}}|%})\s*$/i.exec(String(message || '').trim())
+  if (unexpectedEnd && tpl) {
+    const end = unexpectedEnd[1]
+    for (const m of tpl.matchAll(end === '}}' ? /\{\{([\s\S]*?)\}\}/g : /\{%([\s\S]*?)%\}/g)) {
+      const bracket = unclosedBracket(m[1])
+      if (bracket) return `Unclosed ${bracket} before ${end}`
+    }
+  }
+  const text = String(message || '')
+    .replace(/^\w+:\s+(?=expected|unexpected)/i, '')
+    .replace(/\bunexpected token:\s*/gi, 'unexpected ')
+    .replace(/\bvariable end\b/g, '}}')
+    .replace(/\bblock end\b/g, '%}')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!text) return 'Template error'
+  return text[0].toUpperCase() + text.slice(1)
 }
 
 export const templates = new TemplateEngine()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allFields, checkValue, fieldEditable, isValidTimezone, migrateTemplate, slugKey, templateAccount, templatePath } from '../src/shared/fields'
+import { allFields, checkValue, fieldEditable, fieldLabel, isValidTimezone, migrateTemplate, sentenceCase, slackCustomFields, slugKey, templateAccount, templatePath } from '../src/shared/fields'
 import type { Account, SlackFieldDef } from '../src/shared/types'
 
 const schema: SlackFieldDef[] = [
@@ -88,5 +88,37 @@ describe('template paths', () => {
     expect(migrateTemplate('{{ account.email }} {{ account.local }} {{ account.hca.first }} {{ account.slack.fields.school }}')).toBe(
       '{{ account.email }} {{ account.local }} {{ account.hca.first }} {{ account.slack.fields.school }}'
     )
+  })
+})
+
+describe('sentenceCase', () => {
+  it('sentence-cases Title Case labels, keeping the first word', () => {
+    expect(sentenceCase('Name Pronunciation')).toBe('Name pronunciation')
+    expect(sentenceCase('Fav Food(s)')).toBe('Fav food(s)')
+    expect(sentenceCase('What Are You Working On?')).toBe('What are you working on?')
+  })
+
+  it('keeps acronyms, mixed-case words and a few names', () => {
+    expect(sentenceCase('Personal Website URL')).toBe('Personal website URL')
+    expect(sentenceCase('Your GitHub Username')).toBe('Your GitHub username')
+    expect(sentenceCase('Favorite Hack Club Event')).toBe('Favorite Hack Club event')
+    expect(sentenceCase('Slack Handle')).toBe('Slack handle')
+    expect(sentenceCase('Your Discord Tag')).toBe('Your Discord tag')
+    expect(sentenceCase('Do I Know You')).toBe('Do I know you')
+  })
+
+  it('leaves single words and labels not in Title Case alone', () => {
+    expect(sentenceCase('School')).toBe('School')
+    expect(sentenceCase('Favourite food')).toBe('Favourite food')
+    expect(sentenceCase('Club Of The Year')).toBe('Club of the year')
+    expect(sentenceCase('Fun fact About Me')).toBe('Fun fact About Me')
+    expect(sentenceCase('')).toBe('')
+  })
+
+  it('names a link field’s halves from the sentence-cased label', () => {
+    const [text, url] = slackCustomFields([{ id: 'Xf1', section: 'S1', sectionLabel: 'Links', label: 'Personal Site', hint: '', kind: 'link', editable: true, key: 'site' }])
+    expect(fieldLabel(text)).toBe('Personal site: display text')
+    expect(fieldLabel(url)).toBe('Personal site: URL')
+    expect(fieldLabel(allFields([])[0])).toBe('Local name')
   })
 })

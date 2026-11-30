@@ -131,12 +131,13 @@ export type Theme = 'system' | 'light' | 'dark'
 export type LineKind = 'best' | 'local' | 'hca' | 'sfull' | 'sdisplay' | 'email' | 'tpl' | 'none'
 /** A fixed sort, or `col:<column id>`: by what a grid column shows. */
 export type SortBy = 'manual' | 'line1' | 'hca' | 'sdisplay' | 'email' | 'added' | 'status' | `col:${string}`
-export type GroupBy = 'none' | 'status' | 'domain' | 'slack' | 'tpl'
+/** `flat`: no grouping (None). `none`: the user's own groups (My groups); the name is from before None, kept for stored views. */
+export type GroupBy = 'flat' | 'none' | 'status' | 'domain' | 'slack' | 'tpl'
 export const LINE_KINDS: readonly LineKind[] = ['best', 'local', 'hca', 'sfull', 'sdisplay', 'email', 'tpl', 'none']
 export const SORT_BYS: readonly SortBy[] = ['manual', 'line1', 'hca', 'sdisplay', 'email', 'added', 'status']
 export const isSortBy = (v: unknown): v is SortBy =>
   typeof v === 'string' && ((SORT_BYS as readonly string[]).includes(v) || (v.startsWith('col:') && v.length > 4 && v.length <= 200))
-export const GROUP_BYS: readonly GroupBy[] = ['none', 'status', 'domain', 'slack', 'tpl']
+export const GROUP_BYS: readonly GroupBy[] = ['flat', 'none', 'status', 'domain', 'slack', 'tpl']
 
 export interface ViewSettings {
   sortBy: SortBy
@@ -199,14 +200,19 @@ export const BUILTIN_VIEWS = ['all', 'attention'] as const
 /** Column and panel sizes are kept within these. */
 export const COLUMN_WIDTH = { min: 60, max: 800 } as const
 export const PANEL_WIDTH = 360
-export const PANEL_HEIGHT = 320
+/** 0: the bottom panel was never resized, so it takes PANEL_HEIGHT_SHARE of the window. */
+export const PANEL_HEIGHT = 0
+export const PANEL_HEIGHT_SHARE = 0.45
 export const PANEL_SIZE = { min: 240, max: 1400 } as const
 
-export const DEFAULT_COLUMNS = ['name', 'email', 'f:display_name', 'f:title', 'f:pronouns', 'status', 'expires']
+export const DEFAULT_COLUMNS = ['name', 'email', 'status', 'f:display_name', 'f:title', 'f:pronouns', 'expires']
 
-/** Status buckets for the sidebar filter. */
-export type StatusFilter = 'signed-in' | 'signed-out' | 'attention' | 'adding'
-export const STATUS_FILTERS: readonly StatusFilter[] = ['signed-in', 'signed-out', 'attention', 'adding']
+/** The sign-in problems that make up 'attention' (Needs attention). */
+export const ATTENTION_PARTS = ['needs2fa', 'passkey', 'no-account', 'failed'] as const
+export type AttentionPart = (typeof ATTENTION_PARTS)[number]
+/** Status buckets for the sidebar filter. 'attention' stands for all of ATTENTION_PARTS; a part on its own narrows it. */
+export type StatusFilter = 'signed-in' | 'signed-out' | 'attention' | 'adding' | AttentionPart
+export const STATUS_FILTERS: readonly StatusFilter[] = ['signed-in', 'signed-out', 'attention', 'adding', ...ATTENTION_PARTS]
 
 /** Stands in for "accounts without tags" in AccountFilter.tags. */
 export const NO_TAGS = 'none'
@@ -225,7 +231,7 @@ export const EMPTY_FILTER: AccountFilter = { tags: [], tagMode: 'any', status: [
 export const DEFAULT_VIEW: ViewSettings = {
   sortBy: 'line1',
   sortDir: 'asc',
-  groupBy: 'none',
+  groupBy: 'flat',
   groupTpl: '{{ account.slack.title | default("No title") }}',
   line1: 'best',
   line1Tpl: '{{ account.hca.first }} {{ account.hca.last }}',

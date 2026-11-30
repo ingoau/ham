@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { Keyboard, Lock, Monitor, Moon, Settings, Sun, type LucideIcon } from 'lucide-react'
 import type { AppState, Theme, ViewSettings } from '@shared/types'
-import { shortcutText } from '../shortcuts'
+import { Kbd } from './Kbd'
 import { ariaKeys } from './AppLockSettings'
 import { DENSITIES, PANELS, Segmented, THEMES } from './SettingsDialog'
 import '../settings.css'
@@ -18,14 +18,12 @@ interface Props {
   children: ReactNode
 }
 
-function Item({ icon: Icon, label, shortcut, mac, strong, onSelect }: { icon: LucideIcon; label: string; shortcut: string; mac: boolean; strong?: boolean; onSelect(): void }) {
+function Item({ icon: Icon, label, shortcut, mac, onSelect }: { icon: LucideIcon; label: string; shortcut: string; mac: boolean; onSelect(): void }) {
   return (
-    <button type="button" className={`st-quick-item${strong ? ' strong' : ''}`} aria-keyshortcuts={ariaKeys(shortcut, mac)} onClick={onSelect}>
+    <button type="button" className="st-quick-item" aria-keyshortcuts={ariaKeys(shortcut, mac)} onClick={onSelect}>
       <Icon size={14} strokeWidth={2} aria-hidden />
       <span className="st-quick-item-label">{label}</span>
-      <kbd className="st-kbd st-kbd-flat" aria-hidden>
-        {shortcutText(shortcut, mac)}
-      </kbd>
+      <Kbd id={shortcut} mac={mac} />
     </button>
   )
 }
@@ -52,7 +50,7 @@ export function QuickSettings({ app, onView, onShortcuts, onAllSettings, childre
           aria-label="Quick settings"
           side="bottom"
           align="end"
-          sideOffset={6}
+          sideOffset={4}
           collisionPadding={12}
           onCloseAutoFocus={(e) => {
             if (handoff.current) e.preventDefault()
@@ -92,7 +90,7 @@ export function QuickSettings({ app, onView, onShortcuts, onAllSettings, childre
           </div>
           <div className="st-sep" role="separator" />
           <div className="st-quick-items">
-            <Item icon={Settings} label="All settings…" shortcut="settings" mac={mac} strong onSelect={() => choose(onAllSettings)} />
+            <Item icon={Settings} label="All settings" shortcut="settings" mac={mac} onSelect={() => choose(onAllSettings)} />
           </div>
         </Popover.Content>
       </Popover.Portal>

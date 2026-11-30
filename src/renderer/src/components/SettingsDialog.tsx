@@ -1,21 +1,22 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Info, Inbox, Keyboard, Lock, MessageSquare, Plus, SlidersHorizontal, SunMoon, X, type LucideIcon } from 'lucide-react'
+import { Info, Inbox, Keyboard, Lock, Plus, SlidersHorizontal, SunMoon, X, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import type { AppState, Density, InboxProvider, LinkedInbox, PanelSide, Theme, ViewSettings } from '@shared/types'
-import { SHORTCUTS, keyLabel } from '../shortcuts'
+import { SHORTCUTS } from '../shortcuts'
+import { Kbd } from './Kbd'
 import { AppLockSettings, Switch } from './AppLockSettings'
+import appIcon from '../../../../build/icons/128x128.png'
 import '../settings.css'
 
-export type SettingsSection = 'appearance' | 'inbox' | 'lock' | 'slack' | 'shortcuts' | 'advanced' | 'about'
+export type SettingsSection = 'appearance' | 'general' | 'inbox' | 'lock' | 'shortcuts' | 'about'
 
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; icon: LucideIcon }[] = [
   { id: 'appearance', label: 'Appearance', icon: SunMoon },
-  { id: 'inbox', label: 'Linked inbox', icon: Inbox },
+  { id: 'general', label: 'General', icon: SlidersHorizontal },
+  { id: 'inbox', label: 'Linked inboxes', icon: Inbox },
   { id: 'lock', label: 'App lock', icon: Lock },
-  { id: 'slack', label: 'Slack', icon: MessageSquare },
   { id: 'shortcuts', label: 'Keyboard shortcuts', icon: Keyboard },
-  { id: 'advanced', label: 'Advanced', icon: SlidersHorizontal },
   { id: 'about', label: 'About', icon: Info }
 ]
 
@@ -33,11 +34,11 @@ export const PANELS: { id: PanelSide; label: string }[] = [
   { id: 'bottom', label: 'Bottom' }
 ]
 
-const PROVIDERS: { id: InboxProvider; name: string; host: string; note: string }[] = [
-  { id: 'gmail', name: 'Gmail', host: 'imap.gmail.com:993', note: 'Needs 2-Step Verification and an app password.' },
-  { id: 'icloud', name: 'iCloud', host: 'imap.mail.me.com:993', note: 'Make an app-specific password at account.apple.com.' },
-  { id: 'fastmail', name: 'Fastmail', host: 'imap.fastmail.com:993', note: 'Make an app password in Fastmail Settings › Privacy & Security.' },
-  { id: 'other', name: 'Other', host: '', note: 'Any IMAP server over TLS. Outlook.com isn’t supported yet (it needs OAuth).' }
+const PROVIDERS: { id: InboxProvider; name: string; host: string }[] = [
+  { id: 'gmail', name: 'Gmail', host: 'imap.gmail.com:993' },
+  { id: 'icloud', name: 'iCloud', host: 'imap.mail.me.com:993' },
+  { id: 'fastmail', name: 'Fastmail', host: 'imap.fastmail.com:993' },
+  { id: 'other', name: 'Other', host: '' }
 ]
 
 /** Arrow keys between items, wrapping: +1, -1 or 0 for any other key. */
@@ -106,17 +107,9 @@ export function Segmented<T extends string>({
   )
 }
 
-/** One key combination as chips. */
+/** One key combination as a chip. */
 function Combo({ keys, mac }: { keys: string[]; mac: boolean }) {
-  return (
-    <span className="st-combo">
-      {keys.map((k, i) => (
-        <kbd key={i} className="st-kbd">
-          {keyLabel(k, mac)}
-        </kbd>
-      ))}
-    </span>
-  )
+  return <Kbd keys={keys} mac={mac} announce />
 }
 
 function ThemeTiles({ theme }: { theme: Theme }) {
@@ -145,7 +138,7 @@ function InboxRow({ inbox: i, only }: { inbox: LinkedInbox; only: boolean }) {
         type="button"
         className="st-btn"
         aria-label={only ? undefined : `Unlink ${i.email}`}
-        onClick={() => void window.ham.inbox.unlink(i.id).then(() => toast('Inbox unlinked'))}
+        onClick={() => void window.ham.inbox.unlink(i.id).then(() => toast.success('Inbox unlinked'))}
       >
         Unlink
       </button>
@@ -178,12 +171,13 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
   const [host, setHost] = useState(PROVIDERS[0].host)
   const [linking, setLinking] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** The link form's field the error is about, if any: it goes red, with the error under it. */
+  const [errorField, setErrorField] = useState<'password' | 'host' | null>(null)
   /** The form for another inbox is open (it always is with none linked). */
   const [adding, setAdding] = useState(false)
   const [checking, setChecking] = useState(false)
   const navRefs = useRef<Partial<Record<SettingsSection, HTMLButtonElement | null>>>({})
   const inboxes = app.inboxes
-  const prov = PROVIDERS.find((p) => p.id === provider)
   const mac = app.info.platform === 'darwin'
   const view = app.view
   const title = SETTINGS_SECTIONS.find((s) => s.id === section)?.label ?? 'Settings'
@@ -192,6 +186,7 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
     e.preventDefault()
     setLinking(true)
     setError(null)
+    setErrorField(null)
     try {
       const r = await window.ham.inbox.link({ email, password, host, provider })
       if (r.ok) {
@@ -199,17 +194,33 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
         setPassword('')
         setAdding(false)
         toast.success('Inbox linked')
-      } else setError(r.message)
+      } else {
+        setError(r.message)
+        setErrorField(r.field ?? null)
+      }
     } finally {
       setLinking(false)
     }
   }
 
+  const clearError = () => {
+    setError(null)
+    setErrorField(null)
+  }
+  const fieldError = (field: 'password' | 'host', id: string) =>
+    error && errorField === field ? { 'aria-invalid': true, 'aria-describedby': `${id}-error` } : {}
+  const inboxError = (id?: string) =>
+    error && (
+      <p className="st-error" id={id && `${id}-error`} role="alert">
+        {error}
+      </p>
+    )
+
   const checkUpdates = async () => {
     setChecking(true)
     try {
       const r = await window.ham.settings.checkForUpdates()
-      if (r.status === 'available') toast(`HAM ${r.update.version} is out`, { action: { label: 'Download', onClick: () => void window.ham.openExternal(r.update.url) } })
+      if (r.status === 'available') toast.info(`HAM ${r.update.version} is out`, { action: { label: 'Download', onClick: () => void window.ham.openExternal(r.update.url) } })
       else if (r.status === 'current') toast.success('HAM is up to date')
       else toast.error('Couldn’t check for updates')
     } finally {
@@ -233,13 +244,14 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
       case 'appearance':
         return (
           <div className="st-stack">
-            <div className="st-stack-tight">
-              <span className="st-caption" id="st-theme-label">
-                Theme
-              </span>
-              <ThemeTiles theme={app.theme} />
-            </div>
+            {/* One card: Theme (its tiles under the label), then Density and Panel. */}
             <div className="st-group">
+              <div className="st-row st-row-stacked">
+                <span className="st-row-label" id="st-theme-label">
+                  Theme
+                </span>
+                <ThemeTiles theme={app.theme} />
+              </div>
               <div className="st-row">
                 <span className="st-row-label" id="st-density-label">
                   Density
@@ -248,7 +260,7 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
               </div>
               <div className="st-row">
                 <span className="st-row-label" id="st-panel-label">
-                  Detail panel
+                  Panel
                 </span>
                 <Segmented labelledBy="st-panel-label" value={view.panel} options={PANELS} onChange={(panel) => onView({ ...view, panel })} />
               </div>
@@ -273,13 +285,13 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
                 </button>
               </div>
             ) : (
-              <form className="st-form st-narrow" onSubmit={link} aria-labelledby={inboxes.length > 0 ? 'st-add-inbox' : undefined}>
+              <div className="st-stack-tight">
                 {inboxes.length > 0 && (
                   <h3 className="st-caption" id="st-add-inbox">
                     Add inbox
                   </h3>
                 )}
-                <div className="st-stack-tight">
+                <form className="st-group st-form" onSubmit={link} aria-labelledby={inboxes.length > 0 ? 'st-add-inbox' : undefined}>
                   <Segmented
                     label="Provider"
                     value={provider}
@@ -289,49 +301,61 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
                       setHost(PROVIDERS.find((p) => p.id === id)?.host ?? '')
                     }}
                   />
-                  {prov && <span className="st-sub">{prov.note}</span>}
-                </div>
-                <div className="st-field">
-                  <label htmlFor="imap-email">Email address</label>
-                  <input id="imap-email" className="st-input" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
-                </div>
-                <div className="st-field">
-                  <label htmlFor="imap-pass">App password</label>
-                  <input id="imap-pass" className="st-input" type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
-                </div>
-                <div className="st-field">
-                  <label htmlFor="imap-host">IMAP server</label>
-                  <input id="imap-host" className="st-input" value={host} placeholder="imap.example.com:993" onChange={(e) => setHost(e.target.value)} />
-                </div>
-                {error && (
-                  <p className="st-error" role="alert">
-                    {error}
-                  </p>
-                )}
-                <div className="st-actions">
-                  <button type="submit" className="st-btn st-btn-primary" disabled={!canLink}>
-                    {linking ? 'Connecting…' : 'Link inbox'}
-                  </button>
-                  {inboxes.length > 0 && (
-                    <button
-                      type="button"
-                      className="st-btn"
-                      onClick={() => {
-                        setAdding(false)
-                        setError(null)
-                      }}
-                    >
-                      Cancel
+                  <div className="st-field">
+                    <label htmlFor="imap-email">Email address</label>
+                    <input id="imap-email" className="st-input" type="email" autoComplete="off" value={email} onChange={(e) => (setEmail(e.target.value), clearError())} />
+                  </div>
+                  <div className="st-field">
+                    <label htmlFor="imap-pass">App password</label>
+                    <input
+                      id="imap-pass"
+                      className="st-input"
+                      type="password"
+                      autoComplete="off"
+                      value={password}
+                      onChange={(e) => (setPassword(e.target.value), clearError())}
+                      {...fieldError('password', 'imap-pass')}
+                    />
+                    {errorField === 'password' && inboxError('imap-pass')}
+                  </div>
+                  <div className="st-field">
+                    <label htmlFor="imap-host">IMAP server</label>
+                    <input
+                      id="imap-host"
+                      className="st-input"
+                      value={host}
+                      placeholder="imap.example.com:993"
+                      onChange={(e) => (setHost(e.target.value), clearError())}
+                      {...fieldError('host', 'imap-host')}
+                    />
+                    {errorField === 'host' && inboxError('imap-host')}
+                  </div>
+                  {!errorField && inboxError()}
+                  <div className="st-form-actions">
+                    {inboxes.length > 0 && (
+                      <button
+                        type="button"
+                        className="st-btn"
+                        onClick={() => {
+                          setAdding(false)
+                          clearError()
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    <button type="submit" className="st-btn st-btn-primary" disabled={!canLink}>
+                      {linking ? 'Connecting…' : 'Link inbox'}
                     </button>
-                  )}
-                </div>
-              </form>
+                  </div>
+                </form>
+              </div>
             )}
           </div>
         )
       case 'lock':
-        return <AppLockSettings lock={app.lock} mac={mac} />
-      case 'slack':
+        return <AppLockSettings lock={app.lock} />
+      case 'general':
         return (
           <div className="st-group">
             <div className="st-row">
@@ -339,6 +363,12 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
                 Sign in to Slack automatically
               </label>
               <Switch id="st-auto-slack" role="checkbox" checked={app.autoSlack} onChange={(on) => void window.ham.settings.setAutoSlack(on)} />
+            </div>
+            <div className="st-row">
+              <label className="st-row-label" id="st-tpl-columns-label" htmlFor="st-tpl-columns">
+                Show template columns
+              </label>
+              <Switch id="st-tpl-columns" checked={view.templateColumns} onChange={(templateColumns) => onView({ ...view, templateColumns })} />
             </div>
           </div>
         )
@@ -376,21 +406,10 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
             ))}
           </div>
         )
-      case 'advanced':
-        return (
-          <div className="st-group">
-            <div className="st-row">
-              <label className="st-row-label" id="st-tpl-columns-label" htmlFor="st-tpl-columns">
-                Template columns
-              </label>
-              <Switch id="st-tpl-columns" checked={view.templateColumns} onChange={(templateColumns) => onView({ ...view, templateColumns })} />
-            </div>
-          </div>
-        )
       case 'about':
         return (
           <div className="st-about">
-            <span className="st-wordmark">HAM</span>
+            <img className="st-about-icon" src={appIcon} alt="" width={64} height={64} />
             <span className="st-sub">Version {app.info.version}</span>
             <button type="button" className="st-btn" disabled={checking} onClick={() => void checkUpdates()}>
               {checking ? 'Checking…' : 'Check for updates'}

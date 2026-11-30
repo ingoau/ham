@@ -248,28 +248,25 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
       <LockBackdrop />
       <div className="lf-dim" aria-hidden="true" />
       <div className="lf-drag" aria-hidden="true" />
-      <div className="lf-stage">
+      <div className="lf-stage" data-bio={bio ? '' : undefined}>
         {forgot ? (
+          // In place of the unlock card, from the same top edge.
           <div
             className="lf-card lf-confirm"
             role="alertdialog"
             aria-labelledby="reset-title"
-            aria-describedby="reset-body"
             onKeyDown={(e) => {
               if (e.key === 'Escape' && !resetting) setForgot(false)
             }}
           >
             <h1 id="reset-title" className="lf-confirm-title">
-              Reset the app lock?
+              Sign out of all accounts and reset app lock?
             </h1>
-            <p id="reset-body" className="lf-confirm-body">
-              Every account signs out and every linked inbox is unlinked. Your account list, names, groups and tags stay.
-            </p>
             <div className="lf-confirm-actions">
               <button type="button" className="lf-btn" autoFocus disabled={resetting} onClick={() => setForgot(false)}>
                 Cancel
               </button>
-              <button type="button" className="lf-btn lf-btn-danger" disabled={resetting} onClick={() => void reset()}>
+              <button type="button" className="lf-btn btn-danger-solid" disabled={resetting} onClick={() => void reset()}>
                 {resetting ? 'Signing out…' : 'Sign out and reset'}
               </button>
             </div>
@@ -296,6 +293,7 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
                   autoFocus
                   value={password}
                   aria-invalid={error ? true : undefined}
+                  aria-describedby={error && wait <= 0 ? 'lock-error' : undefined}
                   disabled={fieldOff}
                   onChange={(e) => setPassword(e.target.value)}
                 />
@@ -309,13 +307,14 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
                   {busy ? <LoaderCircle size={15} className="lf-spin" aria-hidden /> : <ArrowRight size={15} strokeWidth={2.2} aria-hidden />}
                 </button>
               </div>
+              {/* The card's top stays put (.lf-stage), so an error only pushes what's under it down. */}
               {wait > 0 ? (
                 <p className="lf-error">
                   <span role="alert">Too many tries.</span> Try again in <span role="timer">{clock(wait)}</span>.
                 </p>
               ) : (
                 error && (
-                  <p className="lf-error" role="alert">
+                  <p className="lf-error" id="lock-error" role="alert">
                     {error}
                   </p>
                 )
@@ -333,7 +332,7 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
                 Unlock with {bio}
               </button>
             )}
-            <button type="button" className="lf-link" onClick={() => setForgot(true)}>
+            <button type="button" className="text-action" onClick={() => setForgot(true)}>
               Forgot password?
             </button>
           </form>

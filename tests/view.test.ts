@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_VIEW, NO_TAGS, type Account, type AccountFilter } from '../src/shared/types'
-import { badgeFor, buildView, matchesFilter, sortDirLabel, statusText } from '../src/renderer/src/view'
+import { DEFAULT_VIEW, NO_TAGS, type Account, type AccountFilter, type StatusFilter } from '../src/shared/types'
+import { attentionChecked, badgeFor, buildView, matchesFilter, needsAttention, statusText, toggleStatus } from '../src/renderer/src/view'
 
 const NOW = Date.parse('2026-11-23T12:00:00Z')
 let n = 0
@@ -33,8 +33,14 @@ describe('statusText and badges', () => {
     const a = acct({ status: 'waiting', fresh: true, pending: { startedAt: new Date(NOW - 60_000).toISOString(), startsAt: null, autoCode: null, second: 'totp', message: null, expired: false } })
     expect(statusText(a, false, NOW)).toBe('Enter the emailed code · 14:00')
     expect(statusText(a, true, NOW)).toBe('Waiting for the email…')
-    expect(badgeFor(a, false)?.label).toBe('Code')
+    expect(badgeFor(a, false)?.label).toBe('Needs code')
     expect(badgeFor(a, true)?.label).toBe('Auto code')
+  })
+  it('names what went wrong in the badge', () => {
+    const pending = { startedAt: null, startsAt: null, autoCode: null, second: 'totp' as const, message: 'no-account', expired: false }
+    expect(badgeFor(acct({ status: 'failed', fresh: true, pending }), false)?.label).toBe('No account')
+    expect(badgeFor(acct({ status: 'failed', fresh: true, pending: { ...pending, message: 'Couldn’t start the sign-in' } }), false)?.label).toBe('Failed')
+    expect(badgeFor(acct({ status: 'stuck', fresh: true }), false)?.label).toBe('Passkey')
   })
   it('shows queue starts', () => {
     const a = acct({ status: 'queued', fresh: true, pending: { startedAt: null, startsAt: new Date(NOW + 95_000).toISOString(), autoCode: null, second: 'totp', message: null, expired: false } })
@@ -43,12 +49,12 @@ describe('statusText and badges', () => {
 })
 
 describe('buildView', () => {
-  it('shows pending accounts by email and sorts', () => {
+  it('shows pending accounts by their email’s local part and sorts', () => {
     const a = acct({ firstName: 'Zed' })
     const b = acct({ firstName: 'Amy' })
     const c = acct({ status: 'sending', fresh: true, email: 'new@example.com', firstName: '', lastName: '' })
     const v = buildView([a, b, c], DEFAULT_VIEW, noTpl, false, NOW)
-    expect(v.groups[0].rows.map((r) => r.title)).toEqual([`Amy Hack${b.id.slice(1)}`, 'new@example.com', `Zed Hack${a.id.slice(1)}`])
+    expect(v.groups[0].rows.map((r) => r.title)).toEqual([`Amy Hack${b.id.slice(1)}`, 'new', `Zed Hack${a.id.slice(1)}`])
   })
   it('groups by status in a fixed order and skips collapsed groups in the visible order', () => {
     const ok = acct({})
@@ -58,6 +64,12 @@ describe('buildView', () => {
     const v = buildView([ok, out, bad], view, noTpl, false, NOW)
     expect(v.groups.map((g) => g.name)).toEqual(['Needs attention', 'Signed out', 'Signed in'])
     expect(v.order).toEqual([bad.id, ok.id])
+  })
+  it('names accounts still waiting on a code "Needs code", in the pill and the group alike', () => {
+    const waiting = acct({ status: 'waiting', fresh: true })
+    expect(badgeFor(waiting, false)?.label).toBe('Needs code')
+    const v = buildView([waiting, acct({})], { ...DEFAULT_VIEW, groupBy: 'status' as const }, noTpl, false, NOW)
+    expect(v.groups.map((g) => g.name)).toEqual(['Needs code', 'Signed in'])
   })
   it('puts pinned accounts first and keeps manual order', () => {
     const a = acct({ firstName: 'Zed' })
@@ -77,7 +89,7 @@ describe('buildView', () => {
       { id: 'g1', name: 'Empty' },
       { id: 'g2', name: 'Clubs' }
     ]
-    const v = buildView([a, b, c, d], { ...DEFAULT_VIEW, sortBy: 'manual' }, noTpl, false, NOW, groups)
+    const v = buildView([a, b, c, d], { ...DEFAULT_VIEW, sortBy: 'manual', groupBy: 'none' }, noTpl, false, NOW, groups)
     expect(v.groups.map((g) => [g.name, g.rows.length])).toEqual([
       ['Pinned', 1],
       ['Empty', 0],
@@ -88,6 +100,13 @@ describe('buildView', () => {
     // Automatic grouping hides your groups.
     const byStatus = buildView([a, b], { ...DEFAULT_VIEW, groupBy: 'status' }, noTpl, false, NOW, groups)
     expect(byStatus.groups.map((g) => g.name)).toEqual(['Signed in'])
+    // None (the default): one list under Pinned, still in your order, with no group to move into.
+    const flat = buildView([a, b, c, d], { ...DEFAULT_VIEW, sortBy: 'manual' }, noTpl, false, NOW, groups)
+    expect(flat.groups.map((g) => [g.name, g.rows.length, g.groupId])).toEqual([
+      ['Pinned', 1, undefined],
+      ['Accounts', 3, undefined]
+    ])
+    expect(flat.draggable).toBe(true)
   })
   it('picks the best name: local, Slack display, Slack full, then Hack Club', () => {
     const local = acct({ localName: 'Main', slack: { linked: true, session: true, profile: { display_name: 'disp', real_name: 'Real' } } })
@@ -143,8 +162,23 @@ describe('buildView', () => {
     expect(matchesFilter(one, f({ tags: ['gone'] }), known)).toBe(true)
     expect(matchesFilter(one, f({ status: ['attention'] }), known)).toBe(false)
   })
-  it('labels sort directions', () => {
-    expect(sortDirLabel({ ...DEFAULT_VIEW, sortBy: 'added', sortDir: 'desc' })).toBe('Newest first')
-    expect(sortDirLabel({ ...DEFAULT_VIEW, sortBy: 'status', sortDir: 'asc' })).toBe('Attention first')
+  it('filters by Needs attention or by one of its parts, and ticks the parts with it', () => {
+    const f = (status: StatusFilter[]): AccountFilter => ({ tags: [], tagMode: 'any', status })
+    const twoFa = acct({ status: 'needs2fa' })
+    const none = acct({ status: 'failed', pending: { message: 'no-account' } as Account['pending'] })
+    const out = acct({ status: 'signed-out' })
+    expect([twoFa, none, out].map((x) => matchesFilter(x, f(['attention'])))).toEqual([true, true, false])
+    expect([twoFa, none, out].map((x) => matchesFilter(x, f(['no-account'])))).toEqual([false, true, false])
+    expect(needsAttention(out)).toBe(false)
+    expect(needsAttention(twoFa)).toBe(true)
+    // Ticking the umbrella ticks every part; unticking a part leaves the others.
+    expect(toggleStatus([], 'attention')).toEqual(['attention'])
+    expect(attentionChecked(['attention'])).toBe(true)
+    const less = toggleStatus(['attention'], 'passkey')
+    expect(less.sort()).toEqual(['failed', 'needs2fa', 'no-account'])
+    expect(attentionChecked(less)).toBe('mixed')
+    expect(toggleStatus(less, 'passkey')).toEqual(['attention'])
+    expect(toggleStatus(less, 'attention')).toEqual(['attention'])
+    expect(toggleStatus(['signed-in', 'attention'], 'attention')).toEqual(['signed-in'])
   })
 })

@@ -1,6 +1,5 @@
 import { forwardRef, useImperativeHandle, useState, type ChangeEvent, type FormEvent } from 'react'
 import type { Account, SaveResult } from '@shared/types'
-import { Info } from 'lucide-react'
 
 export interface ProfileFormHandle {
   save(): void
@@ -93,7 +92,8 @@ export const ProfileForm = forwardRef<ProfileFormHandle, Props>(function Profile
     setDraft((d) => ({ ...d, [field]: e.target.value }))
 
   return (
-    <form className="card" onSubmit={save} aria-label="Profile" style={{ opacity: signedOut ? 0.6 : 1 }}>
+    <form className={`card${signedOut ? ' signed-out' : ''}`} onSubmit={save} aria-labelledby="hca-heading">
+      <h2 id="hca-heading">Hack Club Auth</h2>
       <div className="grid-2">
         <div className="field">
           <label htmlFor="first-name">First name</label>
@@ -103,6 +103,7 @@ export const ProfileForm = forwardRef<ProfileFormHandle, Props>(function Profile
             onChange={set('firstName')}
             disabled={signedOut || saving}
             aria-invalid={dirty && missing.first}
+            aria-describedby={dirty && missing.first ? 'name-error' : undefined}
             autoComplete="given-name"
           />
         </div>
@@ -114,10 +115,16 @@ export const ProfileForm = forwardRef<ProfileFormHandle, Props>(function Profile
             onChange={set('lastName')}
             disabled={signedOut || saving}
             aria-invalid={dirty && missing.last}
+            aria-describedby={dirty && missing.last ? 'name-error' : undefined}
             autoComplete="family-name"
           />
         </div>
       </div>
+      {dirty && invalid && (
+        <p id="name-error" className="error-text small field-error" role="alert">
+          First and last name can't be blank
+        </p>
+      )}
       <div className="field">
         <label htmlFor="phone">Phone number</label>
         <input
@@ -131,17 +138,6 @@ export const ProfileForm = forwardRef<ProfileFormHandle, Props>(function Profile
         />
       </div>
 
-      {account.hasLegalName && (
-        <div className="banner info">
-          <Info size={16} aria-hidden style={{ flex: 'none' }} />
-          <span className="text">
-            This account also has a legal name on file from verification. It isn't changed here; contact Hack Club to
-            update it.
-          </span>
-        </div>
-      )}
-
-      {dirty && invalid && <p className="error-text" role="alert">First and last name can't be blank.</p>}
       {errors.length > 0 && (
         <ul className="errors" role="alert">
           {errors.map((m) => (
@@ -150,27 +146,26 @@ export const ProfileForm = forwardRef<ProfileFormHandle, Props>(function Profile
         </ul>
       )}
 
-      <div className="form-actions">
-        {dirty && !signedOut && (
-          <>
-            <span className="status">Unsaved changes</span>
-            <button
-              type="button"
-              className="btn"
-              disabled={saving}
-              onClick={() => {
-                setDraft(() => fromAccount(account))
-                setErrors([])
-              }}
-            >
-              Revert
-            </button>
-          </>
-        )}
-        <button type="submit" className="btn btn-primary" disabled={!canSave} style={{ minWidth: 96 }}>
-          {saving ? 'Saving…' : 'Save'}
-        </button>
-      </div>
+      {/* The actions show only once the card has edits. */}
+      {dirty && !signedOut && (
+        <div className="form-actions">
+          <span className="status">Unsaved changes</span>
+          <button
+            type="button"
+            className="btn"
+            disabled={saving}
+            onClick={() => {
+              setDraft(() => fromAccount(account))
+              setErrors([])
+            }}
+          >
+            Revert
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={!canSave}>
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      )}
     </form>
   )
 })

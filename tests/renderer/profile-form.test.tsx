@@ -27,6 +27,15 @@ describe('ProfileForm', () => {
     expect(ref.current!.isDirty()).toBe(false)
   })
 
+  it('marks a blank name invalid, with the error under it', () => {
+    render(<ProfileForm account={acct({ firstName: 'Ann', lastName: 'Lee' })} onSaved={() => {}} />)
+    type('First name', ' ')
+    const first = screen.getByLabelText('First name')
+    expect(first.getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByLabelText('Last name').getAttribute('aria-invalid')).toBe('false')
+    expect(document.getElementById(first.getAttribute('aria-describedby')!)!.textContent).toBe('First and last name can\'t be blank')
+  })
+
   it('reverts through the handle (Esc)', () => {
     const ref = createRef<ProfileFormHandle>()
     render(<ProfileForm ref={ref} account={acct({ firstName: 'Ann' })} onSaved={() => {}} />)
@@ -101,6 +110,28 @@ describe('ProfileForm', () => {
     expect(value('First name')).toBe('Bob')
     expect(ref.current!.isDirty()).toBe(false)
     expect(screen.queryByText('Unsaved changes')).toBeNull()
-    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+  })
+
+  it('shows Revert and Save only once there are edits', () => {
+    render(<ProfileForm account={acct({ firstName: 'Ann' })} onSaved={() => {}} />)
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Revert' })).toBeNull()
+    type('First name', 'Annie')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Revert' }))
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+  })
+
+  it('saves on Enter in a field', async () => {
+    const ham = mockHam()
+    const a = acct({ firstName: 'Ann' })
+    ham.accounts.save.mockResolvedValueOnce({ ok: true, account: { ...a, firstName: 'Annie' } })
+    render(<ProfileForm account={a} onSaved={() => {}} />)
+    type('First name', 'Annie')
+    await act(async () => {
+      fireEvent.submit(screen.getByLabelText('First name').closest('form')!)
+    })
+    expect(ham.accounts.save).toHaveBeenCalledWith(a.id, { firstName: 'Annie', lastName: a.lastName, phone: '' })
   })
 })

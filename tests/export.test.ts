@@ -34,7 +34,7 @@ afterAll(removeTempDirs)
 describe('buildExport', () => {
   it('keeps the list, its organisation and the view, by name', () => {
     const file = buildExport(src, null, NOW)
-    expect(file).toMatchObject({ format: 'ham-accounts', version: 1, exportedAt: NOW.toISOString() })
+    expect(file).toMatchObject({ format: 'ham-accounts', version: 2, exportedAt: NOW.toISOString() })
     expect(file.accounts).toEqual([
       { email: 'ada@example.com', localName: 'Ada (main)', group: 'Clubs', tags: ['Lead', 'Test'], pinned: true },
       { email: 'bob@example.com', localName: '', group: null, tags: [], pinned: false },
@@ -82,7 +82,7 @@ describe('parseExport', () => {
 
   it('refuses files that aren’t HAM accounts files', () => {
     for (const text of ['not json', '[]', 'null', '{}', JSON.stringify({ format: 'other', version: 1, accounts: [] })]) {
-      expect(parseExport(text)).toEqual({ ok: false, message: 'This file isn’t a HAM accounts file.' })
+      expect(parseExport(text)).toEqual({ ok: false, message: 'This file isn’t a HAM accounts file' })
     }
   })
 
@@ -93,7 +93,7 @@ describe('parseExport', () => {
   it('refuses an email too long to keep rather than cutting it short', () => {
     // Cut to 320 characters, this would be a different, valid address.
     const email = `${'a'.repeat(300)}@example.com${'m'.repeat(20)}`
-    expect(parseExport(fileText({ accounts: [{ email }] }))).toEqual({ ok: false, message: 'Account 1’s email is too long.' })
+    expect(parseExport(fileText({ accounts: [{ email }] }))).toEqual({ ok: false, message: 'Account 1’s email is too long' })
   })
 
   it('imports only the named view settings', () => {
@@ -101,23 +101,27 @@ describe('parseExport', () => {
     expect(r.ok && r.file.view).not.toHaveProperty('secret')
   })
 
+  it('reads files from older HAM', () => {
+    expect(parseExport(fileText({ version: 1 }))).toMatchObject({ ok: true, file: { version: 2 } })
+  })
+
   it('refuses unknown versions', () => {
-    expect(parseExport(fileText({ version: 2 }))).toMatchObject({ ok: false, message: expect.stringContaining('newer version') })
+    expect(parseExport(fileText({ version: 3 }))).toMatchObject({ ok: false, message: expect.stringContaining('newer version') })
     expect(parseExport(fileText({ version: 0 }))).toMatchObject({ ok: false, message: expect.stringContaining('version 0') })
     expect(parseExport(fileText({ version: '1' }))).toMatchObject({ ok: false })
   })
 
   it('refuses malformed accounts, groups, tags and view settings, saying which', () => {
     const bad: [Record<string, unknown>, string][] = [
-      [{ accounts: 'x' }, 'Accounts isn’t a list.'],
-      [{ accounts: [{ email: 'nope' }] }, 'Account 1’s email isn’t valid.'],
-      [{ accounts: [{ email: 'a@b.co' }, { email: 3 }] }, 'Account 2’s email isn’t text.'],
-      [{ accounts: [{ email: 'a@b.co', pinned: 'yes' }] }, 'Account 1’s pinned isn’t true or false.'],
-      [{ accounts: [{ email: 'a@b.co', tags: [''] }] }, 'Account 1’s tag is empty.'],
-      [{ groups: [{ name: 5 }] }, 'Group 1’s name isn’t text.'],
-      [{ tags: [{ name: 'x', color: 'mauve' }] }, 'Tag 1’s colour isn’t valid.'],
-      [{ view: { ...buildExport(src, null).view, sortBy: 'random' } }, 'The sort order isn’t valid.'],
-      [{ view: 'wide' }, 'The view settings aren’t valid.']
+      [{ accounts: 'x' }, 'Accounts isn’t a list'],
+      [{ accounts: [{ email: 'nope' }] }, 'Account 1’s email isn’t valid'],
+      [{ accounts: [{ email: 'a@b.co' }, { email: 3 }] }, 'Account 2’s email isn’t text'],
+      [{ accounts: [{ email: 'a@b.co', pinned: 'yes' }] }, 'Account 1’s pinned isn’t true or false'],
+      [{ accounts: [{ email: 'a@b.co', tags: [''] }] }, 'Account 1’s tag is empty'],
+      [{ groups: [{ name: 5 }] }, 'Group 1’s name isn’t text'],
+      [{ tags: [{ name: 'x', color: 'mauve' }] }, 'Tag 1’s colour isn’t valid'],
+      [{ view: { ...buildExport(src, null).view, sortBy: 'random' } }, 'The sort order isn’t valid'],
+      [{ view: 'wide' }, 'The view settings aren’t valid']
     ]
     for (const [patch, message] of bad) expect(parseExport(fileText(patch))).toEqual({ ok: false, message })
   })

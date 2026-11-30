@@ -269,7 +269,7 @@ export function sectionElements(section: RawSection, changes: SlackProfile): obj
 /** A section holds an element HAM doesn't know how to send back. */
 export class UnknownElementError extends Error {
   constructor(label: string) {
-    super(`HAM can’t save this part of the Slack profile yet (it has a “${label}” field HAM doesn’t know).`)
+    super(`HAM can’t save this part of the Slack profile yet (it has a “${label}” field HAM doesn’t know)`)
   }
 }
 
@@ -282,10 +282,10 @@ export function referencedUsers(fields: SlackFieldDef[], values: SlackProfile): 
 
 /** A sentence for a Slack API error code. */
 export function slackErrorMessage(code: string): string {
-  if (/not_valid_emoji/.test(code)) return 'Slack doesn’t know that status emoji.'
-  if (/^invalid_name/.test(code) || code === 'name_not_allowed') return 'Slack doesn’t allow that name.'
+  if (/not_valid_emoji/.test(code)) return 'Slack doesn’t know that status emoji'
+  if (/^invalid_name/.test(code) || code === 'name_not_allowed') return 'Slack doesn’t allow that name'
   if (code === 'ratelimited') return 'Slack is rate limiting this account. Try again in a minute.'
-  if (code === 'failed_to_set_sections') return 'Slack didn’t accept those field values.'
-  if (code === 'invalid_timezone' || code === 'invalid_tz') return 'Slack doesn’t know that timezone.'
+  if (code === 'failed_to_set_sections') return 'Slack didn’t accept those field values'
+  if (code === 'invalid_timezone' || code === 'invalid_tz') return 'Slack doesn’t know that timezone'
   return `Slack said “${code.replace(/_/g, ' ')}”.`
 }

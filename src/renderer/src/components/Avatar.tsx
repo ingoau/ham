@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
+import { User } from 'lucide-react'
 import { isPending, type Account } from '@shared/types'
-import { avatarColor, initials } from '../util'
+import { avatarColor, initials, nameless } from '../util'
 
 const CACHET = 'https://cachet.hackclub.com/users/'
 const LIMIT = 6 // requests to Cachet at once
@@ -77,11 +78,11 @@ function useSlackPicture(id: string | undefined): string | null {
 /**
  * The account's Slack profile picture, from Cachet. Until it loads, and for
  * accounts without one, a coloured square with its initials. Accounts still
- * being added get a grey one with their email's initial.
+ * being added get a muted tile: a person while there's no name yet, else initials.
  */
 export function Avatar({ account, size }: { account: Account; size: number }) {
   const pending = isPending(account.status)
-  const text = account.fresh && pending ? account.email.charAt(0).toUpperCase() : initials(account)
+  const unnamed = nameless(account)
   // Pending accounts stay grey, even ones signing in again.
   const url = useSlackPicture(account.slack.linked && !pending ? account.slack.id : undefined)
   const [, rerender] = useState(0)
@@ -89,11 +90,12 @@ export function Avatar({ account, size }: { account: Account; size: number }) {
   const loaded = showImg && loadedUrls.has(url)
   return (
     <span
-      className="avatar"
+      className={pending ? 'avatar pending' : 'avatar'}
       aria-hidden="true"
-      style={{ width: size, height: size, fontSize: Math.round(size * 0.38), background: pending ? 'var(--pending-avatar)' : avatarColor(account.id) }}
+      // Small avatars keep 10px initials (readable at grid size); bigger ones scale.
+      style={{ width: size, height: size, fontSize: Math.max(10, Math.round(size * 0.38)), background: pending ? undefined : avatarColor(account.id) }}
     >
-      {loaded ? null : text}
+      {loaded ? null : unnamed ? <User size={Math.round(size * 0.55)} strokeWidth={2.25} /> : initials(account)}
       {showImg && (
         <img
           src={url}

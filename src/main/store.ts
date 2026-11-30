@@ -58,7 +58,7 @@ export interface LockSettings {
 
 /** The newest file format this build reads and writes. */
 /** v4: the app lock. v5: several linked inboxes. Older builds open it read-only rather than drop them. */
-export const STORE_VERSION = 5
+export const STORE_VERSION = 6
 /** Changes come in bursts (a bulk tag, a queue tick): write once they settle. */
 const WRITE_DELAY = 250
 
@@ -70,7 +70,7 @@ export type StoreProblem =
   | { kind: 'read-only'; reason: 'newer' | 'unreadable' }
 
 interface StoreFile {
-  version: 5
+  version: typeof STORE_VERSION
   accounts: StoredAccount[]
   groups: AccountGroup[]
   tags: AccountTag[]
@@ -92,15 +92,25 @@ interface StoreFile {
 
 const EMPTY_PENDING = null
 
-/** Bring an older store up to v5 (v2: pending accounts, v3: best-name first line, v4: app lock, v5: several inboxes) and fill in newer fields. */
+/** Bring an older store up to v6 (v2: pending accounts, v3: best-name first line, v4: app lock, v5: several inboxes, v6: None grouping and Needs attention without Signed out) and fill in newer fields. */
 function migrate(raw: Record<string, unknown>): StoreFile {
   const version = typeof raw.version === 'number' ? raw.version : 1
   const view = withDefaults((raw.view as Partial<ViewSettings>) ?? {})
   // The first line's default moved from the Hack Club name to the best name.
   if (version < 3 && view.line1 === 'hca') view.line1 = 'best'
+  // "My groups" with no groups to show looks just like no grouping, which now has its own choice (None): use it, so the
+  // Group by menu says what the list shows. With groups, the views keep My groups.
+  if (version < 6 && !(Array.isArray(raw.groups) && raw.groups.length)) {
+    if (view.groupBy === 'none') view.groupBy = 'flat'
+    view.savedViews = view.savedViews.map((s) => (s.groupBy === 'none' ? { ...s, groupBy: 'flat' } : s))
+  }
+  // Needs attention no longer takes in Signed out: a store left on that view with its old filter would still show signed-out accounts.
+  const st = view.filter.status
+  if (version < 6 && view.activeView === 'attention' && !view.filter.tags.length && st.length === 2 && st.includes('attention') && st.includes('signed-out'))
+    view.filter = { ...view.filter, status: ['attention'] }
   const accounts = (Array.isArray(raw.accounts) ? raw.accounts : []) as (Partial<StoredAccount> | null)[]
   return {
-    version: 5,
+    version: STORE_VERSION,
     // A row without these can't be shown or signed in: drop it rather than crash on it.
     accounts: accounts.filter(isUsable).map((a) => ({
       id: a.id!,
@@ -302,7 +312,7 @@ export function withDefaults(view: Partial<ViewSettings>): ViewSettings {
     density: oneOf(v.density, ['compact', 'comfortable'] as const, DEFAULT_VIEW.density),
     panel: oneOf(v.panel, ['right', 'bottom'] as const, DEFAULT_VIEW.panel),
     panelWidth: size(v.panelWidth, PANEL_SIZE, DEFAULT_VIEW.panelWidth),
-    panelHeight: size(v.panelHeight, PANEL_SIZE, DEFAULT_VIEW.panelHeight),
+    panelHeight: v.panelHeight === 0 ? 0 : size(v.panelHeight, PANEL_SIZE, DEFAULT_VIEW.panelHeight),
     // On unless turned off.
     templateColumns: v.templateColumns !== false,
     tplColumns,

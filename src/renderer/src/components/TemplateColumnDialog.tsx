@@ -55,23 +55,33 @@ export function TemplateColumnDialog({ open, column, accounts, custom, onSave, o
               {error && !error.ok && <p className="error-text small">{error.error}</p>}
             </div>
             {sample.length > 0 && (
-              <div className="tpl-preview" role="table" aria-label="Preview">
-                {sample.map((a, i) => {
-                  const r = results?.[i]
-                  return (
-                    <div key={a.id} role="row" className="tpl-preview-row">
-                      <span role="cell" className="muted">
-                        {bestName(a)}
-                      </span>
-                      <span role="cell">{r ? (r.ok ? r.value || 'Empty' : '—') : '…'}</span>
-                    </div>
-                  )
-                })}
+              <div className="preview tpl-preview" role="region" aria-label="Preview">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Account</th>
+                      <th>Result</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sample.map((a, i) => {
+                      const r = results?.[i]
+                      return (
+                        <tr key={a.id}>
+                          <td className="muted" title={a.email}>
+                            {bestName(a)}
+                          </td>
+                          <td>{r ? (r.ok ? r.value || '—' : '—') : '…'}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
             <div className="dialog-actions">
               {column && (
-                <button type="button" className="btn btn-danger-quiet" onClick={onDelete}>
+                <button type="button" className="btn btn-danger-solid" onClick={onDelete}>
                   Delete column
                 </button>
               )}

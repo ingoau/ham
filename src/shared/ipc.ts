@@ -101,7 +101,7 @@ export interface HamApi {
 
   inbox: {
     /** Link another inbox, or relink one with the same address (a new password, say). */
-    link(input: ImapLinkInput): Promise<{ ok: true; id: string } | { ok: false; message: string }>
+    link(input: ImapLinkInput): Promise<{ ok: true; id: string } | { ok: false; message: string; field?: 'password' | 'host' }>
     unlink(id: string): Promise<void>
     /** Search the given linked inboxes (every connected one when left out) and merge what they find. */
     findAddresses(ids?: string[]): Promise<FindResult>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Account } from '@shared/types'
-import { displayName } from '../util'
+import { gridName } from '../util'
 
 /** A name only HAM shows. Saves when the field loses focus or on Enter. */
 export function LocalNameCard({ account }: { account: Account }) {
@@ -24,7 +24,7 @@ export function LocalNameCard({ account }: { account: Account }) {
           aria-labelledby="local-heading"
           value={value}
           maxLength={60}
-          placeholder={displayName(account)}
+          placeholder={gridName({ ...account, localName: '' })}
           onChange={(e) => setValue(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => {

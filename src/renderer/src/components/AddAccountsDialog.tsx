@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Check, Loader2, X } from 'lucide-react'
+import { Check, Inbox, Loader2, X } from 'lucide-react'
 import type { Account, FoundAddress, LinkedInbox } from '@shared/types'
-import { isEmail, parseEmailList } from '../emails'
+import { isEmail, parseEmailList, splitEmailList } from '../emails'
 
 export type AddMode = 'one' | 'paste' | 'inbox'
 
@@ -77,6 +77,14 @@ export function AddAccountsDialog({ open = true, mode, accounts, inboxOn, inboxe
 
   const pasted = parseEmailList(paste)
   const pastedNew = pasted.filter((e, i) => !have.has(e) && pasted.indexOf(e) === i)
+  const pastedInvalid = splitEmailList(paste).filter((s) => !isEmail(s)).length
+  const pastedCount = [
+    `${pastedNew.length} new`,
+    pasted.length > pastedNew.length && `${pasted.length - pastedNew.length} already in HAM or repeated`,
+    pastedInvalid > 0 && `${pastedInvalid} invalid`
+  ]
+    .filter(Boolean)
+    .join(' · ')
   // New addresses; ones HCA says have no account start unticked.
   const foundOpen = (found ?? []).filter((f) => !have.has(f.email)).map((f) => f.email)
   const foundNew = (found ?? []).filter((f) => !have.has(f.email) && f.hasAccount !== false).map((f) => f.email)
@@ -116,6 +124,7 @@ export function AddAccountsDialog({ open = true, mode, accounts, inboxOn, inboxe
           </div>
 
           <form
+            className="add-body"
             onSubmit={(e) => {
               e.preventDefault()
               if (toAdd.length) onAdd(toAdd)
@@ -130,10 +139,10 @@ export function AddAccountsDialog({ open = true, mode, accounts, inboxOn, inboxe
 
             {mode === 'paste' && (
               <div className="field">
-                <label htmlFor="add-paste">Emails, one per line or comma-separated</label>
+                <label htmlFor="add-paste">Emails</label>
                 <textarea id="add-paste" rows={6} value={paste} onChange={(e) => setPaste(e.target.value)} autoFocus />
                 <span className="hint">
-                  {pasted.length ? `${pastedNew.length} new · ${pasted.length - pastedNew.length} already in HAM or repeated` : 'Nothing pasted yet'}
+                  {pasted.length || pastedInvalid ? pastedCount : 'Nothing pasted yet'}
                 </span>
               </div>
             )}
@@ -175,9 +184,12 @@ export function AddAccountsDialog({ open = true, mode, accounts, inboxOn, inboxe
             {mode === 'inbox' &&
               (!inboxOn ? (
                 <div className="inbox-needed">
-                  <p className="muted">Link an inbox in Settings first.</p>
-                  <button type="button" className="btn" onClick={onOpenSettings}>
-                    Open Settings
+                  <div className="glyph">
+                    <Inbox size={22} strokeWidth={1.8} aria-hidden />
+                  </div>
+                  <h3>No linked inbox</h3>
+                  <button type="button" className="btn btn-primary" onClick={onOpenSettings}>
+                    Link inbox
                   </button>
                 </div>
               ) : !search ? null : findError ? (
@@ -207,7 +219,7 @@ export function AddAccountsDialog({ open = true, mode, accounts, inboxOn, inboxe
                     </span>
                     <button
                       type="button"
-                      className="btn-link strong inline"
+                      className="text-action"
                       onClick={() => setFoundSel(foundPicked.length > 0 ? new Set() : new Set(foundNew))}
                     >
                       {foundPicked.length > 0 ? 'Select none' : 'Select all'}
@@ -258,7 +270,7 @@ export function AddAccountsDialog({ open = true, mode, accounts, inboxOn, inboxe
                 ))}
                 {pick && (
                   <div>
-                    <button type="button" className="btn-link strong inline" onClick={changeInboxes}>
+                    <button type="button" className="text-action" onClick={changeInboxes}>
                       Change inboxes
                     </button>
                   </div>
@@ -266,11 +278,13 @@ export function AddAccountsDialog({ open = true, mode, accounts, inboxOn, inboxe
               </div>
             )}
 
-            <div className="form-actions">
-              <button type="submit" className="btn btn-primary" disabled={toAdd.length === 0}>
-                {button}
-              </button>
-            </div>
+            {!(mode === 'inbox' && !inboxOn) && (
+              <div className="form-actions">
+                <button type="submit" className="btn btn-primary" disabled={toAdd.length === 0}>
+                  {button}
+                </button>
+              </div>
+            )}
           </form>
         </Dialog.Content>
       </Dialog.Portal>

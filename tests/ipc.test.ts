@@ -203,16 +203,16 @@ describe('importing a file', () => {
 
   it('confirms only with the token of the file just checked, once', async () => {
     const { call, accounts } = setup()
-    expect(await call('accounts.importConfirm', 'anything', false)).toEqual({ ok: false, message: 'Open the file again to import it.' })
+    expect(await call('accounts.importConfirm', 'anything', false)).toEqual({ ok: false, message: 'Open the file again to import it' })
 
     pick(exportFile(['a@example.com']))
     const preview = (await call('accounts.importFile')) as { status: string; token: string; added: number }
     expect(preview).toMatchObject({ status: 'ready', added: 1 })
-    expect(await call('accounts.importConfirm', 'wrong', false)).toEqual({ ok: false, message: 'Open the file again to import it.' })
+    expect(await call('accounts.importConfirm', 'wrong', false)).toEqual({ ok: false, message: 'Open the file again to import it' })
     expect(accounts.importAccounts).not.toHaveBeenCalled()
     // A wrong token doesn't use up the right one.
     expect(await call('accounts.importConfirm', preview.token, false)).toEqual({ ok: true, added: 1 })
-    expect(await call('accounts.importConfirm', preview.token, false)).toEqual({ ok: false, message: 'Open the file again to import it.' })
+    expect(await call('accounts.importConfirm', preview.token, false)).toEqual({ ok: false, message: 'Open the file again to import it' })
     expect(accounts.importAccounts).toHaveBeenCalledTimes(1)
   })
 
@@ -236,7 +236,7 @@ describe('importing a file', () => {
     const { call } = setup()
     const fifo = pick(null, 'pipe.json')
     execFileSync('mkfifo', [fifo])
-    expect(await call('accounts.importFile')).toEqual({ status: 'error', message: 'This isn’t a file HAM can read.' })
+    expect(await call('accounts.importFile')).toEqual({ status: 'error', message: 'This isn’t a file HAM can read' })
   })
 
   it('refuses a folder', async () => {
