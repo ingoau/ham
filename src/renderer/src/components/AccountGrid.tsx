@@ -56,6 +56,8 @@ interface Props {
   picked: Set<string>
   /** Where the cell cursor starts (the remembered account). */
   initialRow: string | null
+  /** Move the cursor here without opening anything (J/K outside the grid while accounts are ticked). */
+  cursorTo?: { id: string } | null
   onOpen(id: string): void
   /** The cursor moved to another account's row. */
   onCursorRow(id: string): void
@@ -202,6 +204,17 @@ export function AccountGrid(props: Props) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId])
+
+  useEffect(() => {
+    const id = props.cursorTo?.id
+    if (id && id !== cursor.id && rowIndex.has(id)) {
+      const p = { id, col: cursor.col }
+      setCursor(p)
+      setAnchor(p)
+      requestAnimationFrame(() => reveal(pos(p)))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.cursorTo])
 
   // A range over several rows selects those accounts (for the panel and the right-click menu), once it's settled.
   // While the mouse is still dragging it out, the last settled range stands (no flicker on a shift-click).
