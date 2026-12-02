@@ -2,7 +2,10 @@
 // the sort order, and grouping. Template values are rendered separately (in
 // the sandbox) and passed in by account id.
 import { ATTENTION_PARTS, NO_TAGS, type Account, type AccountFilter, type AccountGroup, type AttentionPart, type LineKind, type StatusFilter, type ViewSettings } from '@shared/types'
+import { attentionPart, matchesFilter, statusBucket } from '@shared/filter'
 import { HCA_STATE, SLACK_STATE, STATUS_FILTER_LABELS } from './status'
+
+export { attentionPart, matchesFilter, statusBucket } from '@shared/filter'
 import { accountName, bestName, displayName, emailName, nameless } from './util'
 
 export const ATTEMPT_MS = 15 * 60 * 1000
@@ -106,27 +109,6 @@ const GROUP_ORDER: Record<string, number> = {
   [SLACK_STATE.none]: 1
 }
 
-export function statusBucket(a: Account): StatusFilter {
-  if (a.status === 'signed-in') return 'signed-in'
-  if (a.status === 'signed-out') return 'signed-out'
-  if (a.status === 'failed' || a.status === 'stuck' || a.status === 'needs2fa') return 'attention'
-  return 'adding'
-}
-
-/** Which part of Needs attention an account is in, or null. */
-export function attentionPart(a: Account): AttentionPart | null {
-  switch (a.status) {
-    case 'needs2fa':
-      return 'needs2fa'
-    case 'stuck':
-      return 'passkey'
-    case 'failed':
-      return a.pending?.message === 'no-account' ? 'no-account' : 'failed'
-    default:
-      return null
-  }
-}
-
 /** Whether an account needs you: one of the sign-in problems (not Signed out, which you may have chosen). */
 export const needsAttention = (a: Account) => attentionPart(a) !== null
 
@@ -162,21 +144,6 @@ export function toggleStatus(list: StatusFilter[], s: StatusFilter): StatusFilte
 export const filterCount = (f: AccountFilter, knownTags?: Set<string>) =>
   f.tags.filter((t) => t === NO_TAGS || !knownTags || knownTags.has(t)).length + f.status.length
 export const filterActive = (f: AccountFilter, knownTags?: Set<string>) => filterCount(f, knownTags) > 0
-
-/** Whether an account passes the sidebar filter. Tags that no longer exist are ignored. */
-export function matchesFilter(a: Account, f: AccountFilter, knownTags?: Set<string>): boolean {
-  if (f.status.length) {
-    const part = attentionPart(a)
-    if (!f.status.includes(statusBucket(a)) && !(part && f.status.includes(part))) return false
-  }
-  const own = knownTags ? a.tagIds.filter((t) => knownTags.has(t)) : a.tagIds
-  const wanted = f.tags.filter((t) => t !== NO_TAGS && (!knownTags || knownTags.has(t)))
-  const untagged = f.tags.includes(NO_TAGS)
-  if (!wanted.length && !untagged) return true
-  if (untagged && own.length === 0) return true
-  if (!wanted.length) return false
-  return f.tagMode === 'all' ? wanted.every((t) => own.includes(t)) : wanted.some((t) => own.includes(t))
-}
 
 export interface RowModel {
   account: Account

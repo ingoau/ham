@@ -212,3 +212,12 @@
 .st-dot-connected { background: var(--tag-green); }
 .st-dot-connecting { background: var(--tag-yellow); }
 .st-dot-error { background: var(--danger); }
+
+/* MCP server */
+.st-mcp-port { width: 84px; flex: none; font-variant-numeric: tabular-nums; }
+.st-mcp-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.st-mcp-log { gap: 8px; font-size: 12.5px; }
+.st-mcp-tool { flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.st-mcp-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.st-mcp-ok { flex: none; color: var(--ok-text); }
+.st-mcp-failed { flex: none; color: var(--danger); }

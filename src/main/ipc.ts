@@ -6,7 +6,7 @@ import { open, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, clipboard, dialog, ipcMain, Menu, shell, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
 import { IPC, type InvokeMethod } from '@shared/ipc'
-import { INBOX_PROVIDERS, type AppState, type ContextMenuItem, type ExportResult, type FindResult, type HamEvent, type ImportPreview, type ImportResult, type SlackProfile, type SlackTokensResult, type TagColor, type Theme, type UpdateInfo } from '@shared/types'
+import { INBOX_PROVIDERS, type AppState, type ContextMenuItem, type ExportResult, type FindResult, type HamEvent, type ImportPreview, type ImportResult, type LockResult, type SlackProfile, type SlackTokensResult, type TagColor, type Theme, type UpdateInfo } from '@shared/types'
 import { MAX_EXPORT_BYTES, buildExport, exportFileName, parseExport, planImport, viewFromImport, type ImportPlan } from './account-export'
 import type { AccountService } from './accounts'
 import { hcaAccountExists, mockAccountExists } from './auth/check'
@@ -16,6 +16,7 @@ import type { InboxService } from './inbox'
 import { checkAccounts } from './inbox-match'
 import { bool, handlerFor, num, str, strArr } from './ipc-input'
 import type { LockService } from './lock'
+import type { McpService } from './mcp/server'
 import { isSafeExternalUrl } from './lockdown'
 import { closeSlack, launchSlack } from './slack'
 import { TokensFailed, TokensSignedOut, fetchSlackTokens } from './slack-tokens'
@@ -28,6 +29,7 @@ export interface IpcContext {
   accounts: AccountService
   inbox: InboxService
   lock: LockService
+  mcp: McpService
   mainWindow(): BrowserWindow | null
   dashboard(): DashboardManager | null
   state(): AppState
@@ -79,6 +81,8 @@ function cleanSlackChanges(changes: unknown): SlackProfile {
   for (const [k, v] of Object.entries(changes).slice(0, 200)) if (typeof v === 'string' && /^[\w.]{1,64}$/.test(k)) out[k] = v
   return out
 }
+
+export type IpcActions = ReturnType<typeof registerIpc>
 
 export function registerIpc(ctx: IpcContext) {
   const { accounts, store, inbox, lock, mock } = ctx
@@ -285,6 +289,31 @@ export function registerIpc(ctx: IpcContext) {
     'lock.disable': (current: unknown) => lock.disable(str(current)),
     'lock.setIdle': (minutes: unknown) => lock.setIdle(num(minutes)),
     'lock.setBiometrics': (on: unknown) => lock.setBiometrics(bool(on)),
+    'mcp.setEnabled': (on: unknown) => ctx.mcp.setEnabled(bool(on)),
+    'mcp.setPort': (port: unknown) => ctx.mcp.setPort(num(port) ?? -1),
+    'mcp.resetKey': () => ctx.mcp.resetKey(),
+    'mcp.setApproveTokens': (on: unknown) => ctx.mcp.setApproveTokens(bool(on)),
+    'mcp.answer': async (raw: unknown, approve: unknown, password: unknown): Promise<LockResult> => {
+      const id = str(raw)
+      const { approvals } = ctx.mcp
+      if (!approvals.has(id)) return { ok: false, message: 'This request has ended' }
+      if (!bool(approve)) {
+        approvals.settle(id, 'denied')
+        return { ok: true }
+      }
+      // With the app lock on, approving takes its password, as unlocking does.
+      const checked = await lock.confirm(str(password))
+      if (checked.ok && !approvals.settle(id, 'approved')) return { ok: false, message: 'This request has ended' }
+      return checked
+    },
+    'mcp.approveBiometric': async (raw: unknown): Promise<LockResult> => {
+      const id = str(raw)
+      const { approvals } = ctx.mcp
+      if (!approvals.has(id)) return { ok: false, message: 'This request has ended' }
+      const checked = await lock.confirmWithBiometrics()
+      if (checked.ok && !approvals.settle(id, 'approved')) return { ok: false, message: 'This request has ended' }
+      return checked
+    },
     dismissUpdate: () => {
       const update = ctx.update()
       if (update) store.dismissedUpdate = update.version
@@ -330,4 +359,18 @@ export function registerIpc(ctx: IpcContext) {
     }
     return result
   })
+
+  // The MCP server runs these as HAM's own UI does.
+  const run = handlers as unknown as Record<InvokeMethod, (...args: unknown[]) => unknown>
+  return {
+    slackTokens: (id: string) => run['accounts.slackTokens'](id) as Promise<SlackTokensResult>,
+    launchSlack: async (id: string) => void (await run['accounts.launchSlack'](id)),
+    signOutSlack: async (id: string) => void (await run['accounts.signOutSlack'](id)),
+    remove: (id: string) => run['accounts.remove'](id) as Promise<{ serverSignedOut: boolean; removed: boolean }>,
+    openDashboard: async (id: string) => {
+      if (!ctx.dashboard()) return false
+      await run['dashboard.popOut'](id)
+      return true
+    }
+  }
 }

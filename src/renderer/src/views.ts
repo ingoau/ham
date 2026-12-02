@@ -1,9 +1,9 @@
 // Saved views: a filter, sort, grouping and columns under a name. Two are
 // built in: every account, and the ones that need you.
 import { EMPTY_FILTER, type Account, type AccountFilter, type SavedView, type ViewSettings } from '@shared/types'
-import { matchesFilter } from './view'
+import { ATTENTION_FILTER, matchesFilter } from '@shared/filter'
 
-export const ATTENTION_FILTER: AccountFilter = { tags: [], tagMode: 'any', status: ['attention'] }
+export { ATTENTION_FILTER }
 
 export interface ViewChoice {
   id: string

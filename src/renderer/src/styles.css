@@ -624,6 +624,11 @@ button.error-chip:active { background: color-mix(in srgb, var(--danger) 26%, var
 .sheet-close { position: absolute; top: 10px; right: 10px; }
 .sheet-links { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .dialog-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mcp-approval-title { overflow-wrap: anywhere; }
+.mcp-approval-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; }
+.mcp-approval-facts dt { color: var(--muted); }
+.mcp-approval-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.mcp-error { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--danger); }
 .signout-list { margin: 0; padding: 4px 0; list-style: none; max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
 .signout-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 5px 12px; font-size: 13px; }
 .signout-list .email { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

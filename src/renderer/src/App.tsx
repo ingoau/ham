@@ -23,6 +23,7 @@ import { allColumns, needsAttention, pendingKey, sortFor, sortValue, splitPendin
 import { useStableCallback } from './hooks'
 import { useLatched } from './latch'
 import { DialogSlot } from './components/DialogSlot'
+import { McpApprovalDialog } from './components/McpApprovalDialog'
 import { accountMenu, chipMenu, choiceFor, groupItems, sectionMenu, slackTargets, swapped, tagItems, tagMenu } from './menus'
 import { shortcutText } from './shortcuts'
 import { useTemplates } from './templates'
@@ -130,6 +131,8 @@ export function App() {
   const [app, setApp] = useState<AppState | null>(null)
   // The account in the panel; null when the panel is closed.
   const [selectedId, setSelectedId] = useState<string | null>(() => remembered.get('selected'))
+  /** An account an agent asked HAM to show, until it can be (see the effect by overlayOpen). */
+  const [showId, setShowId] = useState<string | null>(null)
   const [sheet, setSheet] = useState<Sheet>(null)
   const [confirmSignOut, setConfirmSignOut] = useState<Account[] | null>(null)
   const [slackConfirm, setSlackConfirm] = useState<Account | null>(null)
@@ -639,6 +642,8 @@ export function App() {
   const pending = !!selected && isPending(selected.status)
   const signedIn = status === 'signed-in'
   const bulkMode = picked.size > 0 || rangeRows.length > 1
+  /** An agent's request for Slack tokens is waiting: its dialog sits over everything. */
+  const approving = (app?.mcp.pending.length ?? 0) > 0
   const overlayOpen =
     sheet !== null ||
     confirmSignOut !== null ||
@@ -650,7 +655,17 @@ export function App() {
     discard !== null ||
     nameDialog !== null ||
     tplDialog !== null ||
-    reviewOpen
+    reviewOpen ||
+    approving
+
+  // An agent asked to show an account: once nothing's in the way and the account has arrived.
+  const selectLatest = useRef(select)
+  selectLatest.current = select
+  useEffect(() => {
+    if (!showId || overlayOpen || !accounts.some((a) => a.id === showId)) return
+    setShowId(null)
+    selectLatest.current(showId)
+  }, [showId, overlayOpen, accounts])
   const mod = mac ? '⌘' : 'Ctrl+'
 
   const refresh = async () => {
@@ -1090,6 +1105,9 @@ export function App() {
 
   // Menu commands and shortcuts. Kept in a ref so the listener sees fresh state.
   menuRef.current = (command: MenuCommand) => {
+    if (command.type === 'show-account') return setShowId(command.id)
+    // Nothing opens or changes behind the Slack tokens dialog.
+    if (approving) return
     if (command.type === 'open-palette') {
       if (sheet === null && confirmSignOut === null && discard === null) setPaletteOpen((o) => !o)
       return
@@ -1151,6 +1169,7 @@ export function App() {
         if (target) select(target)
         break
       }
+
       case 'deselect-all':
         clearSelection()
         break
@@ -1630,6 +1649,10 @@ export function App() {
       </div>
 
       <Toaster position="bottom-center" theme={app.theme} closeButton={false} duration={3200} />
+
+      <DialogSlot>
+        {app.mcp.pending[0] && <McpApprovalDialog key={app.mcp.pending[0].id} request={app.mcp.pending[0]} lock={app.lock} more={app.mcp.pending.length - 1} />}
+      </DialogSlot>
 
       <DialogSlot>
         <CommandPalette

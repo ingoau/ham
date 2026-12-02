@@ -22,6 +22,7 @@ function state(patch: Partial<AppState> = {}, platform = 'linux'): AppState {
     inboxes: [],
     autoSlack: false,
     lock: lockOff,
+    mcp: { enabled: false, port: 47821, key: '', approveTokens: true, state: 'off', error: null, url: 'http://127.0.0.1:47821/mcp', pending: [], recent: [] },
     ...patch
   }
 }
@@ -61,7 +62,7 @@ describe('Settings sheet', () => {
   it('opens on Appearance by default, with every section in the nav', () => {
     settings()
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
-    expect(nav().getAllByRole('button').map((b) => b.textContent)).toEqual(['Appearance', 'General', 'Linked inboxes', 'App lock', 'Keyboard shortcuts', 'About'])
+    expect(nav().getAllByRole('button').map((b) => b.textContent)).toEqual(['Appearance', 'General', 'Linked inboxes', 'App lock', 'MCP server', 'Keyboard shortcuts', 'About'])
     expect(current()?.textContent).toBe('Appearance')
     expect(screen.getByRole('heading', { level: 2, name: 'Appearance' })).toBeTruthy()
     expect(document.activeElement).toBe(current())

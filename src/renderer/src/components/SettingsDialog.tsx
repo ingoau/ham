@@ -1,21 +1,23 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Info, Inbox, Keyboard, Lock, Plus, SlidersHorizontal, SunMoon, X, type LucideIcon } from 'lucide-react'
+import { Bot, Info, Inbox, Keyboard, Lock, Plus, SlidersHorizontal, SunMoon, X, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import type { AppState, Density, InboxProvider, LinkedInbox, PanelSide, Theme, ViewSettings } from '@shared/types'
 import { SHORTCUTS } from '../shortcuts'
 import { Kbd } from './Kbd'
 import { AppLockSettings, Switch } from './AppLockSettings'
+import { McpSettings } from './McpSettings'
 import appIcon from '../../../../build/icons/128x128.png'
 import '../settings.css'
 
-export type SettingsSection = 'appearance' | 'general' | 'inbox' | 'lock' | 'shortcuts' | 'about'
+export type SettingsSection = 'appearance' | 'general' | 'inbox' | 'lock' | 'mcp' | 'shortcuts' | 'about'
 
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; icon: LucideIcon }[] = [
   { id: 'appearance', label: 'Appearance', icon: SunMoon },
   { id: 'general', label: 'General', icon: SlidersHorizontal },
   { id: 'inbox', label: 'Linked inboxes', icon: Inbox },
   { id: 'lock', label: 'App lock', icon: Lock },
+  { id: 'mcp', label: 'MCP server', icon: Bot },
   { id: 'shortcuts', label: 'Keyboard shortcuts', icon: Keyboard },
   { id: 'about', label: 'About', icon: Info }
 ]
@@ -355,6 +357,8 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
         )
       case 'lock':
         return <AppLockSettings lock={app.lock} />
+      case 'mcp':
+        return <McpSettings mcp={app.mcp} />
       case 'general':
         return (
           <div className="st-group">

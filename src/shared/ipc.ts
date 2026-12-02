@@ -128,6 +128,19 @@ export interface HamApi {
     setBiometrics(on: boolean): Promise<LockResult>
   }
 
+  /** The MCP server for agents. */
+  mcp: {
+    setEnabled(on: boolean): Promise<void>
+    setPort(port: number): Promise<{ ok: true } | { ok: false; message: string }>
+    /** A new key: agents set up with the old one stop working. */
+    resetKey(): Promise<void>
+    setApproveTokens(on: boolean): Promise<void>
+    /** Answer a request for Slack tokens. With the app lock on, approving needs its password. */
+    answer(id: string, approve: boolean, password?: string): Promise<LockResult>
+    /** Approve with Touch ID or Windows Hello. A cancel comes back with an empty message. */
+    approveBiometric(id: string): Promise<LockResult>
+  }
+
   openExternal(url: string): Promise<void>
   dismissUpdate(): Promise<void>
 
@@ -192,5 +205,11 @@ export type InvokeMethod =
   | 'lock.disable'
   | 'lock.setIdle'
   | 'lock.setBiometrics'
+  | 'mcp.setEnabled'
+  | 'mcp.setPort'
+  | 'mcp.resetKey'
+  | 'mcp.setApproveTokens'
+  | 'mcp.answer'
+  | 'mcp.approveBiometric'
   | 'openExternal'
   | 'dismissUpdate'

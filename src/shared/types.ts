@@ -302,6 +302,52 @@ export interface AppState {
   /** Sign accounts that are on Slack in to Slack automatically, in the background. */
   autoSlack: boolean
   lock: LockStatus
+  mcp: McpStatus
+}
+
+/** The port the MCP server listens on until it's changed. */
+export const MCP_DEFAULT_PORT = 47821
+/** How long a Slack tokens file from the MCP server stays before HAM deletes it. */
+export const MCP_TOKEN_FILE_MINUTES = 10
+/** How long a request for Slack tokens waits for an answer in HAM. */
+export const MCP_APPROVAL_SECONDS = 120
+
+/** A request from an agent for an account's Slack tokens, waiting for an answer. */
+export interface McpApproval {
+  id: string
+  /** The name the agent's MCP client gave (it can say anything). */
+  client: string
+  accountId: string
+  email: string
+  /** When it's refused if nobody answers (ms since the epoch). */
+  expiresAt: number
+}
+
+/** One tool call, for Settings. */
+export interface McpLogEntry {
+  at: number
+  client: string
+  tool: string
+  /** The accounts or thing it was about. */
+  detail: string
+  ok: boolean
+}
+
+export interface McpStatus {
+  enabled: boolean
+  port: number
+  /** The bearer key agents send. Empty until the server is first turned on. */
+  key: string
+  /** Ask in HAM before handing over Slack tokens. */
+  approveTokens: boolean
+  /** `running`: listening at `url`. `error`: turned on but not listening (see `error`). */
+  state: 'off' | 'running' | 'error'
+  error: string | null
+  url: string
+  /** Requests for Slack tokens waiting for an answer, oldest first. */
+  pending: McpApproval[]
+  /** The latest tool calls, newest first. */
+  recent: McpLogEntry[]
 }
 
 /** The system's own unlock that HAM can use: Touch ID on macOS, Windows Hello on Windows. */
@@ -442,6 +488,8 @@ export type MenuCommand =
   | { type: 'filter' }
   | { type: 'export-accounts' }
   | { type: 'import-accounts' }
+  /** Open an account in the panel (an agent asked, through the MCP server). */
+  | { type: 'show-account'; id: string }
 
 export type HamEvent =
   | { type: 'state'; state: AppState }
