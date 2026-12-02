@@ -277,6 +277,33 @@ describe('App: account keys outside the grid', () => {
     expect(checked.some((t) => t?.includes('Cy'))).toBe(true)
   })
 
+  it('shows the grid cursor that J/K move while accounts are ticked', async () => {
+    const [a, b, c] = [ann(), bo(), cy()]
+    await mount([a, b, c])
+    leaveGrid()
+    press('j')
+    press('x')
+    press('j')
+    expect(nameCell(b).classList.contains('active')).toBe(true)
+  })
+
+  it('moves from a cell range rather than an account hidden behind the bulk pane', async () => {
+    const [a, b, c] = [ann(), bo(), acct({ firstName: 'Di', lastName: 'Ng' })]
+    const ham = await mount([a, b, c])
+    const popOut = vi.fn(async () => undefined)
+    Object.assign(ham, { dashboard: { popOut } })
+    open(a)
+    fireEvent.mouseUp(window)
+    fireEvent.keyDown(sink(), { key: 'ArrowDown', shiftKey: true })
+    expect(screen.getByText('2 accounts selected')).toBeTruthy()
+    leaveGrid()
+    press('j')
+    expect(nameCell(c).classList.contains('active')).toBe(true)
+    expect(heading()).toBe('Di Ng')
+    press('a')
+    expect(popOut).toHaveBeenCalledWith(c.id)
+  })
+
   it('copies the email with C and edits the local name with E', async () => {
     const [a, b] = [ann(), bo()]
     const ham = await mount([a, b])

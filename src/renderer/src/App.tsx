@@ -1153,15 +1153,15 @@ export function App() {
     }
   }
 
-  /** The account a bare key acts on: the cursor's while accounts are ticked, else the open one (or the cursor's). */
+  /** The account a bare key acts on: the cursor's while accounts are selected (ticks or a cell range), else the open one (or the cursor's). */
   const keyAccount = () => {
     const atCursor = accounts.find((x) => x.id === cursorRow.current)
-    return picked.size > 0 ? atCursor : (selected ?? atCursor)
+    return bulkMode ? atCursor : (selected ?? atCursor)
   }
 
-  /** Go to an account by key: while accounts are ticked only the grid cursor moves (so X can tick it), otherwise it opens. */
+  /** Go to an account by key: while accounts are selected only the grid cursor moves (so X can tick it), otherwise it opens. */
   const goTo = (id: string) => {
-    if (picked.size > 0) {
+    if (bulkMode) {
       cursorRow.current = id
       setCursorTo({ id })
     } else if (id !== selected?.id) select(id)
@@ -1201,8 +1201,16 @@ export function App() {
     if (jump !== null || step) {
       e.preventDefault()
       if (order.length === 0) return true
-      const i = order.indexOf((picked.size > 0 ? cursorRow.current : (selected?.id ?? cursorRow.current)) ?? '')
-      const next = jump ?? (i < 0 ? (step > 0 ? 0 : last) : Math.min(last, Math.max(0, i + step)))
+      const from = (bulkMode ? cursorRow.current : (selected?.id ?? cursorRow.current)) ?? ''
+      const i = order.indexOf(from)
+      let next = jump ?? (i < 0 ? (step > 0 ? 0 : last) : Math.min(last, Math.max(0, i + step)))
+      // An account in a collapsed section isn't in `order`: step to the nearest shown one past it.
+      const hidden = jump === null && i < 0 ? viewModel.visible.indexOf(from) : -1
+      if (hidden >= 0) {
+        const at = (id: string) => viewModel.visible.indexOf(id)
+        const found = step > 0 ? order.findIndex((id) => at(id) > hidden) : order.findLastIndex((id) => at(id) < hidden)
+        next = found >= 0 ? found : step > 0 ? last : 0
+      }
       goTo(order[next])
       return true
     }

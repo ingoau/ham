@@ -207,7 +207,10 @@ export function AccountGrid(props: Props) {
 
   useEffect(() => {
     const id = props.cursorTo?.id
-    if (id && id !== cursor.id && rowIndex.has(id)) {
+    if (id && rowIndex.has(id)) {
+      // The cursor only shows once the grid has been used: show it now, or J/K would move it unseen.
+      setEngaged(true)
+      if (id === cursor.id) return
       const p = { id, col: cursor.col }
       setCursor(p)
       setAnchor(p)
