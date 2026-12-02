@@ -17,17 +17,19 @@ interface Props {
   rows: ReviewRow[]
   onApply(): void
   onClose(): void
+  /** Where focus goes once it's closed (by default, back to what opened it). */
+  onCloseAutoFocus?(e: Event): void
 }
 
 /** What Apply will change, cell by cell. */
-export function ReviewChangesDialog({ open, rows, onApply, onClose }: Props) {
+export function ReviewChangesDialog({ open, rows, onApply, onClose, onCloseAutoFocus }: Props) {
   const ok = rows.filter((r) => !r.problem).length
   const invalid = rows.length - ok
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="overlay" />
-        <Dialog.Content className="sheet review-sheet" aria-describedby={undefined}>
+        <Dialog.Content className="sheet review-sheet" aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
           <div className="sheet-head">
             <Dialog.Title>Review changes</Dialog.Title>
             {invalid > 0 && (

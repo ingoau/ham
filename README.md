@@ -113,8 +113,8 @@ Outside the grid and text fields (in the grid, typing edits the cell):
 
 | Key | Action |
 | --- | --- |
-| J / K or Down / Up | Next or previous account |
-| G / Shift+G or Home / End | First or last account |
+| J / K or Down / Up | Next or previous account (with no account open, they move the grid cursor) |
+| G / Shift+G or Home / End | First or last account (with no account open, they move the grid cursor) |
 | A | Open Hack Club Auth |
 | S | Open Slack |
 | C | Copy the email (or every selected account's) |

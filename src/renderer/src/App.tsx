@@ -164,6 +164,7 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   /** Where a key outside the grid moved the grid's cursor (a new object each time). */
   const [cursorTo, setCursorTo] = useState<{ id: string } | null>(null)
+  const [gridArrow, setGridArrow] = useState<{ key: string; shift: boolean } | null>(null)
   const [filterOpen, setFilterOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
@@ -1208,9 +1209,14 @@ export function App() {
     return bulkMode ? atCursor : (selected ?? atCursor)
   }
 
-  /** Go to an account by key: while accounts are selected only the grid cursor moves (so X can tick it), otherwise it opens. */
+  /** With no panel open the grid holds the keyboard: put focus back there (a toolbar button that just went away would leave it on the page). */
+  const refocusGrid = () => {
+    if (!bulkMode && !selected) document.querySelector<HTMLElement>('.grid-sink')?.focus({ preventScroll: true })
+  }
+
+  /** Go to an account by key: while accounts are selected or no panel is open only the grid cursor moves (so X can tick it), otherwise it opens. */
   const goTo = (id: string) => {
-    if (bulkMode) {
+    if (bulkMode || !selected) {
       cursorRow.current = id
       setCursorTo({ id })
     } else if (id !== selected?.id) select(id)
@@ -1219,7 +1225,8 @@ export function App() {
   /**
    * ⌃1–9 on macOS and Alt+1–9 elsewhere switch views, in the Views menu's order (⌘1–9 / Ctrl+1–9 open accounts).
    * Bare keys outside the grid and text fields (in the grid, letters start editing and the arrows move the cursor):
-   * ↑/↓ and J/K go to the previous or next account, G / ⇧G (Home/End) to the first or last; A and S open Hack Club Auth
+   * ↑/↓ and J/K go to the previous or next account, G / ⇧G (Home/End) to the first or last; with no panel open they move
+   * the grid cursor instead, and the arrows hand the keyboard back to the grid. A and S open Hack Club Auth
    * and Slack; C copies emails, E edits the local name, X ticks the account; / searches and ? shows the shortcuts.
    */
   const accountKey = (e: KeyboardEvent, inGrid: boolean | undefined): boolean => {
@@ -1234,6 +1241,11 @@ export function App() {
     if (inGrid || e.metaKey || e.ctrlKey || e.altKey) return false
     const el = document.activeElement
     if (isEditable(el) || el?.closest('select, [role="menu"], [role="listbox"], [role="tablist"], [role="radiogroup"], [role="slider"], [role="separator"], [role="dialog"]')) return false
+    if (!bulkMode && !selected && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      e.preventDefault()
+      setGridArrow({ key: e.key, shift: e.shiftKey })
+      return true
+    }
     // Layouts differ on whether / and ? need Shift, so those two ignore it.
     if (e.key === '/' || e.key === '?') {
       e.preventDefault()
@@ -1527,9 +1539,16 @@ export function App() {
         onEditTemplate={(c) => c.template && setTplDialog({ column: c.template })}
         pending={reviewRows.length}
         invalid={invalidEdits}
-        onUndo={undoEdit}
+        onUndo={() => {
+          undoEdit()
+          // Only once the last edit is undone: until then the button stays, for another press.
+          if (edits.count() === 0) refocusGrid()
+        }}
         onShowError={() => setShowError((n) => n + 1)}
-        onDiscard={discardEdits}
+        onDiscard={() => {
+          discardEdits()
+          refocusGrid()
+        }}
         onApply={() => setReviewOpen(true)}
         progress={bulk.progress}
         onCancelProgress={bulk.cancel}
@@ -1579,6 +1598,7 @@ export function App() {
             rangeIsSelection={picked.size === 0 && rangeRows.length > 1}
             initialRow={selected?.id ?? cursorRow.current}
             cursorTo={cursorTo}
+            arrowKey={gridArrow}
             onOpen={select}
             onCursorRow={onCursorRow}
             onTogglePanel={(id) => togglePanel(id)}
@@ -1682,7 +1702,18 @@ export function App() {
         />
       </DialogSlot>
       <DialogSlot>
-        <ReviewChangesDialog open={reviewOpen} rows={reviewRows} onApply={() => void applyEdits()} onClose={() => setReviewOpen(false)} />
+        <ReviewChangesDialog
+          open={reviewOpen}
+          rows={reviewRows}
+          onApply={() => void applyEdits()}
+          onClose={() => setReviewOpen(false)}
+          onCloseAutoFocus={(e) => {
+            // Not back to Apply, which goes away once the changes are in.
+            if (bulkMode || selected) return
+            e.preventDefault()
+            refocusGrid()
+          }}
+        />
       </DialogSlot>
       <DialogSlot>
         {nameLatch.value && (
