@@ -28,16 +28,21 @@ export class Approvals {
     return this.waiting.has(id)
   }
 
-  request(client: string, account: { id: string; email: string }): Promise<ApprovalAnswer> {
+  /** `signal`: the agent gave up (its request was cancelled or its session closed), so stop asking. */
+  request(client: string, account: { id: string; email: string }, signal?: AbortSignal): Promise<ApprovalAnswer> {
+    if (signal?.aborted) return Promise.resolve('cancelled')
     const id = randomUUID()
     const info: McpApproval = { id, client, accountId: account.id, email: account.email, expiresAt: this.now() + this.timeoutMs }
     return new Promise<ApprovalAnswer>((resolve) => {
       const timer = setTimeout(() => this.settle(id, 'timeout'), this.timeoutMs)
       timer.unref?.()
+      const onAbort = () => this.settle(id, 'cancelled')
+      signal?.addEventListener('abort', onAbort, { once: true })
       this.waiting.set(id, {
         info,
         done: (answer) => {
           clearTimeout(timer)
+          signal?.removeEventListener('abort', onAbort)
           resolve(answer)
         }
       })

@@ -40,7 +40,8 @@ interface Session {
 /** The name the client gave when it connected (it can say anything). */
 function clientName(server: McpServer): string {
   const info = server.server.getClientVersion()
-  return info?.title || info?.name || 'Unknown client'
+  const name = (info?.title || info?.name || '').replace(/\s+/g, ' ').trim()
+  return name ? (name.length > 60 ? `${name.slice(0, 59)}…` : name) : 'Unknown client'
 }
 
 export const newKey = () => randomBytes(32).toString('base64url')
@@ -94,6 +95,8 @@ export class McpService {
   private http: Server | null = null
   private listening: { port: number } | null = null
   private error: string | null = null
+  /** Shutting down: new requests are turned away. */
+  private stopping = false
   private readonly sessions = new Map<string, Session>()
   private readonly log: McpLogEntry[] = []
   readonly approvals: Approvals
@@ -163,7 +166,10 @@ export class McpService {
 
   private async syncNow() {
     const s = this.host.settings()
-    if (!s.enabled) return this.stopNow()
+    if (!s.enabled) {
+      this.error = null
+      return this.stopNow()
+    }
     if (this.listening?.port === s.port) return
     await this.stopNow()
     try {
@@ -178,7 +184,7 @@ export class McpService {
 
   private listen(port: number): Promise<void> {
     return new Promise((resolve, reject) => {
-      const http = createServer((req, res) => void this.handle(req, res))
+      const http = createServer((req, res) => void this.handle(req, res).catch(() => res.destroy()))
       http.once('error', reject)
       http.listen(port, '127.0.0.1', () => {
         http.off('error', reject)
@@ -191,17 +197,23 @@ export class McpService {
   }
 
   private async stopNow() {
-    this.approvals.cancelAll()
-    await this.closeSessions()
     const http = this.http
     this.http = null
     const was = this.listening
     this.listening = null
-    if (http) {
-      await new Promise<void>((resolve) => {
-        http.close(() => resolve())
-        http.closeAllConnections()
-      })
+    this.stopping = true
+    try {
+      // The listener first, so nothing new starts while sessions close.
+      if (http) {
+        await new Promise<void>((resolve) => {
+          http.close(() => resolve())
+          http.closeAllConnections()
+        })
+      }
+      this.approvals.cancelAll()
+      await this.closeSessions()
+    } finally {
+      this.stopping = false
     }
     if (was) this.host.onChange()
   }
@@ -218,12 +230,13 @@ export class McpService {
     this.host.onChange()
   }
 
-  private approve(client: string, account: { id: string; email: string }): Promise<ApprovalAnswer | 'skipped'> {
+  private approve(client: string, account: { id: string; email: string }, signal?: AbortSignal): Promise<ApprovalAnswer | 'skipped'> {
     if (!this.host.settings().approveTokens) return Promise.resolve('skipped')
-    return this.approvals.request(client, account)
+    return this.approvals.request(client, account, signal)
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse) {
+    if (this.stopping || !this.http) return send(res, 503, 'HAM’s MCP server is stopping')
     const settings = this.host.settings()
     const port = this.listening?.port ?? settings.port
     if (!fromLocalClient(req, port)) return send(res, 403, 'Forbidden')
@@ -243,12 +256,12 @@ export class McpService {
     const id = req.headers['mcp-session-id']
     let session = typeof id === 'string' ? this.sessions.get(id) : undefined
     if (typeof id === 'string' && !session) return send(res, 404, 'Session not found')
-    if (!session) {
-      if (req.method !== 'POST' || !isInitializeRequest(body)) return send(res, 400, 'Start a session first')
-      session = await this.openSession()
-    }
-    session.lastUsed = Date.now()
     try {
+      if (!session) {
+        if (req.method !== 'POST' || !isInitializeRequest(body)) return send(res, 400, 'Start a session first')
+        session = await this.openSession()
+      }
+      session.lastUsed = Date.now()
       await session.transport.handleRequest(req, res, body)
     } catch (err) {
       send(res, 500, (err as Error).message)
@@ -283,7 +296,7 @@ export class McpService {
     }
     registerTools(
       server,
-      { ...this.host.deps, approve: (client, account) => this.approve(client, account) },
+      { ...this.host.deps, approve: (client, account, signal) => this.approve(client, account, signal) },
       () => clientName(server),
       (call) => this.record(clientName(server), call)
     )

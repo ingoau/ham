@@ -78,6 +78,23 @@ describe('token files', () => {
     expect(existsSync(file.path)).toBe(false)
   })
 
+  it('makes no files once HAM is quitting', () => {
+    const files = new TokenFiles(60_000, tempDir())
+    files.removeAll()
+    expect(() => files.write(tokens)).toThrow(/quitting/)
+  })
+
+  it('deletes a young leftover when its time is up', () => {
+    vi.useFakeTimers()
+    const root = tempDir()
+    const young = join(root, `${TOKEN_DIR_PREFIX}young`)
+    mkdirSync(young)
+    new TokenFiles(60_000, root).sweep()
+    expect(existsSync(young)).toBe(true)
+    vi.advanceTimersByTime(61_000)
+    expect(existsSync(young)).toBe(false)
+  })
+
   it('sweeps only leftovers past their time', () => {
     const root = tempDir()
     const old = join(root, `${TOKEN_DIR_PREFIX}old`)
@@ -115,6 +132,13 @@ describe('approvals', () => {
     await expect(c).resolves.toBe('cancelled')
     expect(approvals.list()).toEqual([])
     expect(changes).toEqual([true, false, true, false, true, false])
+
+    const abort = new AbortController()
+    const d = approvals.request('x', { id: 'd', email: 'd@example.com' }, abort.signal)
+    abort.abort()
+    await expect(d).resolves.toBe('cancelled')
+    expect(approvals.list()).toEqual([])
+    await expect(approvals.request('x', { id: 'e', email: 'e@example.com' }, abort.signal)).resolves.toBe('cancelled')
   })
 })
 
@@ -153,6 +177,14 @@ describe('update_accounts planning', () => {
     expect(plan.templateErrors).toEqual({ 'slack.title': 'unknown block tag: bad' })
     const same = await planEdits(accounts(), { 'hca.first': '{{ current }}' }, [], fakeRender)
     expect(same.rows.map((r) => r.status)).toEqual(['same', 'skip', 'same'])
+  })
+
+  it('checks link fields against their other half, staged or saved', async () => {
+    const schema = [{ id: 'Xw', section: 'S', sectionLabel: 'About', label: 'Website', hint: '', kind: 'link' as const, editable: true, key: 'website' }]
+    const textOnly = await planEdits(accounts(), { 'slack.fields.website_text': 'My site' }, schema, fakeRender)
+    expect(textOnly.rows.filter((r) => r.status !== 'skip').map((r) => r.after)).toEqual(['Needs a URL', 'Needs a URL'])
+    const both = await planEdits(accounts(), { 'slack.fields.website_text': 'My site', 'slack.fields.website_url': 'https://example.com' }, schema, fakeRender)
+    expect(both.rows.filter((r) => r.status !== 'skip').map((r) => r.status)).toEqual(['change', 'change', 'change', 'change'])
   })
 
   it('refuses unknown and admin-only fields', async () => {
@@ -226,9 +258,12 @@ describe('MCP server', () => {
     const fakeAccounts = {
       list: () => list,
       tags: [{ id: 't1', name: 'Club', color: 'red' }],
-      groups: [],
+      groups: [{ id: 'g1', name: 'Team' }],
       setLocalName: vi.fn((id: string, name: string) => (list = list.map((a) => (a.id === id ? { ...a, localName: name } : a)))),
-      setPinned: vi.fn()
+      setPinned: vi.fn((ids: string[], pinned: boolean) => (list = list.map((a) => (ids.includes(a.id) ? { ...a, pinned } : a)))),
+      setGroup: vi.fn((ids: string[], groupId: string | null) => (list = list.map((a) => (ids.includes(a.id) ? { ...a, groupId, pinned: false } : a)))),
+      createTag: vi.fn(() => 't2'),
+      submitEmailCode: vi.fn(async () => ({ ok: false as const, message: 'This sign-in has moved on' }))
     }
     deps = {
       accounts: fakeAccounts as never,
@@ -302,6 +337,29 @@ describe('MCP server', () => {
     expect(list[0].localName).toBe('')
     await client.callTool({ name: 'update_accounts', arguments: { accounts: ['a@example.com'], set: { local: 'Mine' } } })
     expect(list[0].localName).toBe('Mine')
+  })
+
+  it('pins after grouping, refuses duplicate tags and reports code results', async () => {
+    const client = await connect()
+    await client.callTool({ name: 'organize_accounts', arguments: { accounts: ['a'], group: 'team', pinned: true } })
+    expect(list[0]).toMatchObject({ groupId: 'g1', pinned: true })
+    const dupe = await client.callTool({ name: 'manage_tags', arguments: { action: 'create', name: 'club' } })
+    expect(dupe.isError).toBe(true)
+    expect(textOf(dupe)).toMatch(/already a tag/)
+    const code = await client.callTool({ name: 'submit_sign_in_code', arguments: { account: 'a', code: '123456', kind: 'email' } })
+    expect(code.isError).toBe(true)
+    expect(textOf(code)).toBe('This sign-in has moved on')
+  })
+
+  it('stops asking when the agent gives up', async () => {
+    const client = await connect()
+    const abort = new AbortController()
+    const call = client.callTool({ name: 'get_slack_tokens', arguments: { account: 'a' } }, undefined, { signal: abort.signal })
+    await vi.waitFor(() => expect(service.approvals.list()).toHaveLength(1))
+    abort.abort()
+    await expect(call).rejects.toThrow()
+    await vi.waitFor(() => expect(service.approvals.list()).toEqual([]))
+    expect(deps.slackTokens).not.toHaveBeenCalled()
   })
 
   it('fails every tool while HAM is locked', async () => {

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import type { LockStatus, McpApproval } from '@shared/types'
 import { biometryName } from './LockScreen'
@@ -10,11 +10,19 @@ interface Props {
   more: number
 }
 
+/** How long a new request's buttons wait, so a click meant for the one before can't answer it. */
+const ARM_MS = 600
+
 /** An agent asked for an account's Slack tokens through the MCP server. With the app lock on, approving takes its password. */
 export function McpApprovalDialog({ request, lock, more }: Props) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [armed, setArmed] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setArmed(true), ARM_MS)
+    return () => clearTimeout(t)
+  }, [])
   const needsPassword = lock.enabled
   const bio = needsPassword && lock.biometrics && lock.biometry ? biometryName(lock.biometry) : null
 
@@ -24,13 +32,15 @@ export function McpApprovalDialog({ request, lock, more }: Props) {
     try {
       const r = await run()
       if (!r.ok && r.message) setError(r.message)
+    } catch (err) {
+      setError((err as Error).message || 'Something went wrong')
     } finally {
       setBusy(false)
     }
   }
   const approve = (e: FormEvent) => {
     e.preventDefault()
-    void finish(() => window.ham.mcp.answer(request.id, true, password))
+    if (armed && !busy) void finish(() => window.ham.mcp.answer(request.id, true, password))
   }
   const deny = () => void finish(() => window.ham.mcp.answer(request.id, false))
 
@@ -41,7 +51,7 @@ export function McpApprovalDialog({ request, lock, more }: Props) {
         <AlertDialog.Content className="sheet" aria-describedby={undefined}>
           <form className="mcp-approval" onSubmit={approve}>
             <div className="sheet-head">
-              <AlertDialog.Title>Give Slack tokens to {request.client}?</AlertDialog.Title>
+              <AlertDialog.Title className="mcp-approval-title">Give Slack tokens to {request.client}?</AlertDialog.Title>
             </div>
             <dl className="mcp-approval-facts">
               <dt>Account</dt>
@@ -76,14 +86,14 @@ export function McpApprovalDialog({ request, lock, more }: Props) {
             )}
             <div className="dialog-actions">
               {bio && (
-                <button type="button" className="btn" disabled={busy} onClick={() => void finish(() => window.ham.mcp.approveBiometric(request.id))}>
+                <button type="button" className="btn" disabled={busy || !armed} onClick={() => void finish(() => window.ham.mcp.approveBiometric(request.id))}>
                   Use {bio}
                 </button>
               )}
-              <AlertDialog.Cancel className="btn" disabled={busy} onClick={(e) => (e.preventDefault(), deny())}>
+              <AlertDialog.Cancel className="btn" disabled={busy || !armed} onClick={(e) => (e.preventDefault(), deny())}>
                 Deny
               </AlertDialog.Cancel>
-              <button type="submit" className="btn btn-primary" disabled={busy || (needsPassword && !password)}>
+              <button type="submit" className="btn btn-primary" disabled={busy || !armed || (needsPassword && !password)}>
                 Give tokens
               </button>
             </div>

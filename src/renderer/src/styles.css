@@ -624,6 +624,7 @@ button.error-chip:active { background: color-mix(in srgb, var(--danger) 26%, var
 .sheet-close { position: absolute; top: 10px; right: 10px; }
 .sheet-links { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .dialog-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mcp-approval-title { overflow-wrap: anywhere; }
 .mcp-approval-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; }
 .mcp-approval-facts dt { color: var(--muted); }
 .mcp-approval-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }

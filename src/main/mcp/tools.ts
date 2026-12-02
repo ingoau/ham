@@ -5,7 +5,8 @@
 import { writeFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js'
+import type { CallToolResult, ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { allFields, fieldValue, templatePath } from '@shared/fields'
 import { matchesFilter, viewFilter } from '@shared/filter'
@@ -23,8 +24,8 @@ export interface ToolDeps {
   view(): ViewSettings
   isLocked(): boolean
   render(jobs: TemplateJob[]): Promise<TemplateResult[]>
-  /** Ask in HAM (or 'skipped' with approval turned off). */
-  approve(client: string, account: Account): Promise<ApprovalAnswer | 'skipped'>
+  /** Ask in HAM (or 'skipped' with approval turned off). `signal`: the agent gave up. */
+  approve(client: string, account: Account, signal?: AbortSignal): Promise<ApprovalAnswer | 'skipped'>
   slackTokens(id: string): Promise<SlackTokensResult>
   tokenFiles: TokenFiles
   /** Open HAM's window on an account. */
@@ -43,6 +44,8 @@ export interface ToolCall {
 }
 
 class ToolError extends Error {}
+
+type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>
 
 const text = (value: unknown): CallToolResult => ({
   content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }]
@@ -70,15 +73,20 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
     const seen = new Set<string>()
     return refs.map(find).filter((a) => !seen.has(a.id) && (seen.add(a.id), true))
   }
-  const findTag = (ref: string): AccountTag => {
-    const t = accounts.tags.find((x) => x.id === ref) ?? accounts.tags.find((x) => x.name.toLowerCase() === ref.trim().toLowerCase())
-    if (!t) throw new ToolError(`No tag "${ref}". list_tags lists them.`)
-    return t
+  /** By id, else by name (ignoring case). Two with that name: ask for the id. */
+  const byIdOrName = <T extends { id: string; name: string }>(list: T[], ref: string, what: 'tag' | 'group'): T => {
+    const exact = list.find((x) => x.id === ref)
+    if (exact) return exact
+    const named = list.filter((x) => x.name.toLowerCase() === ref.trim().toLowerCase())
+    if (named.length > 1) throw new ToolError(`More than one ${what} is called "${ref}". Use its id (list_${what}s).`)
+    if (!named.length) throw new ToolError(`No ${what} "${ref}". list_${what}s lists them.`)
+    return named[0]
   }
-  const findGroup = (ref: string): AccountGroup => {
-    const g = accounts.groups.find((x) => x.id === ref) ?? accounts.groups.find((x) => x.name.toLowerCase() === ref.trim().toLowerCase())
-    if (!g) throw new ToolError(`No group "${ref}". list_groups lists them.`)
-    return g
+  const findTag = (ref: string): AccountTag => byIdOrName(accounts.tags, ref, 'tag')
+  const findGroup = (ref: string): AccountGroup => byIdOrName(accounts.groups, ref, 'group')
+  /** Refuse a name another tag or group already has: agents that retry would make duplicates. */
+  const nameFree = (list: { id: string; name: string }[], name: string, what: string, except?: string) => {
+    if (list.some((x) => x.id !== except && x.name.toLowerCase() === name.trim().toLowerCase())) throw new ToolError(`There’s already a ${what} called "${name.trim()}"`)
   }
   const emails = (list: Account[]) => (list.length <= 3 ? list.map((a) => a.email).join(', ') : `${list.length} accounts`)
 
@@ -119,7 +127,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
   function tool<Shape extends z.ZodRawShape>(
     name: string,
     config: { title: string; description: string; input: Shape; readOnly?: boolean; destructive?: boolean },
-    run: (args: z.infer<z.ZodObject<Shape>>) => Promise<{ result: CallToolResult; detail: string }>
+    run: (args: z.infer<z.ZodObject<Shape>>, extra: Extra) => Promise<{ result: CallToolResult; detail: string }>
   ) {
     server.registerTool(
       name,
@@ -130,13 +138,13 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
         annotations: { readOnlyHint: !!config.readOnly, destructiveHint: !!config.destructive, openWorldHint: false }
       },
       // The SDK's own types for this callback are too deep for TypeScript to check here.
-      (async (args: z.infer<z.ZodObject<Shape>>): Promise<CallToolResult> => {
+      (async (args: z.infer<z.ZodObject<Shape>>, extra: Extra): Promise<CallToolResult> => {
         if (deps.isLocked()) {
           record({ tool: name, detail: 'HAM is locked', ok: false })
           return failure('HAM is locked. Ask the person to unlock HAM, then try again.')
         }
         try {
-          const { result, detail } = await run(args)
+          const { result, detail } = await run(args, extra)
           record({ tool: name, detail, ok: !result.isError })
           return result
         } catch (err) {
@@ -322,7 +330,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
     {
       title: 'Organize accounts',
       description:
-        'Pin, group, tag and order accounts (HAM only; nothing leaves this computer). Every option is optional. group: a group name or id, or null for none. Tags by name or id; they must exist (manage_tags makes them). position moves the accounts, in the order given, to the top or bottom of the manual order.',
+        'Pin, group, tag and order accounts (HAM only; nothing leaves this computer). Every option is optional. group: a group name or id, or null for none; moving accounts into or out of a group unpins them, unless pinned is given too. Tags by name or id; they must exist (manage_tags makes them). position moves the accounts, in the order given, to the top or bottom of the manual order (what HAM shows when the list is sorted by Manual).',
       input: {
         accounts: accountRefs,
         pinned: z.boolean().optional(),
@@ -338,8 +346,9 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
       const add = (args.add_tags ?? []).map(findTag)
       const remove = (args.remove_tags ?? []).map(findTag)
       const group = args.group === undefined ? undefined : args.group === null ? null : findGroup(args.group).id
-      if (args.pinned !== undefined) accounts.setPinned(ids, args.pinned)
+      // Grouping unpins, so the group goes first and an explicit pin wins.
       if (group !== undefined) accounts.setGroup(ids, group)
+      if (args.pinned !== undefined) accounts.setPinned(ids, args.pinned)
       for (const t of add) accounts.setTag(ids, t.id, true)
       for (const t of remove) accounts.setTag(ids, t.id, false)
       if (args.position) {
@@ -366,6 +375,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
     async (args) => {
       if (args.action === 'create') {
         if (!args.name?.trim()) throw new ToolError('create needs a name')
+        nameFree(accounts.tags, args.name, 'tag')
         const ids = findAll(args.accounts ?? []).map((a) => a.id)
         const id = accounts.createTag(args.name, args.color ?? 'gray', ids)
         if (!id) throw new ToolError('Couldn’t make that tag')
@@ -376,6 +386,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
       if (args.action === 'delete') accounts.deleteTag(tag.id)
       else if (args.action === 'rename') {
         if (!args.name?.trim()) throw new ToolError('rename needs a name')
+        nameFree(accounts.tags, args.name, 'tag', tag.id)
         accounts.updateTag(tag.id, { name: args.name })
       } else {
         if (!args.color) throw new ToolError('recolor needs a color')
@@ -401,6 +412,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
     async (args) => {
       if (args.action === 'create') {
         if (!args.name?.trim()) throw new ToolError('create needs a name')
+        nameFree(accounts.groups, args.name, 'group')
         const id = accounts.createGroup(args.name, findAll(args.accounts ?? []).map((a) => a.id))
         if (!id) throw new ToolError('Couldn’t make that group')
         return { result: text(accounts.groups.find((g) => g.id === id)), detail: `create ${args.name}` }
@@ -410,6 +422,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
       if (args.action === 'delete') accounts.deleteGroup(group.id)
       else {
         if (!args.name?.trim()) throw new ToolError('rename needs a name')
+        nameFree(accounts.groups, args.name, 'group', group.id)
         accounts.renameGroup(group.id, args.name)
       }
       return { result: text(args.action === 'delete' ? `Deleted ${group.name}` : accounts.groups.find((g) => g.id === group.id)), detail: `${args.action} ${group.name}` }
@@ -438,14 +451,14 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
     {
       title: 'Submit a sign-in code',
       description:
-        'Finish a sign-in that’s waiting for a code: kind "email" for the code Hack Club emailed (status needs-code), "totp" for an authenticator code or "backup" for a backup code (status needs2fa).',
+        'Finish a sign-in that’s waiting for a code: kind "email" for the code Hack Club emailed (status waiting), "totp" for an authenticator code or "backup" for a backup code (status needs2fa).',
       input: { account: accountRef, code: z.string().min(1).max(64), kind: z.enum(['email', 'totp', 'backup']) }
     },
     async ({ account, code, kind }) => {
       const a = find(account)
-      if (kind === 'email') accounts.submitEmailCode(a.id, code)
-      else accounts.submitSecondFactor(a.id, kind, code)
-      return { result: text(`Sent. Check get_account for the result (${a.email}).`), detail: `${kind} code for ${a.email}` }
+      const r = kind === 'email' ? await accounts.submitEmailCode(a.id, code) : await accounts.submitSecondFactor(a.id, kind, code)
+      if (!r.ok) throw new ToolError(r.message)
+      return { result: text(`Checked. get_account shows where the sign-in is now (${a.email}).`), detail: `${kind} code for ${a.email}` }
     }
   )
 
@@ -483,7 +496,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
     {
       title: 'Sign in to Slack',
       description:
-        'Sign accounts in to Hack Club Slack in the background (in hidden windows, through Hack Club Auth), so their Slack profiles can be read and edited. The accounts must be signed in to Hack Club.',
+        'Sign accounts in to Hack Club Slack in the background (in hidden windows, through Hack Club Auth), so their Slack profiles can be read and edited. The accounts must be signed in to Hack Club. For an account that isn’t on Slack yet (slack.on_slack not true), this makes its Slack account.',
       input: { accounts: accountRefs }
     },
     async (args) => {
@@ -534,7 +547,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
       title: 'Export accounts',
       description:
         'Write the account list to a JSON file HAM can import: emails, local names, groups, tags, pins and order, plus the sort and filter. No sessions or tokens. All accounts unless some are given. Overwrites the file.',
-      input: { path: z.string().describe('An absolute path for the .json file'), accounts: z.array(accountRef).optional() }
+      input: { path: z.string().describe('An absolute path for the .json file'), accounts: z.array(accountRef).min(1).optional() }
     },
     async (args) => {
       if (!isAbsolute(args.path)) throw new ToolError('Give an absolute path')
@@ -607,17 +620,35 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
       ].join('\n\n'),
       input: { account: accountRef }
     },
-    async ({ account }) => {
+    async ({ account }, extra) => {
       const a = find(account)
       if (a.status !== 'signed-in') throw new ToolError(`${a.email} is signed out of Hack Club. Sign it in first (sign_in_again).`)
       if (a.slack.linked === false && !a.slack.session) throw new ToolError(`${a.email} isn’t on Slack yet. Open Slack for it (open_slack) to join.`)
-      const answer = await deps.approve(client(), a)
+      // While the person decides, tell clients that asked for progress, so their request doesn't time out.
+      const progressToken = extra._meta?.progressToken
+      let beats = 0
+      const heartbeat =
+        progressToken === undefined
+          ? null
+          : setInterval(() => {
+              beats++
+              void extra.sendNotification({ method: 'notifications/progress', params: { progressToken, progress: beats, message: 'Waiting for an answer in HAM' } }).catch(() => {})
+            }, 10_000)
+      let answer: Awaited<ReturnType<ToolDeps['approve']>>
+      try {
+        answer = await deps.approve(client(), a, extra.signal)
+      } finally {
+        if (heartbeat) clearInterval(heartbeat)
+      }
+      if (extra.signal.aborted) throw new ToolError('The request was cancelled.')
       if (answer === 'denied') throw new ToolError('The person said no in HAM.')
       if (answer === 'timeout') throw new ToolError('Nobody answered in HAM in time. Ask the person to watch for HAM’s prompt, then try again.')
       if (answer === 'cancelled') throw new ToolError('HAM locked or stopped before the request was answered.')
       const r = await deps.slackTokens(a.id)
       if (!r.ok) throw new ToolError(r.message)
       if (deps.isLocked()) throw new ToolError('HAM locked before the tokens were written.')
+      // Nobody is waiting for them: don't leave a file behind.
+      if (extra.signal.aborted) throw new ToolError('The request was cancelled.')
       const file = deps.tokenFiles.write(r.tokens)
       const expires = new Date(file.expiresAt).toISOString()
       const body = [

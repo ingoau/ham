@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import { Check, Copy, RotateCcw, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { McpStatus } from '@shared/types'
@@ -22,6 +23,7 @@ export function McpSettings({ mcp }: { mcp: McpStatus }) {
   const [port, setPort] = useState(String(mcp.port))
   const [portError, setPortError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [confirmReset, setConfirmReset] = useState(false)
   const [seenPort, setSeenPort] = useState(mcp.port)
   if (mcp.port !== seenPort) {
     setSeenPort(mcp.port)
@@ -39,7 +41,9 @@ export function McpSettings({ mcp }: { mcp: McpStatus }) {
     }
   }
 
-  const state = mcp.state === 'running' ? 'Running' : mcp.state === 'error' ? 'Not running' : 'Off'
+  const state = mcp.state === 'running' ? 'Running' : mcp.state === 'error' ? 'Not running' : 'Starting…'
+  // The server's own error already says what's wrong with the port.
+  const shownPortError = portError && portError !== mcp.error ? portError : null
 
   return (
     <div className="st-stack">
@@ -70,14 +74,14 @@ export function McpSettings({ mcp }: { mcp: McpStatus }) {
             aria-invalid={portError ? true : undefined}
             onChange={(e) => (setPort(e.target.value.replace(/\D/g, '').slice(0, 5)), setPortError(null))}
           />
-          <button type="submit" className="st-btn" disabled={saving || port === String(mcp.port) || !port}>
+          <button type="submit" className="st-btn" disabled={saving || !port || (port === String(mcp.port) && mcp.state !== 'error')}>
             Save
           </button>
         </form>
-        {portError && (
+        {shownPortError && (
           <div className="st-row st-row-short">
             <p className="st-error" role="alert">
-              {portError}
+              {shownPortError}
             </p>
           </div>
         )}
@@ -108,7 +112,7 @@ export function McpSettings({ mcp }: { mcp: McpStatus }) {
               <button type="button" className="st-icon-btn" aria-label="Copy key" onClick={() => void copy(mcp.key, 'Key')}>
                 <Copy size={14} aria-hidden />
               </button>
-              <button type="button" className="st-icon-btn" aria-label="Reset key" title="Reset key" onClick={() => void window.ham.mcp.resetKey().then(() => toast.success('Key reset'))}>
+              <button type="button" className="st-icon-btn" aria-label="Reset key" title="Reset key" onClick={() => setConfirmReset(true)}>
                 <RotateCcw size={14} aria-hidden />
               </button>
             </div>
@@ -127,6 +131,31 @@ export function McpSettings({ mcp }: { mcp: McpStatus }) {
           </div>
         </section>
       )}
+
+      <AlertDialog.Root open={confirmReset} onOpenChange={setConfirmReset}>
+        <AlertDialog.Portal>
+          <AlertDialog.Overlay className="overlay" />
+          <AlertDialog.Content className="sheet" aria-describedby={undefined}>
+            <div className="sheet-head">
+              <AlertDialog.Title>Reset the MCP key?</AlertDialog.Title>
+            </div>
+            <div className="dialog-actions">
+              <AlertDialog.Cancel className="btn">Cancel</AlertDialog.Cancel>
+              <AlertDialog.Action
+                className="btn btn-danger-solid"
+                onClick={() =>
+                  void window.ham.mcp.resetKey().then(
+                    () => toast.success('Key reset'),
+                    () => toast.error('Couldn’t reset the key')
+                  )
+                }
+              >
+                Reset key
+              </AlertDialog.Action>
+            </div>
+          </AlertDialog.Content>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
 
       {mcp.recent.length > 0 && (
         <section className="st-stack-tight" aria-labelledby="st-mcp-recent">

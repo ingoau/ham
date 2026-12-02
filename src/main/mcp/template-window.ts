@@ -1,7 +1,8 @@
 // Renders Jinja templates for the MCP server. Nunjucks compiles templates into
 // code, so a template can run JavaScript: it never runs in the main process
 // (which can read every account's cookies). It runs in the same sandbox page
-// the app's own templates use, loaded in a hidden, sandboxed window with no
+// the app's own templates use, in an <iframe sandbox="allow-scripts"> (an
+// opaque origin, as in the app) inside a hidden, sandboxed window with no
 // preload, made when needed and closed after a minute without use.
 import { BrowserWindow } from 'electron'
 import type { TemplateContext } from '@shared/fields'
@@ -29,14 +30,21 @@ export class TemplateWindow {
   async render(jobs: TemplateJob[]): Promise<TemplateResult[]> {
     if (!jobs.length) return []
     const win = await this.open()
-    this.touch()
     const out: TemplateResult[] = []
-    for (let i = 0; i < jobs.length; i += CHUNK) out.push(...(await this.run(win, jobs.slice(i, i + CHUNK))))
+    for (let i = 0; i < jobs.length; i += CHUNK) {
+      this.touch()
+      out.push(...(await this.run(win, jobs.slice(i, i + CHUNK))))
+    }
     this.touch()
     return out
   }
 
-  close() {
+  /** Close the window (only `which`, when given: a late timeout mustn't close a newer one). */
+  close(which?: BrowserWindow) {
+    if (which && which !== this.win) {
+      if (!which.isDestroyed()) which.destroy()
+      return
+    }
     if (this.idle) clearTimeout(this.idle)
     this.idle = null
     const win = this.win
@@ -69,13 +77,31 @@ export class TemplateWindow {
         this.ready = null
       }
     })
-    this.ready = win.loadURL(this.url()).then(
-      () => win,
-      (err) => {
-        this.close()
-        throw err
+    // A blank page holding the sandbox page in a sandboxed iframe, ready once it says so.
+    const frame = `new Promise((resolve, reject) => {
+      const iframe = document.createElement('iframe')
+      iframe.setAttribute('sandbox', 'allow-scripts')
+      const onMessage = (event) => {
+        if (event.source !== iframe.contentWindow || !event.data || event.data.ready !== true) return
+        window.removeEventListener('message', onMessage)
+        window.__hamFrame = iframe
+        resolve(true)
       }
-    )
+      window.addEventListener('message', onMessage)
+      iframe.src = ${JSON.stringify(this.url())}
+      document.body.appendChild(iframe)
+      setTimeout(() => reject(new Error('The template sandbox didn’t load')), ${RENDER_MS})
+    })`
+    this.ready = win
+      .loadURL('about:blank')
+      .then(() => win.webContents.executeJavaScript(frame))
+      .then(
+        () => win,
+        (err) => {
+          this.close(win)
+          throw err
+        }
+      )
     return this.ready
   }
 
@@ -84,20 +110,21 @@ export class TemplateWindow {
     const id = this.nextId++
     const script = `new Promise((resolve) => {
       const id = ${id}
+      const frame = window.__hamFrame
       const onMessage = (event) => {
         const data = event.data || {}
-        if (data.id !== id || !Array.isArray(data.results)) return
+        if (event.source !== frame.contentWindow || data.id !== id || !Array.isArray(data.results)) return
         window.removeEventListener('message', onMessage)
         resolve(data.results)
       }
       window.addEventListener('message', onMessage)
-      window.postMessage({ id, jobs: ${JSON.stringify(jobs)} }, '*')
+      frame.contentWindow.postMessage({ id, jobs: ${JSON.stringify(jobs)} }, '*')
     })`
     let timer: NodeJS.Timeout | undefined
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         // A template that never finishes (a huge loop) keeps the page busy: start again next time.
-        this.close()
+        this.close(win)
         reject(new Error('Templates took too long'))
       }, RENDER_MS)
     })
