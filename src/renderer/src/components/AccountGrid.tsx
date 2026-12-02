@@ -56,7 +56,7 @@ interface Props {
   picked: Set<string>
   /** Where the cell cursor starts (the remembered account). */
   initialRow: string | null
-  /** Move the cursor here without opening anything (J/K outside the grid while accounts are ticked). */
+  /** Move the cursor here without opening anything (J/K outside the grid while accounts are ticked or no panel is open). */
   cursorTo?: { id: string } | null
   /** An arrow pressed outside the grid while no panel is open: the grid takes the keyboard back and moves its cursor. */
   arrowKey?: { key: string; shift: boolean } | null

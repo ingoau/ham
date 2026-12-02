@@ -547,6 +547,17 @@ describe('grid apply', () => {
     await waitFor(() => expect(document.activeElement).toBe(sink()))
   })
 
+  it('gives the keyboard back to the grid once discarded, with no panel open', async () => {
+    const a = acct({ firstName: 'Ann', lastName: 'Lee' })
+    await mount([a])
+    pick(a, 'f:first')
+    fireEvent.paste(sink(), { clipboardData: { getData: () => 'Annie' } })
+    const discard = screen.getByRole('button', { name: 'Discard' })
+    discard.focus()
+    fireEvent.click(discard)
+    expect(document.activeElement).toBe(sink())
+  })
+
   it('counts only the edits it can apply, with the ones it will skip in a separate error chip', async () => {
     const a = acct({ firstName: 'Ann', lastName: 'Lee' })
     await mount([a])

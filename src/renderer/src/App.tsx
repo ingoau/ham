@@ -1522,7 +1522,8 @@ export function App() {
         invalid={invalidEdits}
         onUndo={() => {
           undoEdit()
-          refocusGrid()
+          // Only once the last edit is undone: until then the button stays, for another press.
+          if (edits.count() === 0) refocusGrid()
         }}
         onShowError={() => setShowError((n) => n + 1)}
         onDiscard={() => {
