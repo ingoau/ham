@@ -179,6 +179,169 @@ describe('App: unsaved profile changes', () => {
   })
 })
 
+describe('App: account keys outside the grid', () => {
+  const ann = () => acct({ firstName: 'Ann', lastName: 'Lee' })
+  const bo = () => acct({ firstName: 'Bo', lastName: 'Ray', slack: { linked: true, session: true, profile: {} } })
+  const cy = () => acct({ firstName: 'Cy', lastName: 'Fox', status: 'signed-out' })
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+  /** Leave the grid: focus goes back to the page. */
+  const leaveGrid = () => (document.activeElement as HTMLElement | null)?.blur()
+  const press = (key: string, target: Element = document.body) => fireEvent.keyDown(target, { key })
+
+  it('moves between accounts with J/K and the arrows', async () => {
+    const [a, b, c] = [ann(), bo(), cy()]
+    await mount([a, b, c])
+    open(a)
+    leaveGrid()
+    press('j')
+    expect(heading()).toBe('Bo Ray')
+    press('ArrowDown')
+    expect(heading()).toBe('Cy Fox')
+    // The last account stays put.
+    press('j')
+    expect(heading()).toBe('Cy Fox')
+    press('k')
+    expect(heading()).toBe('Bo Ray')
+    press('ArrowUp')
+    expect(heading()).toBe('Ann Lee')
+  })
+
+  it('opens the first account when none is open', async () => {
+    const [a, b] = [ann(), bo()]
+    await mount([a, b])
+    leaveGrid()
+    press('j')
+    expect(heading()).toBe('Ann Lee')
+  })
+
+  it('leaves letters to the grid and text fields', async () => {
+    const [a, b] = [ann(), bo()]
+    await mount([a, b])
+    open(a)
+    press('j', firstName())
+    expect(heading()).toBe('Ann Lee')
+    press('j', sink())
+    expect(heading()).toBe('Ann Lee')
+  })
+
+  it('opens Hack Club Auth with A and Slack with S', async () => {
+    const [a, b, c] = [ann(), bo(), cy()]
+    const launchSlack = vi.fn(async () => undefined)
+    const ham = await mount([a, b, c], { launchSlack })
+    const popOut = vi.fn(async () => undefined)
+    Object.assign(ham, { dashboard: { popOut } })
+    open(b)
+    leaveGrid()
+    press('a')
+    expect(popOut).toHaveBeenCalledWith(b.id)
+    press('s')
+    expect(launchSlack).toHaveBeenCalledWith(b.id)
+    // A signed-out account opens neither.
+    press('j')
+    press('a')
+    press('s')
+    expect(popOut).toHaveBeenCalledTimes(1)
+    expect(launchSlack).toHaveBeenCalledTimes(1)
+  })
+
+  it('jumps to the first and last account with G, Shift+G, Home and End', async () => {
+    const [a, b, c] = [ann(), bo(), cy()]
+    await mount([a, b, c])
+    open(b)
+    leaveGrid()
+    fireEvent.keyDown(document.body, { key: 'G', shiftKey: true })
+    expect(heading()).toBe('Cy Fox')
+    press('g')
+    expect(heading()).toBe('Ann Lee')
+    press('End')
+    expect(heading()).toBe('Cy Fox')
+    press('Home')
+    expect(heading()).toBe('Ann Lee')
+  })
+
+  it('ticks accounts with X, and J/K keep the ticks', async () => {
+    const [a, b, c] = [ann(), bo(), cy()]
+    await mount([a, b, c])
+    open(a)
+    leaveGrid()
+    press('x')
+    press('j')
+    press('j')
+    press('x')
+    const checked = [...document.querySelectorAll('.grid-row.checked')].map((r) => r.textContent)
+    expect(checked).toHaveLength(2)
+    expect(checked.some((t) => t?.includes('Ann'))).toBe(true)
+    expect(checked.some((t) => t?.includes('Cy'))).toBe(true)
+  })
+
+  it('shows the grid cursor that J/K move while accounts are ticked', async () => {
+    const [a, b, c] = [ann(), bo(), cy()]
+    await mount([a, b, c])
+    leaveGrid()
+    press('j')
+    press('x')
+    press('j')
+    expect(nameCell(b).classList.contains('active')).toBe(true)
+  })
+
+  it('moves from a cell range rather than an account hidden behind the bulk pane', async () => {
+    const [a, b, c] = [ann(), bo(), acct({ firstName: 'Di', lastName: 'Ng' })]
+    const ham = await mount([a, b, c])
+    const popOut = vi.fn(async () => undefined)
+    Object.assign(ham, { dashboard: { popOut } })
+    open(a)
+    fireEvent.mouseUp(window)
+    fireEvent.keyDown(sink(), { key: 'ArrowDown', shiftKey: true })
+    expect(screen.getByText('2 accounts selected')).toBeTruthy()
+    leaveGrid()
+    press('j')
+    expect(nameCell(c).classList.contains('active')).toBe(true)
+    expect(heading()).toBe('Di Ng')
+    press('a')
+    expect(popOut).toHaveBeenCalledWith(c.id)
+  })
+
+  it('copies the email with C and edits the local name with E', async () => {
+    const [a, b] = [ann(), bo()]
+    const ham = await mount([a, b])
+    const copyText = vi.fn(async () => undefined)
+    Object.assign(ham, { copyText })
+    open(a)
+    leaveGrid()
+    press('c')
+    expect(copyText).toHaveBeenCalledWith(a.email)
+    press('e')
+    expect(screen.getByRole('dialog', { name: 'Local name' })).toBeTruthy()
+  })
+
+  it('searches with / and shows the shortcuts with ?', async () => {
+    await mount([ann(), bo()])
+    leaveGrid()
+    press('/')
+    expect(screen.getByPlaceholderText('Search accounts and actions…')).toBeTruthy()
+    fireEvent.keyDown(screen.getByPlaceholderText('Search accounts and actions…'), { key: 'Escape' })
+    expect(screen.queryByPlaceholderText('Search accounts and actions…')).toBeNull()
+    fireEvent.keyDown(document.body, { key: '?', shiftKey: true })
+    expect(screen.getByText('Next or previous account')).toBeTruthy()
+  })
+
+  it('switches views with Alt+1–9 off macOS, even from the grid', async () => {
+    const ham = await mount([ann(), bo()])
+    const setView = vi.fn(async () => undefined)
+    Object.assign(ham, { settings: { setView } })
+    fireEvent.keyDown(sink(), { key: '2', code: 'Digit2', altKey: true })
+    expect(setView).toHaveBeenLastCalledWith(expect.objectContaining({ activeView: 'attention' }))
+    fireEvent.keyDown(document.body, { key: '1', code: 'Digit1', altKey: true })
+    expect(setView).toHaveBeenLastCalledWith(expect.objectContaining({ activeView: 'all' }))
+    // No such view: nothing happens.
+    fireEvent.keyDown(document.body, { key: '9', code: 'Digit9', altKey: true })
+    expect(setView).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('App: range selection', () => {
   afterEach(cleanup)
 

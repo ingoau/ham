@@ -1,8 +1,8 @@
 // HAM's keyboard shortcuts, for the Keyboard Shortcuts settings and tooltips.
 // The menu's own accelerators live in src/main/menu.ts; keep the two in step.
 
-/** One key in a shortcut: "mod" is ⌘ on macOS and Ctrl elsewhere. */
-export type Key = 'mod' | 'shift' | 'alt' | 'ctrl' | string
+/** One key in a shortcut: "mod" is ⌘ on macOS and Ctrl elsewhere; "view" is ⌃ on macOS and Alt elsewhere. */
+export type Key = 'mod' | 'view' | 'shift' | 'alt' | 'ctrl' | string
 
 export interface Shortcut {
   id: string
@@ -24,9 +24,11 @@ export const SHORTCUTS: ShortcutGroup[] = [
     shortcuts: [
       s('palette', 'Search accounts and actions', ['mod', 'K'], ['mod', 'F']),
       s('add', 'Add accounts', ['mod', 'N']),
+      s('search', 'Search accounts', ['/']),
       s('filter', 'Filter accounts', ['mod', 'shift', 'L']),
+      s('view-n', 'Switch to view 1 to 9', ['view', '1–9']),
       s('settings', 'Settings', ['mod', ',']),
-      s('shortcuts', 'Keyboard shortcuts', ['mod', '/']),
+      s('shortcuts', 'Keyboard shortcuts', ['mod', '/'], ['?']),
       s('lock', 'Lock HAM', ['mod', 'L'])
     ]
   },
@@ -51,12 +53,17 @@ export const SHORTCUTS: ShortcutGroup[] = [
     name: 'Accounts',
     shortcuts: [
       s('panel', 'Show or hide the account panel', ['mod', 'I'], ['Space']),
-      s('pick', 'Select or deselect the row', ['shift', 'Space']),
+      s('pick', 'Select or deselect the row', ['shift', 'Space'], ['X']),
       s('select-all', 'Select all accounts', ['mod', 'A']),
       s('deselect', 'Deselect all', ['mod', 'shift', 'A']),
+      s('next', 'Next or previous account', ['J'], ['K'], ['↓'], ['↑']),
+      s('ends', 'First or last account', ['G'], ['shift', 'G'], ['Home'], ['End']),
       s('open-n', 'Open account 1 to 9', ['mod', '1–9']),
       s('refresh', 'Refresh', ['mod', 'R']),
-      s('hca', 'Open Hack Club Auth', ['mod', 'shift', 'D']),
+      s('hca', 'Open Hack Club Auth', ['mod', 'shift', 'D'], ['A']),
+      s('slack', 'Open Slack', ['S']),
+      s('copy-email', 'Copy email', ['C']),
+      s('local-name', 'Edit local name', ['E']),
       s('pin', 'Pin or unpin', ['mod', 'shift', 'P']),
       s('move-row', 'Move up or down', ['alt', 'mod', '↑'], ['alt', 'mod', '↓']),
       s('new-group', 'New group', ['mod', 'shift', 'N']),
@@ -74,6 +81,8 @@ export function keyLabel(key: Key, mac: boolean): string {
       return mac ? '⇧' : 'Shift'
     case 'alt':
       return mac ? '⌥' : 'Alt'
+    case 'view':
+      return mac ? '⌃' : 'Alt'
     case 'ctrl':
       return mac ? '⌃' : 'Ctrl'
     // Windows and Linux fonts often lack these glyphs: spell them out there.

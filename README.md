@@ -67,6 +67,7 @@ Cmd on macOS, Ctrl on Windows and Linux. Alt is Option on macOS.
 | Shift+Space | Select or deselect the account the cursor is on |
 | Cmd+L | Lock HAM (with an app lock password set) |
 | Cmd+1 to Cmd+9 | Open account 1 to 9 |
+| Ctrl+1 to Ctrl+9 (macOS), Alt+1 to Alt+9 (Windows, Linux) | Switch to view 1 to 9, in the Views menu's order |
 | Arrows, Tab | Move between cells |
 | Shift+arrows | Extend the cell selection |
 | Enter or F2 | Edit a cell (typing starts editing too) |
@@ -82,6 +83,20 @@ Cmd on macOS, Ctrl on Windows and Linux. Alt is Option on macOS.
 | Cmd+Shift+N | New group |
 | Cmd+Shift+T | New tag |
 | Cmd+Shift+L | Filter accounts |
+
+Outside the grid and text fields (in the grid, typing edits the cell):
+
+| Key | Action |
+| --- | --- |
+| J / K or Down / Up | Next or previous account |
+| G / Shift+G or Home / End | First or last account |
+| A | Open Hack Club Auth |
+| S | Open Slack |
+| C | Copy the email (or every selected account's) |
+| E | Edit the local name |
+| X | Select or deselect the account (J and K keep the selection) |
+| / | Search accounts |
+| ? | Keyboard shortcuts |
 
 ## How it works
 

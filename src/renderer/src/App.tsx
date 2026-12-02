@@ -30,7 +30,7 @@ import { useBulkJob } from './useBulkJob'
 import { usePendingEdits } from './usePendingEdits'
 import { bestName } from './util'
 import { badgeFor, buildView, type GroupModel, type TemplateValues } from './view'
-import { applyChoice, newViewId, snapshot, type ViewChoice } from './views'
+import { applyChoice, newViewId, snapshot, viewChoices, type ViewChoice } from './views'
 import { AccountGrid, type GridEdit, type SectionMove } from './components/AccountGrid'
 import { AppSheets, type Sheet } from './components/AppSheets'
 import { Avatar } from './components/Avatar'
@@ -159,6 +159,8 @@ export function App() {
   const nameLatch = useLatched(nameDialog)
   const tplLatch = useLatched(tplDialog)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  /** Where a key outside the grid moved the grid's cursor (a new object each time). */
+  const [cursorTo, setCursorTo] = useState<{ id: string } | null>(null)
   const [filterOpen, setFilterOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
@@ -1181,6 +1183,84 @@ export function App() {
     }
   }
 
+  /** The account a bare key acts on: the cursor's while accounts are selected (ticks or a cell range), else the open one (or the cursor's). */
+  const keyAccount = () => {
+    const atCursor = accounts.find((x) => x.id === cursorRow.current)
+    return bulkMode ? atCursor : (selected ?? atCursor)
+  }
+
+  /** Go to an account by key: while accounts are selected only the grid cursor moves (so X can tick it), otherwise it opens. */
+  const goTo = (id: string) => {
+    if (bulkMode) {
+      cursorRow.current = id
+      setCursorTo({ id })
+    } else if (id !== selected?.id) select(id)
+  }
+
+  /**
+   * ⌃1–9 on macOS and Alt+1–9 elsewhere switch views, in the Views menu's order (⌘1–9 / Ctrl+1–9 open accounts).
+   * Bare keys outside the grid and text fields (in the grid, letters start editing and the arrows move the cursor):
+   * ↑/↓ and J/K go to the previous or next account, G / ⇧G (Home/End) to the first or last; A and S open Hack Club Auth
+   * and Slack; C copies emails, E edits the local name, X ticks the account; / searches and ? shows the shortcuts.
+   */
+  const accountKey = (e: KeyboardEvent, inGrid: boolean | undefined): boolean => {
+    if (e.defaultPrevented || overlayOpen) return false
+    const digit = /^Digit([1-9])$/.exec(e.code)
+    if (digit && !e.shiftKey && !e.metaKey && (mac ? e.ctrlKey && !e.altKey : e.altKey && !e.ctrlKey)) {
+      e.preventDefault()
+      const choice = app && viewChoices(app.view)[Number(digit[1]) - 1]
+      if (choice) chooseView(choice)
+      return true
+    }
+    if (inGrid || e.metaKey || e.ctrlKey || e.altKey) return false
+    const el = document.activeElement
+    if (isEditable(el) || el?.closest('select, [role="menu"], [role="listbox"], [role="tablist"], [role="radiogroup"], [role="slider"], [role="separator"], [role="dialog"]')) return false
+    // Layouts differ on whether / and ? need Shift, so those two ignore it.
+    if (e.key === '/' || e.key === '?') {
+      e.preventDefault()
+      if (e.key === '/') setPaletteOpen(true)
+      else openShortcuts()
+      return true
+    }
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key
+    const order = viewModel.order
+    const last = order.length - 1
+    // ⇧G is the only bare key that takes Shift.
+    const jump = key === 'g' ? (e.shiftKey ? last : 0) : e.shiftKey ? null : key === 'Home' ? 0 : key === 'End' ? last : null
+    const step = e.shiftKey ? 0 : key === 'ArrowDown' || key === 'j' ? 1 : key === 'ArrowUp' || key === 'k' ? -1 : 0
+    if (jump !== null || step) {
+      e.preventDefault()
+      if (order.length === 0) return true
+      const from = (bulkMode ? cursorRow.current : (selected?.id ?? cursorRow.current)) ?? ''
+      const i = order.indexOf(from)
+      let next = jump ?? (i < 0 ? (step > 0 ? 0 : last) : Math.min(last, Math.max(0, i + step)))
+      // An account in a collapsed section isn't in `order`: step to the nearest shown one past it.
+      const hidden = jump === null && i < 0 ? viewModel.visible.indexOf(from) : -1
+      if (hidden >= 0) {
+        const at = (id: string) => viewModel.visible.indexOf(id)
+        const found = step > 0 ? order.findIndex((id) => at(id) > hidden) : order.findLastIndex((id) => at(id) < hidden)
+        next = found >= 0 ? found : step > 0 ? last : 0
+      }
+      goTo(order[next])
+      return true
+    }
+    if (e.shiftKey || e.repeat || !['a', 's', 'c', 'e', 'x'].includes(key)) return false
+    e.preventDefault()
+    if (key === 'c') {
+      const list = targets()
+      if (list.length > 0) void window.ham.copyText(list.map((a) => a.email).join('\n')).then(() => toast.success(list.length > 1 ? `Copied ${list.length} emails` : 'Copied'))
+      return true
+    }
+    const a = keyAccount()
+    if (!a) return true
+    if (key === 'a') openHca(a)
+    else if (key === 'e') setSheet({ kind: 'local-name', account: a })
+    else if (key === 'x') togglePick(a.id, false)
+    else if (a.status !== 'signed-in') toast.info('Sign in to open Slack')
+    else launchSlack(a)
+    return true
+  }
+
   // Esc reverts unsaved profile changes, or closes the panel.
   // ⌘A / ⇧⌘A also live here so they work wherever the menu accelerator doesn't fire.
   const onKey = useStableCallback((e: KeyboardEvent) => {
@@ -1192,6 +1272,7 @@ export function App() {
       else pickAll()
       return
     }
+    if (accountKey(e, inGrid)) return
     if (e.key !== 'Escape' || e.defaultPrevented || overlayOpen) return
     const reverted = [formRef.current?.revert(), slackRef.current?.revert()].some(Boolean)
     if (reverted) return void toast.success('Changes reverted')
@@ -1373,7 +1454,7 @@ export function App() {
         {signedIn && (
           <>
             {/* The two places the account opens in its own window. */}
-            <button className="btn btn-small" onClick={() => launchSlack(selected)}>
+            <button className="btn btn-small" onClick={() => launchSlack(selected)} title={`Open Slack (${shortcutText('slack', mac)})`}>
               <MessageSquare size={12} aria-hidden />
               Slack
               <ExternalLink size={11} aria-hidden className="muted" />
@@ -1478,6 +1559,7 @@ export function App() {
             picked={picked}
             rangeIsSelection={picked.size === 0 && rangeRows.length > 1}
             initialRow={selected?.id ?? cursorRow.current}
+            cursorTo={cursorTo}
             onOpen={select}
             onCursorRow={onCursorRow}
             onTogglePanel={(id) => togglePanel(id)}
