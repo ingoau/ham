@@ -92,3 +92,49 @@ export function SlackBulkDialog({ open, accounts, onClose, onSignIn }: BulkProps
     </AlertDialog.Root>
   )
 }
+
+interface SignOutAllProps {
+  open: boolean
+  accounts: Account[]
+  onClose(): void
+  onSignOut(accounts: Account[]): void
+}
+
+/** Before signing every account signed in to Slack out of it. */
+export function SlackSignOutAllDialog({ open, accounts, onClose, onSignOut }: SignOutAllProps) {
+  const n = accounts.length
+  const what = `${n} ${n === 1 ? 'account' : 'accounts'}`
+  return (
+    <AlertDialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="overlay" />
+        <AlertDialog.Content className="sheet" aria-describedby={undefined}>
+          <div className="sheet-head">
+            <AlertDialog.Title>Sign {what} out of Slack?</AlertDialog.Title>
+          </div>
+          <ul className="signout-list" aria-label="Accounts">
+            {accounts.map((a) => (
+              <li key={a.id}>
+                <span className={nameless(a) ? 'email muted' : 'email'} title={a.email}>
+                  {gridName(a)}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="dialog-actions">
+            <AlertDialog.Cancel className="btn">Cancel</AlertDialog.Cancel>
+            <AlertDialog.Action
+              className="btn btn-danger-solid"
+              onClick={() => {
+                onSignOut(accounts)
+                onClose()
+              }}
+            >
+              Sign out of Slack
+            </AlertDialog.Action>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  )
+}

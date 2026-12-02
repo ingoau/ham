@@ -149,6 +149,7 @@ export function buildMenu(send: (command: MenuCommand) => void, mainWindow: () =
         { type: 'separator' },
         ...accountSwitches,
         { type: 'separator' },
+        { label: 'Sign Out of All Slack Sessions…', click: run({ type: 'slack-sign-out-all' }) },
         { label: 'Sign Out and Remove…', click: run({ type: 'sign-out' }) }
       ]
     },

@@ -74,3 +74,13 @@ describe('File menu', () => {
     expect(send).toHaveBeenCalledWith({ type: 'import-accounts' })
   })
 })
+
+describe('Account menu', () => {
+  it('signs out of every Slack session', () => {
+    const send = vi.fn()
+    buildMenu(send, () => null, () => {})
+    const account = built.template.find((m) => m.label === 'Account')!.submenu!
+    account.find((i) => i.label === 'Sign Out of All Slack Sessions…')!.click!(undefined, undefined, { triggeredByAccelerator: false })
+    expect(send).toHaveBeenCalledWith({ type: 'slack-sign-out-all' })
+  })
+})

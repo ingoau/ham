@@ -45,7 +45,7 @@ import { ProfileForm, type ProfileFormHandle } from './components/ProfileForm'
 import { QuickSettings } from './components/QuickSettings'
 import { ReviewChangesDialog, type ReviewRow } from './components/ReviewChangesDialog'
 import { SessionCard } from './components/SessionCard'
-import { SlackBulkDialog, SlackLaunchDialog } from './components/SlackDialogs'
+import { SlackBulkDialog, SlackLaunchDialog, SlackSignOutAllDialog } from './components/SlackDialogs'
 import { SlackProfileCard, type SlackProfileHandle } from './components/SlackProfileCard'
 import { setSlackCompletions } from './components/TemplateInput'
 import { SignOutDialog } from './components/SignOutDialog'
@@ -134,6 +134,7 @@ export function App() {
   const [confirmSignOut, setConfirmSignOut] = useState<Account[] | null>(null)
   const [slackConfirm, setSlackConfirm] = useState<Account | null>(null)
   const [slackBulkConfirm, setSlackBulkConfirm] = useState<Account[] | null>(null)
+  const [slackSignOutAll, setSlackSignOutAll] = useState<Account[] | null>(null)
   // What to do once unsaved profile edits are discarded.
   const [discard, setDiscard] = useState<{ run(): void } | null>(null)
   const [nameDialog, setNameDialog] = useState<NameDialog | null>(null)
@@ -153,6 +154,7 @@ export function App() {
   const signOutLatch = useLatched(confirmSignOut)
   const slackLatch = useLatched(slackConfirm)
   const slackBulkLatch = useLatched(slackBulkConfirm)
+  const slackSignOutAllLatch = useLatched(slackSignOutAll)
   const discardLatch = useLatched(discard)
   const nameLatch = useLatched(nameDialog)
   const tplLatch = useLatched(tplDialog)
@@ -641,6 +643,7 @@ export function App() {
     paletteOpen ||
     slackConfirm !== null ||
     slackBulkConfirm !== null ||
+    slackSignOutAll !== null ||
     filterOpen ||
     discard !== null ||
     nameDialog !== null ||
@@ -769,6 +772,30 @@ export function App() {
     } catch {
       toast.error('Couldn’t sign out of Slack')
     }
+  }
+
+  /** Ask before signing every account signed in to Slack out of it. */
+  const askSignOutSlackAll = () => {
+    const list = accounts.filter((a) => a.slack.session)
+    if (list.length === 0) return void toast.info('No accounts are signed in to Slack')
+    if (bulk.isRunning()) return busyToast()
+    setSlackSignOutAll(list)
+  }
+
+  /** Sign accounts out of Slack, a few at a time, with a progress pill. */
+  const signOutSlackMany = async (list: Account[]) => {
+    const outcome = await bulk.run({
+      label: 'Signing out of Slack',
+      items: list,
+      concurrency: 4,
+      fn: (a) => window.ham.accounts.signOutSlack(a.id)
+    })
+    if (!outcome) return busyToast()
+    const done = outcome.results.filter((r) => r.ok).length
+    const failed = outcome.results.length - done
+    const stopped = outcome.stopped ? 'Stopped. ' : ''
+    const text = `${stopped}Signed out of Slack on ${plural(done, 'account')}${failed ? ` · ${failed} failed` : ''}`
+    ;(failed ? toast.error : stopped ? toast.info : toast.success)(text)
   }
 
   /** Sign in to Slack on several accounts, asking first if that would make Slack accounts. */
@@ -1141,6 +1168,9 @@ export function App() {
         break
       case 'sign-out':
         confirmRemove(targets())
+        break
+      case 'slack-sign-out-all':
+        askSignOutSlackAll()
         break
       case 'export-accounts':
         void exportAccounts(null)
@@ -1618,6 +1648,17 @@ export function App() {
             accounts={slackBulkLatch.value}
             onClose={() => setSlackBulkConfirm(null)}
             onSignIn={(list) => void signInSlackMany(list)}
+          />
+        )}
+      </DialogSlot>
+      <DialogSlot>
+        {slackSignOutAllLatch.value && (
+          <SlackSignOutAllDialog
+            key={slackSignOutAllLatch.n}
+            open={slackSignOutAllLatch.open}
+            accounts={slackSignOutAllLatch.value}
+            onClose={() => setSlackSignOutAll(null)}
+            onSignOut={(list) => void signOutSlackMany(list)}
           />
         )}
       </DialogSlot>

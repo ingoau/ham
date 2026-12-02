@@ -432,6 +432,7 @@ export type MenuCommand =
   | { type: 'show-shortcuts' }
   | { type: 'select-index'; index: number }
   | { type: 'sign-out' }
+  | { type: 'slack-sign-out-all' }
   | { type: 'select-all' }
   | { type: 'deselect-all' }
   | { type: 'toggle-pin' }
