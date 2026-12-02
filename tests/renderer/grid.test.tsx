@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The account grid inside the whole window: editing cells, copy and paste, fill, undo, and Apply.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_VIEW, type Account, type AppState, type HamEvent, type MenuCommand, type ViewSettings } from '../../src/shared/types'
 import { App } from '../../src/renderer/src/App'
@@ -532,6 +532,19 @@ describe('grid apply', () => {
     expect(ham.accounts.save).toHaveBeenCalledWith(a.id, { firstName: 'Annie', lastName: 'Li', phone: '1' })
     expect(pendingCount()).toBe(0)
     expect(await screen.findByText('Applied 2 changes')).toBeTruthy()
+  })
+
+  it('gives the keyboard back to the grid once applied, with no panel open', async () => {
+    const a = acct({ firstName: 'Ann', lastName: 'Lee' })
+    await mount([a])
+    pick(a, 'f:first')
+    fireEvent.paste(sink(), { clipboardData: { getData: () => 'Annie' } })
+    expect(document.querySelector('.panel-header')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Apply 1 change' }))
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Apply 1 change' }))
+    })
+    await waitFor(() => expect(document.activeElement).toBe(sink()))
   })
 
   it('counts only the edits it can apply, with the ones it will skip in a separate error chip', async () => {

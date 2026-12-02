@@ -209,12 +209,25 @@ describe('App: account keys outside the grid', () => {
     expect(heading()).toBe('Ann Lee')
   })
 
-  it('opens the first account when none is open', async () => {
+  it('moves the grid cursor with J/K when no panel is open, without opening anything', async () => {
     const [a, b] = [ann(), bo()]
     await mount([a, b])
     leaveGrid()
     press('j')
-    expect(heading()).toBe('Ann Lee')
+    expect(nameCell(a).classList.contains('active')).toBe(true)
+    press('j')
+    expect(nameCell(b).classList.contains('active')).toBe(true)
+    expect(heading()).toBeUndefined()
+  })
+
+  it('hands the arrows back to the grid when no panel is open', async () => {
+    const [a, b] = [ann(), bo()]
+    await mount([a, b])
+    leaveGrid()
+    press('ArrowDown')
+    expect(document.activeElement).toBe(sink())
+    expect(nameCell(b).classList.contains('active')).toBe(true)
+    expect(heading()).toBeUndefined()
   })
 
   it('leaves letters to the grid and text fields', async () => {

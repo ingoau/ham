@@ -58,6 +58,8 @@ interface Props {
   initialRow: string | null
   /** Move the cursor here without opening anything (J/K outside the grid while accounts are ticked). */
   cursorTo?: { id: string } | null
+  /** An arrow pressed outside the grid while no panel is open: the grid takes the keyboard back and moves its cursor. */
+  arrowKey?: { key: string; shift: boolean } | null
   onOpen(id: string): void
   /** The cursor moved to another account's row. */
   onCursorRow(id: string): void
@@ -219,6 +221,13 @@ export function AccountGrid(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.cursorTo])
 
+  useEffect(() => {
+    if (!props.arrowKey || !hasRows) return
+    focusSink()
+    arrow(props.arrowKey.key, props.arrowKey.shift)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.arrowKey])
+
   // A range over several rows selects those accounts (for the panel and the right-click menu), once it's settled.
   // While the mouse is still dragging it out, the last settled range stands (no flicker on a shift-click).
   const liveKey = range.r1 > range.r0 ? order.slice(range.r0, range.r1 + 1).join('\n') : ''
@@ -355,6 +364,12 @@ export function AccountGrid(props: Props) {
     reveal(p)
   }
 
+  /** ↑ ↓ ← →: move the cursor, or (with Shift) stretch the range. */
+  const arrow = (k: string, extend: boolean) => {
+    const [dr, dc] = k === 'ArrowUp' ? [-1, 0] : k === 'ArrowDown' ? [1, 0] : k === 'ArrowLeft' ? [0, -1] : [0, 1]
+    go(moveBy(cur, dr, dc, order.length, columns.length), extend)
+  }
+
   // ---------- editing ----------
   const startEdit = (p: CellPos, typed?: string) => {
     const id = order[p.row]
@@ -456,8 +471,7 @@ export function AccountGrid(props: Props) {
       case 'ArrowLeft':
       case 'ArrowRight': {
         e.preventDefault()
-        const [dr, dc] = k === 'ArrowUp' ? [-1, 0] : k === 'ArrowDown' ? [1, 0] : k === 'ArrowLeft' ? [0, -1] : [0, 1]
-        return go(moveBy(cur, dr, dc, order.length, columns.length), e.shiftKey)
+        return arrow(k, e.shiftKey)
       }
       case 'Tab':
         e.preventDefault()
