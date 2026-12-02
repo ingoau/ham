@@ -23,6 +23,7 @@ import { allColumns, needsAttention, pendingKey, sortFor, sortValue, splitPendin
 import { useStableCallback } from './hooks'
 import { useLatched } from './latch'
 import { DialogSlot } from './components/DialogSlot'
+import { McpApprovalDialog } from './components/McpApprovalDialog'
 import { accountMenu, chipMenu, choiceFor, groupItems, sectionMenu, slackTargets, swapped, tagItems, tagMenu } from './menus'
 import { shortcutText } from './shortcuts'
 import { useTemplates } from './templates'
@@ -1151,6 +1152,9 @@ export function App() {
         if (target) select(target)
         break
       }
+      case 'show-account':
+        if (accounts.some((a) => a.id === command.id)) select(command.id)
+        break
       case 'deselect-all':
         clearSelection()
         break
@@ -1630,6 +1634,10 @@ export function App() {
       </div>
 
       <Toaster position="bottom-center" theme={app.theme} closeButton={false} duration={3200} />
+
+      <DialogSlot>
+        {app.mcp.pending[0] && <McpApprovalDialog key={app.mcp.pending[0].id} request={app.mcp.pending[0]} lock={app.lock} more={app.mcp.pending.length - 1} />}
+      </DialogSlot>
 
       <DialogSlot>
         <CommandPalette

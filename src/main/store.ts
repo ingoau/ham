@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { migrateTemplate } from '@shared/fields'
 import { COLUMN_WIDTH, DEFAULT_COLUMNS, DEFAULT_VIEW, PANEL_SIZE, GROUP_BYS, LINE_KINDS, NO_TAGS, STATUS_FILTERS, isSortBy, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type InboxProvider, type SlackFieldDef, type Theme, type ViewSettings } from '@shared/types'
-import { INBOX_PROVIDERS } from '@shared/types'
+import { INBOX_PROVIDERS, MCP_DEFAULT_PORT } from '@shared/types'
 import { providerForHost } from './inbox-match'
 
 export interface StoredAccount extends Account {
@@ -69,6 +69,28 @@ export type StoreProblem =
   /** Saved by a newer HAM, or unreadable and couldn't be moved aside: nothing is written over it. */
   | { kind: 'read-only'; reason: 'newer' | 'unreadable' }
 
+/** The MCP server for agents. Off until it's turned on in Settings. */
+export interface McpSettings {
+  enabled: boolean
+  port: number
+  /** The bearer key agents send; made the first time the server is turned on. */
+  key: string
+  /** Ask in HAM before handing over Slack tokens. */
+  approveTokens: boolean
+}
+
+export const validPort = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1024 && (v as number) <= 65535
+
+function mcpFrom(raw: unknown): McpSettings {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  return {
+    enabled: r.enabled === true,
+    port: validPort(r.port) ? r.port : MCP_DEFAULT_PORT,
+    key: typeof r.key === 'string' && /^[\w-]{32,128}$/.test(r.key) ? r.key : '',
+    approveTokens: r.approveTokens !== false
+  }
+}
+
 interface StoreFile {
   version: typeof STORE_VERSION
   accounts: StoredAccount[]
@@ -85,6 +107,7 @@ interface StoreFile {
   /** Sign accounts on Slack in to Slack automatically. */
   autoSlack: boolean
   lock: LockSettings | null
+  mcp: McpSettings
   /** Timestamps of recent POST /login and code checks, for the rate limits. */
   loginLog: number[]
   checkLog: number[]
@@ -147,6 +170,7 @@ function migrate(raw: Record<string, unknown>): StoreFile {
     inboxes: Array.isArray(raw.inboxes) ? inboxesFrom(raw.inboxes) : inboxesFrom([raw.inbox]),
     autoSlack: raw.autoSlack === true,
     lock: lockFrom(raw.lock),
+    mcp: mcpFrom(raw.mcp),
     loginLog: (raw.loginLog as number[]) ?? [],
     checkLog: (raw.checkLog as number[]) ?? []
   }
@@ -574,6 +598,14 @@ export class Store {
   }
   set autoSlack(on: boolean) {
     this.data.autoSlack = on
+    this.save()
+  }
+
+  get mcp(): McpSettings {
+    return this.data.mcp
+  }
+  set mcp(mcp: McpSettings) {
+    this.data.mcp = mcp
     this.save()
   }
 

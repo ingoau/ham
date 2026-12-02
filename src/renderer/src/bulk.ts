@@ -1,9 +1,11 @@
 // Bulk edit planning: which selected accounts a template applies to, what it
 // renders for each, and which rows are skipped, unchanged or invalid.
-import { checkValue, fieldValue, isSlackField, templateAccount, type FieldDef, type TemplateContext } from '@shared/fields'
+import { checkValue, fieldValue, isSlackField, linkProblem, templateAccount, type FieldDef, type TemplateContext } from '@shared/fields'
 import type { Account } from '@shared/types'
 import type { TemplateJob, TemplateResult } from './templates'
 import { HCA_STATE, SLACK_STATE, statusLabel } from './status'
+
+export { linkProblem }
 
 /** The workspace's own Slack fields, for contexts built without an account list at hand. */
 let knownCustom: readonly FieldDef[] = []
@@ -50,16 +52,6 @@ export function bulkJobs(
   const targets = picked.filter((a) => !skipReason(a, field))
   const jobs = targets.map((a, i) => ({ tpl, ctx: contextFor(a, i + 1, targets.length, currentValue(a, field, staged), custom) }))
   return { targets, jobs }
-}
-
-/** Slack drops a link's display text without a URL. `staged`: the other half's unapplied value counts. */
-export function linkProblem(a: Account, field: FieldDef, value: string, staged?: Staged): string {
-  if (!field.part || !field.slack) return ''
-  const otherId = `${field.slack.id}.${field.part === 'text' ? 'url' : 'text'}`
-  const other = staged?.(a.id, otherId) ?? a.slack.profile[otherId] ?? ''
-  if (field.part === 'text' && value.trim() && !other.trim()) return 'Needs a URL'
-  if (field.part === 'url' && !value.trim() && other.trim()) return 'Has display text'
-  return ''
 }
 
 export type RowKind = 'change' | 'same' | 'skip' | 'invalid' | 'pending'

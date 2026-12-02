@@ -193,6 +193,19 @@ export function migrateTemplate(tpl: string): string {
   })
 }
 
+/** A field value not yet saved, or undefined: the other half of a link field may be one. */
+export type Staged = (accountId: string, fieldId: string) => string | undefined
+
+/** Slack drops a link's display text without a URL. `staged`: the other half's unapplied value counts. */
+export function linkProblem(a: Account, field: FieldDef, value: string, staged?: Staged): string {
+  if (!field.part || !field.slack) return ''
+  const otherId = `${field.slack.id}.${field.part === 'text' ? 'url' : 'text'}`
+  const other = staged?.(a.id, otherId) ?? a.slack.profile[otherId] ?? ''
+  if (field.part === 'text' && value.trim() && !other.trim()) return 'Needs a URL'
+  if (field.part === 'url' && !value.trim() && other.trim()) return 'Has display text'
+  return ''
+}
+
 export interface TemplateContext {
   index: number
   total: number

@@ -19,7 +19,7 @@ const FIRST_WAIT = 30_000
 const LONGEST_WAIT = 15 * 60_000
 export const DEFAULT_IDLE_MINUTES = 15
 
-export type BiometryReason = 'unlock' | 'turn-on'
+export type BiometryReason = 'unlock' | 'turn-on' | 'approve-tokens'
 
 export interface Biometrics {
   kind: BiometryKind
@@ -182,6 +182,23 @@ export class LockService {
     if (!passed) return { ok: false, message: '' }
     if (this.locked && this.enabled) this.open()
     return { ok: true }
+  }
+
+  /**
+   * Check it's the person before something sensitive (handing Slack tokens to an agent), without
+   * unlocking anything. Wrong passwords count towards the wait, like unlocking. Always passes with no lock.
+   */
+  confirm(password: string): Promise<LockResult> {
+    if (!this.enabled) return Promise.resolve({ ok: true })
+    return this.verify(password, false)
+  }
+
+  /** Like confirm, with Touch ID or Windows Hello. A cancel comes back with an empty message. */
+  async confirmWithBiometrics(): Promise<LockResult> {
+    if (!this.enabled) return { ok: true }
+    if (!this.status().biometrics || !this.biometrics) return { ok: false, message: 'Enter your password' }
+    const passed = await this.biometrics.verify('approve-tokens').catch(() => false)
+    return passed ? { ok: true } : { ok: false, message: '' }
   }
 
   /** Turn the lock on with a new password. HAM stays unlocked until it next locks. */

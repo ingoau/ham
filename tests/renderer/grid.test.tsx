@@ -42,7 +42,8 @@ function state(accounts: Account[], view: Partial<ViewSettings> = {}): AppState 
     inbox: { state: 'off', email: null, host: null, error: null },
     inboxes: [],
     autoSlack: false,
-    lock: { enabled: false, locked: false, biometry: null, biometrics: false, idleMinutes: 15, retryAt: null }
+    lock: { enabled: false, locked: false, biometry: null, biometrics: false, idleMinutes: 15, retryAt: null },
+    mcp: { enabled: false, port: 47821, key: '', approveTokens: true, state: 'off', error: null, url: 'http://127.0.0.1:47821/mcp', pending: [], recent: [] }
   }
 }
 
