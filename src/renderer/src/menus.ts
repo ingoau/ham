@@ -62,6 +62,7 @@ export function accountMenu({ account, list, many, picked, groups, tags, draggab
   ]
   if (many) {
     const slackCount = slackTargets(list).length
+    const slackIdCount = list.filter((a) => a.slack.id).length
     const live = list.filter((a) => a.status === 'signed-in').length
     return sections(
       [
@@ -73,6 +74,7 @@ export function accountMenu({ account, list, many, picked, groups, tags, draggab
       [{ id: 'pin', label: pinLabel, accelerator: 'CmdOrCtrl+Shift+P' }, ...organise],
       [
         { id: 'copy', label: `Copy ${list.length} Emails` },
+        ...(slackIdCount ? [{ id: 'copy-slack-id', label: `Copy ${slackIdCount} ${slackIdCount === 1 ? 'Slack ID' : 'Slack IDs'}` }] : []),
         { id: 'export', label: `Export ${list.length} Accounts…` }
       ],
       [{ id: 'remove', label: `Remove ${list.length} Accounts…` }]
@@ -109,6 +111,7 @@ export function accountMenu({ account, list, many, picked, groups, tags, draggab
     ],
     [
       { id: 'copy', label: 'Copy Email' },
+      ...(account.slack.id ? [{ id: 'copy-slack-id', label: 'Copy Slack ID' }] : []),
       { id: 'export', label: 'Export Account…' }
     ],
     [

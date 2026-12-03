@@ -595,6 +595,12 @@ export function App() {
       case 'copy':
         await window.ham.copyText(list.map((a) => a.email).join('\n'))
         return void toast.success(list.length > 1 ? `Copied ${list.length} emails` : 'Copied')
+      case 'copy-slack-id': {
+        const ids = list.map((a) => a.slack.id).filter((id): id is string => !!id)
+        if (!ids.length) return
+        await window.ham.copyText(ids.join('\n'))
+        return void toast.success(ids.length > 1 ? `Copied ${ids.length} Slack IDs` : 'Copied Slack ID')
+      }
       case 'remove':
         if (many) return confirmRemove(list)
         if (isPending(account.status)) return void remove(account)

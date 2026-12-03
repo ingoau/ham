@@ -92,6 +92,29 @@ describe('accountMenu', () => {
     expect(items).toContain('Remove from Selection')
     expect(items.slice(0, 4)).toEqual(['Show Details', 'Sign In Again', 'Remove from Selection', '|'])
   })
+
+  it('offers Copy Slack ID after Copy Email only when a Slack ID is known', () => {
+    const withId = acct({ slack: { linked: true, session: false, id: 'U01234567', profile: {} } })
+    const withItems = labels(accountMenu({ ...base, account: withId, list: [withId] }))
+    const copyAt = withItems.indexOf('Copy Email')
+    expect(withItems.slice(copyAt, copyAt + 3)).toEqual(['Copy Email', 'Copy Slack ID', 'Export Account…'])
+
+    const withoutId = acct({ slack: { linked: false, session: false, profile: {} } })
+    expect(labels(accountMenu({ ...base, account: withoutId, list: [withoutId] }))).not.toContain('Copy Slack ID')
+  })
+
+  it('counts accounts with Slack IDs for multi-account Copy Slack IDs', () => {
+    const a = acct({ id: 'a', slack: { linked: true, session: true, id: 'U0000001', profile: {} } })
+    const b = acct({ id: 'b', slack: { linked: false, session: false, profile: {} } })
+    const c = acct({ id: 'c', slack: { linked: true, session: false, id: 'U0000002', profile: {} } })
+
+    const one = labels(accountMenu({ ...base, many: true, account: a, list: [a, b] }))
+    expect(one).toContain('Copy 1 Slack ID')
+
+    const two = labels(accountMenu({ ...base, many: true, account: a, list: [a, b, c] }))
+    const copyAt = two.indexOf('Copy 3 Emails')
+    expect(two.slice(copyAt, copyAt + 3)).toEqual(['Copy 3 Emails', 'Copy 2 Slack IDs', 'Export 3 Accounts…'])
+  })
 })
 
 describe('sectionMenu', () => {

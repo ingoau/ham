@@ -52,8 +52,8 @@ const text = (value: unknown): CallToolResult => ({
 })
 const failure = (message: string): CallToolResult => ({ content: [{ type: 'text', text: message }], isError: true })
 
-const accountRef = z.string().describe('An account id or email address')
-const accountRefs = z.array(accountRef).min(1).max(1000).describe('Account ids or email addresses')
+const accountRef = z.string().describe('An account id, email address or Slack user ID')
+const accountRefs = z.array(accountRef).min(1).max(1000).describe('Account ids, email addresses or Slack user IDs')
 
 export function displayName(a: Account): string {
   return a.localName || a.slack.profile.display_name || a.slack.profile.real_name || `${a.firstName} ${a.lastName}`.trim() || a.email
@@ -65,9 +65,14 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
   const find = (ref: string): Account => {
     const list = accounts.list()
     const needle = ref.trim().toLowerCase()
-    const a = list.find((x) => x.id === ref) ?? list.find((x) => x.email.toLowerCase() === needle)
-    if (!a) throw new ToolError(`No account "${ref}". list_accounts lists them.`)
-    return a
+    const direct = list.find((x) => x.id === ref) ?? list.find((x) => x.email.toLowerCase() === needle)
+    if (direct) return direct
+    if (needle) {
+      const bySlack = list.filter((x) => x.slack.id?.toLowerCase() === needle)
+      if (bySlack.length > 1) throw new ToolError(`More than one account has Slack ID "${ref}". Use its id or email (list_accounts).`)
+      if (bySlack.length === 1) return bySlack[0]
+    }
+    throw new ToolError(`No account "${ref}". list_accounts lists them.`)
   }
   const findAll = (refs: string[]): Account[] => {
     const seen = new Set<string>()
@@ -163,10 +168,10 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
     {
       title: 'List accounts',
       description:
-        'The accounts in HAM, with id, email, name, status, Hack Club and Slack basics, tags, group and pin. Everything is optional and narrows the list. Status is one of: signed-in, signed-out, adding, attention (or the attention parts needs2fa, passkey, no-account, failed).',
+        'The accounts in HAM, with id, email, name, status, Hack Club and Slack basics (including slack.id), tags, group and pin. Everything is optional and narrows the list. Status is one of: signed-in, signed-out, adding, attention (or the attention parts needs2fa, passkey, no-account, failed).',
       readOnly: true,
       input: {
-        query: z.string().optional().describe('Text to find in the email, names or local name'),
+        query: z.string().optional().describe('Text to find in the email, names, local name or Slack user ID'),
         view: z.string().optional().describe('A view id from list_views ("all", "attention" or a saved view)'),
         tags: z.array(z.string()).optional().describe('Tag names or ids; "none" for untagged accounts'),
         tag_mode: z.enum(['any', 'all']).optional().describe('With several tags: accounts with any of them (default) or all of them'),
@@ -193,7 +198,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
       const q = args.query?.trim().toLowerCase()
       if (q) {
         list = list.filter((a) =>
-          [a.email, a.localName, a.firstName, a.lastName, `${a.firstName} ${a.lastName}`, a.slack.profile.display_name, a.slack.profile.real_name].some((v) =>
+          [a.email, a.localName, a.firstName, a.lastName, `${a.firstName} ${a.lastName}`, a.slack.id, a.slack.profile.display_name, a.slack.profile.real_name].some((v) =>
             v?.toLowerCase().includes(q)
           )
         )

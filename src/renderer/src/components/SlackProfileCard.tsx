@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type InputHTMLAttributes } from 'react'
-import { LogIn, UserPlus } from 'lucide-react'
+import { Check, Copy, LogIn, UserPlus } from 'lucide-react'
+import { toast } from 'sonner'
 import { SLACK_PROFILE_FIELDS, checkValue, fieldLabel, sentenceCase, type FieldDef } from '@shared/fields'
 import type { Account, SlackProfile } from '@shared/types'
 import { SLACK_STATE, bestName } from '../util'
@@ -73,8 +74,8 @@ function draftOf(account: Account, fields: FieldDef[]): SlackProfile {
 }
 
 /** Whether the Slack profile card shows for the account (with its Slack state). */
-/** Always for a signed-in account; otherwise only while it has a Slack session or account to show. */
-export const slackCardShown = (account: Account) => account.status === 'signed-in' || account.slack.session || !!account.slack.linked
+/** Always for a signed-in account; otherwise only while it has a Slack session, account or ID to show. */
+export const slackCardShown = (account: Account) => account.status === 'signed-in' || account.slack.session || !!account.slack.linked || !!account.slack.id
 
 /** The account's Hack Club Slack profile, saved with its own Slack session. */
 export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function SlackProfileCard({ account, custom, accounts, onSignIn, onOpenSlack, onSaved }, ref) {
@@ -84,6 +85,7 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
   const [errors, setErrors] = useState<string[]>([])
   // Which "clear status after" choice was picked, so the menu keeps showing it.
   const [expiryChoice, setExpiryChoice] = useState<string | null>(null)
+  const [copiedId, setCopiedId] = useState(false)
   const session = account.slack.session
   const profileKey = JSON.stringify(account.slack.profile)
   // The values the draft started from, to tell the user's edits from Slack's.
@@ -107,6 +109,22 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
     base.current = { id: account.id, values: next }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account.id, profileKey, fields])
+
+  useEffect(() => {
+    setCopiedId(false)
+  }, [account.id])
+
+  useEffect(() => {
+    if (!copiedId) return
+    const t = setTimeout(() => setCopiedId(false), 1500)
+    return () => clearTimeout(t)
+  }, [copiedId])
+
+  const copySlackId = async (id: string) => {
+    await window.ham.copyText(id)
+    setCopiedId(true)
+    toast.success('Copied Slack ID')
+  }
 
   const saved = (f: FieldDef) => account.slack.profile[f.id] ?? ''
   const edited = (f: FieldDef) => {
@@ -177,6 +195,26 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
   )
   const nameOf = (id: string) => account.slack.users?.[id] ?? people.find((p) => p.id === id)?.name ?? id
 
+  const slackIdRow = account.slack.id ? (
+    <dl className="facts rows slack-id-row">
+      <div>
+        <dt className="label">Slack ID</dt>
+        <dd className="value with-action">
+          <code className="mono-inline selectable">{account.slack.id}</code>
+          <button
+            type="button"
+            className="icon-btn small"
+            aria-label="Copy Slack ID"
+            title="Copy Slack ID"
+            onClick={() => void copySlackId(account.slack.id!)}
+          >
+            {copiedId ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+          </button>
+        </dd>
+      </div>
+    </dl>
+  ) : null
+
   if (!slackCardShown(account)) return null
   // No Slack session: just the header, with the state and what to do about it.
   if (!session) {
@@ -207,6 +245,7 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
               </button>
             ))}
         </div>
+        {slackIdRow}
       </section>
     )
   }
@@ -360,6 +399,7 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
   return (
     <form className="card" onSubmit={save} aria-labelledby="slack-heading">
       <h2 id="slack-heading">Slack profile</h2>
+      {slackIdRow}
 
       <div className="grid-2">
         {simple(std.get('real_name')!, { autoComplete: 'off' })}

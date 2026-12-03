@@ -56,7 +56,7 @@ async function mount(accounts: Account[], api: Record<string, unknown> = {}) {
       emit = cb
       return () => {}
     }),
-    ui: { contextMenu: vi.fn(async () => null) },
+    ui: { contextMenu: vi.fn(async (): Promise<string | null> => null) },
     accounts: { save: vi.fn(async () => ({ ok: true })), ...api }
   }
   ;(window as unknown as { ham: unknown }).ham = autoMock(ham)
@@ -398,5 +398,35 @@ describe('App: importing', () => {
     })
     expect(importConfirm).toHaveBeenCalledWith('t', false)
     expect(await screen.findByText('Already in HAM')).toBeTruthy()
+  })
+})
+
+describe('App: Slack ID context menu and panel', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  it('copies Slack ID from the row context menu for one or several accounts', async () => {
+    const a = acct({ firstName: 'Ann', lastName: 'Lee', slack: { linked: true, session: true, id: 'U0ANN1111', profile: {} } })
+    const b = acct({ firstName: 'Bo', lastName: 'Ray', slack: { linked: false, session: false, profile: {} } })
+    const c = acct({ firstName: 'Cy', lastName: 'Fox', slack: { linked: true, session: false, id: 'U0CY22222', profile: {} } })
+    const copyText = vi.fn(async () => undefined)
+    const ham = await mount([a, b, c])
+    Object.assign(ham, { copyText })
+    ham.ui.contextMenu.mockResolvedValue('copy-slack-id')
+
+    await act(async () => {
+      fireEvent.contextMenu(nameCell(a))
+    })
+    expect(copyText).toHaveBeenLastCalledWith('U0ANN1111')
+
+    fireEvent.click(check(a))
+    fireEvent.click(check(b))
+    fireEvent.click(check(c))
+    await act(async () => {
+      fireEvent.contextMenu(nameCell(a))
+    })
+    expect(copyText).toHaveBeenLastCalledWith('U0ANN1111\nU0CY22222')
   })
 })

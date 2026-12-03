@@ -81,4 +81,26 @@ describe('SlackProfileCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Revert' }))
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
+
+  it('shows the Slack ID and copies it when signed in or signed out of Slack', () => {
+    const ham = mockHam()
+    card(acct({ slack: { linked: true, session: true, id: 'U0ABC1234', profile: {} } }))
+    expect(screen.getByText('Slack ID')).toBeTruthy()
+    expect(screen.getByText('U0ABC1234')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Slack ID' }))
+    expect(ham.copyText).toHaveBeenCalledWith('U0ABC1234')
+
+    cleanup()
+    const ham2 = mockHam()
+    card(acct({ slack: { linked: true, session: false, id: 'U0DEF5678', profile: {} } }))
+    expect(screen.getByText('Slack ID')).toBeTruthy()
+    expect(screen.getByText('U0DEF5678')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Slack ID' }))
+    expect(ham2.copyText).toHaveBeenCalledWith('U0DEF5678')
+  })
+
+  it('omits the Slack ID row when no Slack ID is known', () => {
+    card(acct({ slack: { linked: true, session: true, profile: {} } }))
+    expect(screen.queryByText('Slack ID')).toBeNull()
+  })
 })
