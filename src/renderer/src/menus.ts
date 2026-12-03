@@ -1,6 +1,6 @@
 // Native context menus for accounts, sections and tags: the items only. App
 // shows them (window.ham.ui.contextMenu) and acts on the chosen id.
-import { isPending, type Account, type AccountGroup, type AccountTag, type ContextMenuItem } from '@shared/types'
+import { isPending, slackIdOf, type Account, type AccountGroup, type AccountTag, type ContextMenuItem } from '@shared/types'
 import type { GroupModel } from './view'
 
 /** Accounts a Slack sign-in would do something for: signed in to Hack Club, not to Slack. */
@@ -62,7 +62,7 @@ export function accountMenu({ account, list, many, picked, groups, tags, draggab
   ]
   if (many) {
     const slackCount = slackTargets(list).length
-    const slackIdCount = list.filter((a) => a.slack.id).length
+    const slackIdCount = list.filter((a) => slackIdOf(a)).length
     const live = list.filter((a) => a.status === 'signed-in').length
     return sections(
       [
@@ -111,7 +111,7 @@ export function accountMenu({ account, list, many, picked, groups, tags, draggab
     ],
     [
       { id: 'copy', label: 'Copy Email' },
-      ...(account.slack.id ? [{ id: 'copy-slack-id', label: 'Copy Slack ID' }] : []),
+      ...(slackIdOf(account) ? [{ id: 'copy-slack-id', label: 'Copy Slack ID' }] : []),
       { id: 'export', label: 'Export Account…' }
     ],
     [

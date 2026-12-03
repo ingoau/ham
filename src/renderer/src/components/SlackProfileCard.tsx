@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, 
 import { Check, Copy, LogIn, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { SLACK_PROFILE_FIELDS, checkValue, fieldLabel, sentenceCase, type FieldDef } from '@shared/fields'
-import type { Account, SlackProfile } from '@shared/types'
+import { slackIdOf, type Account, type SlackProfile } from '@shared/types'
 import { SLACK_STATE, bestName } from '../util'
 import { StatusChip } from './StatusChip'
 
@@ -74,8 +74,8 @@ function draftOf(account: Account, fields: FieldDef[]): SlackProfile {
 }
 
 /** Whether the Slack profile card shows for the account (with its Slack state). */
-/** Always for a signed-in account; otherwise only while it has a Slack session, account or ID to show. */
-export const slackCardShown = (account: Account) => account.status === 'signed-in' || account.slack.session || !!account.slack.linked || !!account.slack.id
+/** Always for a signed-in account; otherwise only while it has a Slack session or account to show. */
+export const slackCardShown = (account: Account) => account.status === 'signed-in' || account.slack.session || !!account.slack.linked
 
 /** The account's Hack Club Slack profile, saved with its own Slack session. */
 export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function SlackProfileCard({ account, custom, accounts, onSignIn, onOpenSlack, onSaved }, ref) {
@@ -121,9 +121,13 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
   }, [copiedId])
 
   const copySlackId = async (id: string) => {
-    await window.ham.copyText(id)
-    setCopiedId(true)
-    toast.success('Copied Slack ID')
+    try {
+      await window.ham.copyText(id)
+      setCopiedId(true)
+      toast.success('Copied Slack ID')
+    } catch {
+      toast.error('Couldn’t copy Slack ID')
+    }
   }
 
   const saved = (f: FieldDef) => account.slack.profile[f.id] ?? ''
@@ -195,18 +199,19 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
   )
   const nameOf = (id: string) => account.slack.users?.[id] ?? people.find((p) => p.id === id)?.name ?? id
 
-  const slackIdRow = account.slack.id ? (
+  const slackId = slackIdOf(account)
+  const slackIdRow = slackId ? (
     <dl className="facts rows slack-id-row">
       <div>
         <dt className="label">Slack ID</dt>
         <dd className="value with-action">
-          <code className="mono-inline selectable">{account.slack.id}</code>
+          <code className="mono-inline selectable">{slackId}</code>
           <button
             type="button"
             className="icon-btn small"
             aria-label="Copy Slack ID"
             title="Copy Slack ID"
-            onClick={() => void copySlackId(account.slack.id!)}
+            onClick={() => void copySlackId(slackId)}
           >
             {copiedId ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
           </button>

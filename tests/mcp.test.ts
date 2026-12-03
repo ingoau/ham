@@ -326,9 +326,22 @@ describe('MCP server', () => {
     expect(all.accounts.map((a: { slack: { id: string | null } }) => a.slack.id)).toEqual(['UA', null])
     const bySlackQuery = JSON.parse(textOf(await client.callTool({ name: 'list_accounts', arguments: { query: 'ua' } })))
     expect(bySlackQuery.accounts.map((a: { id: string }) => a.id)).toEqual(['a'])
+    // A 1-char query like 'u' doesn't match every Slack ID starting with U.
+    const shortQuery = JSON.parse(textOf(await client.callTool({ name: 'list_accounts', arguments: { query: 'u' } })))
+    expect(shortQuery.accounts).toEqual([])
     const bySlackId = JSON.parse(textOf(await client.callTool({ name: 'get_account', arguments: { account: 'ua' } })))
     expect(bySlackId).toMatchObject({ id: 'a', email: 'a@example.com', slack: { id: 'UA' } })
-    list.push(account('c', { slack: { linked: true, session: false, id: 'UA', profile: {} } }))
+    // Direct id/email match wins over Slack ID, stale IDs on unlinked accounts are ignored, and duplicate Slack IDs error.
+    list.push(
+      account('c', { slack: { linked: true, session: false, id: 'U0PREFIX9', profile: {} } }),
+      account('d', { slack: { linked: false, session: false, id: 'U0STALE99', profile: {} } }),
+      account('ua', { email: 'ua@example.com' })
+    )
+    expect(JSON.parse(textOf(await client.callTool({ name: 'list_accounts', arguments: { query: 'u0pre' } }))).accounts.map((x: { id: string }) => x.id)).toEqual(['c'])
+    expect(JSON.parse(textOf(await client.callTool({ name: 'get_account', arguments: { account: 'ua' } }))).email).toBe('ua@example.com')
+    expect(JSON.parse(textOf(await client.callTool({ name: 'get_account', arguments: { account: 'd' } }))).slack.id).toBeNull()
+    expect((await client.callTool({ name: 'get_account', arguments: { account: 'U0STALE99' } })).isError).toBe(true)
+    list.splice(-3, 3, account('c', { slack: { linked: true, session: false, id: 'UA', profile: {} } }))
     const ambiguous = await client.callTool({ name: 'get_account', arguments: { account: 'UA' } })
     expect(ambiguous.isError).toBe(true)
     expect(textOf(ambiguous)).toMatch(/More than one account has Slack ID/)

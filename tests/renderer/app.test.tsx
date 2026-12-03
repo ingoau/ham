@@ -407,26 +407,48 @@ describe('App: Slack ID context menu and panel', () => {
     vi.restoreAllMocks()
   })
 
-  it('copies Slack ID from the row context menu for one or several accounts', async () => {
+  it('copies Slack ID from row context menu, panel More actions menu, and the panel card', async () => {
     const a = acct({ firstName: 'Ann', lastName: 'Lee', slack: { linked: true, session: true, id: 'U0ANN1111', profile: {} } })
-    const b = acct({ firstName: 'Bo', lastName: 'Ray', slack: { linked: false, session: false, profile: {} } })
+    const b = acct({ firstName: 'Bo', lastName: 'Ray', slack: { linked: false, session: false, id: 'U0STALE00', profile: {} } })
     const c = acct({ firstName: 'Cy', lastName: 'Fox', slack: { linked: true, session: false, id: 'U0CY22222', profile: {} } })
     const copyText = vi.fn(async () => undefined)
     const ham = await mount([a, b, c])
     Object.assign(ham, { copyText })
     ham.ui.contextMenu.mockResolvedValue('copy-slack-id')
 
+    // Single row context menu
     await act(async () => {
       fireEvent.contextMenu(nameCell(a))
     })
     expect(copyText).toHaveBeenLastCalledWith('U0ANN1111')
+    expect(await screen.findByText('Copied Slack ID')).toBeTruthy()
 
+    // Panel display + inline Copy Slack ID button + panel ⋯ menu
+    open(a)
+    expect(screen.getByText('U0ANN1111')).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy Slack ID' }))
+    })
+    expect(copyText).toHaveBeenLastCalledWith('U0ANN1111')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    })
+    const panelMenuItems = (ham.ui.contextMenu.mock.calls.at(-1) as unknown as [{ label?: string }[]])[0]
+    expect(panelMenuItems.map((i) => i.label)).toContain('Copy Slack ID')
+    expect(panelMenuItems.map((i) => i.label)).not.toContain('Show Details')
+    expect(copyText).toHaveBeenLastCalledWith('U0ANN1111')
+
+    // Multi-select row context menu skips accounts not on Slack (even with a stale ID)
     fireEvent.click(check(a))
     fireEvent.click(check(b))
     fireEvent.click(check(c))
     await act(async () => {
       fireEvent.contextMenu(nameCell(a))
     })
+    const multiMenuItems = (ham.ui.contextMenu.mock.calls.at(-1) as unknown as [{ label?: string }[]])[0]
+    expect(multiMenuItems.map((i) => i.label)).toContain('Copy 2 Slack IDs')
     expect(copyText).toHaveBeenLastCalledWith('U0ANN1111\nU0CY22222')
+    expect(await screen.findByText('Copied 2 Slack IDs')).toBeTruthy()
   })
 })

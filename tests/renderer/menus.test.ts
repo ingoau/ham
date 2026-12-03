@@ -101,6 +101,9 @@ describe('accountMenu', () => {
 
     const withoutId = acct({ slack: { linked: false, session: false, profile: {} } })
     expect(labels(accountMenu({ ...base, account: withoutId, list: [withoutId] }))).not.toContain('Copy Slack ID')
+
+    const staleId = acct({ slack: { linked: false, session: false, id: 'U0STALE99', profile: {} } })
+    expect(labels(accountMenu({ ...base, account: staleId, list: [staleId] }))).not.toContain('Copy Slack ID')
   })
 
   it('counts accounts with Slack IDs for multi-account Copy Slack IDs', () => {

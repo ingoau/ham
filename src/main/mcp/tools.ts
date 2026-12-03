@@ -10,7 +10,7 @@ import type { CallToolResult, ServerNotification, ServerRequest } from '@modelco
 import { z } from 'zod'
 import { allFields, fieldValue, templatePath } from '@shared/fields'
 import { matchesFilter, viewFilter } from '@shared/filter'
-import { MCP_TOKEN_FILE_MINUTES, NO_TAGS, STATUS_FILTERS, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type SlackFieldDef, type SlackTokensResult, type StatusFilter, type TagColor, type ViewSettings } from '@shared/types'
+import { MCP_TOKEN_FILE_MINUTES, NO_TAGS, STATUS_FILTERS, TAG_COLORS, slackIdOf, type Account, type AccountGroup, type AccountTag, type SlackFieldDef, type SlackTokensResult, type StatusFilter, type TagColor, type ViewSettings } from '@shared/types'
 import { buildExport } from '../account-export'
 import type { AccountService } from '../accounts'
 import type { ApprovalAnswer } from './approvals'
@@ -68,7 +68,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
     const direct = list.find((x) => x.id === ref) ?? list.find((x) => x.email.toLowerCase() === needle)
     if (direct) return direct
     if (needle) {
-      const bySlack = list.filter((x) => x.slack.id?.toLowerCase() === needle)
+      const bySlack = list.filter((x) => slackIdOf(x)?.toLowerCase() === needle)
       if (bySlack.length > 1) throw new ToolError(`More than one account has Slack ID "${ref}". Use its id or email (list_accounts).`)
       if (bySlack.length === 1) return bySlack[0]
     }
@@ -102,7 +102,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
     local_name: a.localName,
     status: a.status,
     hca: { first: a.firstName, last: a.lastName },
-    slack: { id: a.slack.id ?? null, on_slack: a.slack.linked, signed_in: a.slack.session, display_name: a.slack.profile.display_name ?? '' },
+    slack: { id: slackIdOf(a) ?? null, on_slack: a.slack.linked, signed_in: a.slack.session, display_name: a.slack.profile.display_name ?? '' },
     tags: a.tagIds.map((id) => accounts.tags.find((t) => t.id === id)?.name).filter(Boolean),
     group: accounts.groups.find((g) => g.id === a.groupId)?.name ?? null,
     pinned: a.pinned
@@ -119,7 +119,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
       added: a.addedAt,
       sign_in: a.pending ? { step: a.status, message: a.pending.message ?? null } : null,
       slack: {
-        id: a.slack.id ?? null,
+        id: slackIdOf(a) ?? null,
         on_slack: a.slack.linked,
         signed_in: a.slack.session,
         profile_read: a.slack.fetchedAt ?? null,
@@ -197,11 +197,14 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
       }
       const q = args.query?.trim().toLowerCase()
       if (q) {
-        list = list.filter((a) =>
-          [a.email, a.localName, a.firstName, a.lastName, `${a.firstName} ${a.lastName}`, a.slack.id, a.slack.profile.display_name, a.slack.profile.real_name].some((v) =>
-            v?.toLowerCase().includes(q)
+        list = list.filter((a) => {
+          const slackId = slackIdOf(a)?.toLowerCase()
+          return (
+            [a.email, a.localName, a.firstName, a.lastName, `${a.firstName} ${a.lastName}`, a.slack.profile.display_name, a.slack.profile.real_name].some((v) =>
+              v?.toLowerCase().includes(q)
+            ) || (!!slackId && (slackId === q || (q.length >= 3 && slackId.startsWith(q))))
           )
-        )
+        })
       }
       return { result: text({ count: list.length, accounts: list.map(summary) }), detail: `${list.length} accounts` }
     }

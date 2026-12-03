@@ -1,7 +1,7 @@
 // The fields bulk edit can change, the template context, and value checks.
 // Hack Club Auth and the standard Slack fields are fixed; the workspace's own
 // Slack fields come from Slack (see SlackFieldDef) and change with it.
-import type { Account, SlackFieldDef } from './types'
+import { slackIdOf, type Account, type SlackFieldDef } from './types'
 
 export const GROUP_HAM = 'HAM'
 export const GROUP_HCA = 'Hack Club Auth'
@@ -174,7 +174,7 @@ export function templatePath(field: FieldDef): string {
 /** The template context's `account`, with `custom` from slackCustomFields(). */
 export function templateAccount(a: Account | null, custom: readonly FieldDef[]): TemplateAccount {
   const fields: Record<string, string> = {}
-  const slack: TemplateAccount['slack'] = { id: a?.slack.id ?? '', fields }
+  const slack: TemplateAccount['slack'] = { id: (a ? slackIdOf(a) : undefined) ?? '', fields }
   for (const fd of SLACK_PROFILE_FIELDS) slack[fd.key] = a?.slack.profile[fd.id] ?? ''
   for (const fd of custom) fields[fd.key] = a ? fieldValue(a, fd) : ''
   return {
