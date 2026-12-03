@@ -835,6 +835,9 @@ textarea {
 /* The Status row's chip, then its action on the far right. */
 .facts.rows > div:has(dd.with-action) { align-items: center; }
 .facts.rows dd.with-action { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.facts.rows.slack-id-row > div { padding: 0; }
+.facts.rows.slack-id-row dd.with-action { gap: 4px; }
+.facts.rows.slack-id-row .icon-btn { margin-right: -5px; }
 .card-footer.end { justify-content: flex-end; }
 .form-actions.start { justify-content: flex-start; }
 .pending-head { display: flex; flex-direction: column; gap: 14px; }

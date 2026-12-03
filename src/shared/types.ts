@@ -76,6 +76,10 @@ export interface SlackInfo {
   keepSignedOut?: boolean
 }
 
+/** The account's trusted Slack user ID, or undefined when Hack Club Auth says it isn't on Slack. */
+export const slackIdOf = (account: Pick<Account, 'slack'>): string | undefined =>
+  account.slack.linked === false && !account.slack.session ? undefined : account.slack.id || undefined
+
 /** A fresh Slack sign-in's web client credentials, for use outside HAM. HAM doesn't keep them. */
 export interface SlackTokens {
   userId: string

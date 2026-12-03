@@ -274,7 +274,7 @@ export class McpService {
       { name: 'ham', title: 'HAM', version: this.host.version },
       {
         instructions:
-          'HAM (Hack Club Account Manager) holds several Hack Club Auth accounts and their Hack Club Slack sessions. Start with list_accounts. Accounts can be named by id or email. get_slack_tokens writes tokens to a file and asks the person in HAM first; never read that file yourself.'
+          'HAM (Hack Club Account Manager) holds several Hack Club Auth accounts and their Hack Club Slack sessions. Start with list_accounts. Accounts can be named by id, email or Slack user ID. get_slack_tokens writes tokens to a file and asks the person in HAM first; never read that file yourself.'
       }
     )
     const session: Session = {

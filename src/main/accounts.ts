@@ -227,7 +227,8 @@ export class AccountService {
     const [cookie, slackId] = await Promise.all([backend.hasSlackSession(), backend.slackId()])
     const prev = this.store.find(id)?.slack ?? noSlack()
     if (slackId === undefined) return { ...prev, session: cookie, linked: cookie ? true : prev.linked }
-    return { ...prev, session: cookie, linked: slackId !== null || cookie, id: slackId ?? prev.id }
+    const linked = slackId !== null || cookie
+    return { ...prev, session: cookie, linked, id: slackId ?? (linked ? prev.id : undefined) }
   }
 
   /** Fold a Slack read into the account's latest Slack info (and the app's field list). */

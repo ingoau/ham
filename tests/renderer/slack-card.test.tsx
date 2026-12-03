@@ -81,4 +81,48 @@ describe('SlackProfileCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Revert' }))
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
+
+  it('shows the Slack ID and copies it when signed in or signed out of Slack', () => {
+    const ham = mockHam()
+    card(acct({ slack: { linked: true, session: true, id: 'U0ABC1234', profile: {} } }))
+    expect(screen.getByText('Slack ID')).toBeTruthy()
+    expect(screen.getByText('U0ABC1234')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Slack ID' }))
+    expect(ham.copyText).toHaveBeenCalledWith('U0ABC1234')
+
+    cleanup()
+    const ham2 = mockHam()
+    card(acct({ slack: { linked: true, session: false, id: 'U0DEF5678', profile: {} } }))
+    expect(screen.getByText('Slack ID')).toBeTruthy()
+    expect(screen.getByText('U0DEF5678')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Slack ID' }))
+    expect(ham2.copyText).toHaveBeenCalledWith('U0DEF5678')
+  })
+
+  it('omits the Slack ID row when no Slack ID is known or the account is not on Slack', () => {
+    card(acct({ slack: { linked: true, session: true, profile: {} } }))
+    expect(screen.queryByText('Slack ID')).toBeNull()
+
+    cleanup()
+    card(acct({ slack: { linked: false, session: false, id: 'U0STALE99', profile: {} } }))
+    expect(screen.getByText('Not on Slack')).toBeTruthy()
+    expect(screen.queryByText('Slack ID')).toBeNull()
+    expect(screen.queryByText('U0STALE99')).toBeNull()
+  })
+
+  it('resets the copied indicator when switching accounts', async () => {
+    const ham = mockHam()
+    const a = acct({ id: 'a1', slack: { linked: true, session: true, id: 'U0FIRST01', profile: {} } })
+    const b = acct({ id: 'a2', slack: { linked: true, session: true, id: 'U0SECOND2', profile: {} } })
+    const { rerender } = render(<SlackProfileCard account={a} custom={[]} accounts={[a, b]} onSignIn={vi.fn()} onOpenSlack={vi.fn()} onSaved={() => {}} />)
+    const btn = () => screen.getByRole('button', { name: 'Copy Slack ID' })
+    const beforeSvg = btn().innerHTML
+    fireEvent.click(btn())
+    await vi.waitFor(() => expect(ham.copyText).toHaveBeenCalledWith('U0FIRST01'))
+    await vi.waitFor(() => expect(btn().innerHTML).not.toBe(beforeSvg))
+
+    rerender(<SlackProfileCard account={b} custom={[]} accounts={[a, b]} onSignIn={vi.fn()} onOpenSlack={vi.fn()} onSaved={() => {}} />)
+    expect(screen.getByText('U0SECOND2')).toBeTruthy()
+    expect(btn().innerHTML).toBe(beforeSvg)
+  })
 })
