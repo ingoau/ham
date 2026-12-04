@@ -16,6 +16,27 @@ cd android
 
 The unit tests read the fixtures shared with the desktop's tests from `../tests/fixtures` (the `ham.fixtures` system property), so run them from a full checkout.
 
+## Releases
+
+The version comes from the root `package.json` (or `-PhamVersion=1.2.3`). `versionCode` is `major × 1,000,000 + minor × 1,000 + patch`, so every release installs over the last one.
+
+Pushing a `v*` tag makes the Release workflow attach a signed `HAM-<version>-android.apk` to the GitHub release. It signs with the key from two repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `HAM_SIGNING_STORE_BASE64` | The PKCS12 keystore, base64 (`base64 -w0 ham-release.p12`) |
+| `HAM_SIGNING_STORE_PASSWORD` | Its password (the key has the same one) |
+
+The key's alias is `ham`. Android only installs an update signed with the same key, so keep the keystore and its password backed up: losing them means everyone has to uninstall and reinstall.
+
+To build a signed APK locally:
+
+```sh
+HAM_SIGNING_STORE_FILE=/path/to/ham-release.p12 HAM_SIGNING_STORE_PASSWORD=… ./gradlew :app:assembleRelease
+```
+
+Without `HAM_SIGNING_STORE_FILE`, release builds are unsigned (CI builds one that way to check R8). `HAM_SIGNING_KEY_ALIAS` and `HAM_SIGNING_KEY_PASSWORD` override the alias and the key's password.
+
 ## Demo mode
 
 Debug builds only. Seeds eight fake accounts and fakes the desktop, Hack Club Auth and Slack, so every screen works without a network. Screenshots are allowed in demo mode (`FLAG_SECURE` is off).
