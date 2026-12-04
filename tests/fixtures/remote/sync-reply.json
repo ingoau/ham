@@ -1,0 +1,92 @@
+{
+  "v": 1,
+  "desktopName": "Ingo’s MacBook",
+  "syncedAt": "2026-12-04T10:15:00.000Z",
+  "locked": false,
+  "applied": ["e1", "e2", "e3", "e4"],
+  "rejected": [],
+  "accounts": [
+    {
+      "id": "a1",
+      "email": "orpheus@hackclub.com",
+      "localName": "Club leads",
+      "firstName": "Orpheus",
+      "lastName": "Dinosaur",
+      "phone": "+61 400 000 000",
+      "hasLegalName": false,
+      "status": "signed-in",
+      "expiresAt": "2027-01-03T10:00:00.000Z",
+      "pinned": true,
+      "groupId": "g1",
+      "tagIds": [],
+      "slack": {
+        "linked": true,
+        "id": "U0123ABCD",
+        "session": true,
+        "profile": {
+          "real_name": "Orpheus Dinosaur",
+          "display_name": "orpheus",
+          "title": "Mascot",
+          "pronouns": "she/her",
+          "tz": "Australia/Sydney",
+          "status_emoji": ":t-rex:",
+          "status_text": "Shipping",
+          "status_expiration": "0",
+          "Xf01.text": "hackclub.com",
+          "Xf01.url": "https://hackclub.com",
+          "Xf02": "Canberra"
+        },
+        "users": {},
+        "fetchedAt": "2026-12-04T10:14:58.000Z"
+      }
+    },
+    {
+      "id": "a2",
+      "email": "heidi@hackclub.com",
+      "localName": "",
+      "firstName": "Heidi",
+      "lastName": "Hakkuun",
+      "phone": "",
+      "hasLegalName": true,
+      "status": "signed-out",
+      "expiresAt": "2026-11-01T00:00:00.000Z",
+      "pinned": false,
+      "groupId": null,
+      "tagIds": ["t1"],
+      "slack": { "linked": false, "id": null, "session": false, "profile": {}, "users": {}, "fetchedAt": null }
+    },
+    {
+      "id": "a3",
+      "email": "new@example.com",
+      "localName": "",
+      "firstName": "",
+      "lastName": "",
+      "phone": "",
+      "hasLegalName": false,
+      "status": "signing-in",
+      "expiresAt": null,
+      "pinned": false,
+      "groupId": null,
+      "tagIds": [],
+      "slack": { "linked": null, "id": null, "session": false, "profile": {}, "users": {}, "fetchedAt": null }
+    }
+  ],
+  "groups": [{ "id": "g1", "name": "Personal" }],
+  "tags": [{ "id": "t1", "name": "Alt", "color": "teal" }],
+  "slackFields": [
+    { "id": "Xf01", "section": "Xs01", "sectionLabel": "Contact", "label": "Website", "hint": "", "kind": "link", "editable": true, "key": "website" },
+    { "id": "Xf02", "section": "Xs02", "sectionLabel": "About", "label": "City", "hint": "Where you live", "kind": "text", "editable": true, "key": "city" },
+    { "id": "Xf03", "section": "Xs02", "sectionLabel": "About", "label": "Birthday", "hint": "", "kind": "date", "editable": true, "key": "birthday" },
+    { "id": "Xf04", "section": "Xs03", "sectionLabel": "Work", "label": "Manager", "hint": "", "kind": "person", "editable": false, "key": "manager" }
+  ],
+  "sessions": {
+    "a1": [
+      { "name": "session_token", "value": "c2Vzc2lvbi10b2tlbg%3D%3D--abc--def", "domain": "auth.hackclub.com", "hostOnly": true, "path": "/", "expires": 1798970400, "secure": true, "httpOnly": true, "sameSite": "lax" },
+      { "name": "d", "value": "xoxd-EXAMPLE%2Bvalue", "domain": ".slack.com", "hostOnly": false, "path": "/", "expires": 1830506400, "secure": true, "httpOnly": true, "sameSite": "lax" },
+      { "name": "d-s", "value": "1733300000", "domain": ".slack.com", "hostOnly": false, "path": "/", "expires": 1830506400, "secure": true, "httpOnly": true, "sameSite": "lax" },
+      { "name": "b", "value": "abc123", "domain": ".slack.com", "hostOnly": false, "path": "/", "expires": null, "secure": false, "httpOnly": false, "sameSite": null }
+    ]
+  },
+  "addresses": ["100.101.102.103", "ham-desktop.tail1234.ts.net"],
+  "port": 47173
+}

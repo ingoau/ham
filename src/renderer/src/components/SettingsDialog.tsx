@@ -1,18 +1,20 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Info, Inbox, Keyboard, Lock, MessageSquare, Plus, SlidersHorizontal, SunMoon, X, type LucideIcon } from 'lucide-react'
+import { Info, Inbox, Keyboard, Lock, MessageSquare, Plus, SlidersHorizontal, Smartphone, SunMoon, X, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import type { AppState, Density, InboxProvider, LinkedInbox, PanelSide, Theme, ViewSettings } from '@shared/types'
 import { SHORTCUTS, keyLabel } from '../shortcuts'
 import { AppLockSettings, Switch } from './AppLockSettings'
+import { PhoneSettings } from './PhoneSettings'
 import '../settings.css'
 
-export type SettingsSection = 'appearance' | 'inbox' | 'lock' | 'slack' | 'shortcuts' | 'advanced' | 'about'
+export type SettingsSection = 'appearance' | 'inbox' | 'lock' | 'phone' | 'slack' | 'shortcuts' | 'advanced' | 'about'
 
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; icon: LucideIcon }[] = [
   { id: 'appearance', label: 'Appearance', icon: SunMoon },
   { id: 'inbox', label: 'Linked inbox', icon: Inbox },
   { id: 'lock', label: 'App lock', icon: Lock },
+  { id: 'phone', label: 'Phone', icon: Smartphone },
   { id: 'slack', label: 'Slack', icon: MessageSquare },
   { id: 'shortcuts', label: 'Keyboard shortcuts', icon: Keyboard },
   { id: 'advanced', label: 'Advanced', icon: SlidersHorizontal },
@@ -331,6 +333,8 @@ export function SettingsDialog({ open = true, app, section: initial = 'appearanc
         )
       case 'lock':
         return <AppLockSettings lock={app.lock} mac={mac} />
+      case 'phone':
+        return <PhoneSettings remote={app.remote} mac={mac} />
       case 'slack':
         return (
           <div className="st-group">

@@ -2,7 +2,7 @@
 // The Settings sheet (sections and nav) and the toolbar's quick settings popover, against a fake preload bridge.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_VIEW, type AppState, type LinkedInbox, type LockStatus } from '../../src/shared/types'
+import { DEFAULT_VIEW, REMOTE_OFF, type AppState, type LinkedInbox, type LockStatus } from '../../src/shared/types'
 import { SettingsDialog, type SettingsSection } from '../../src/renderer/src/components/SettingsDialog'
 import { QuickSettings } from '../../src/renderer/src/components/QuickSettings'
 
@@ -22,6 +22,7 @@ function state(patch: Partial<AppState> = {}, platform = 'linux'): AppState {
     inboxes: [],
     autoSlack: false,
     lock: lockOff,
+    remote: REMOTE_OFF,
     ...patch
   }
 }
@@ -38,6 +39,13 @@ function mockHam() {
     },
     inbox: { link: vi.fn(async () => ({ ok: true, id: 'new' })), unlink: vi.fn(async () => undefined) },
     lock: { lock: vi.fn(async () => undefined), enable: vi.fn(async () => ({ ok: true })) },
+    remote: {
+      setEnabled: vi.fn(async () => undefined),
+      setNetworks: vi.fn(async () => undefined),
+      pairStart: vi.fn(async () => ({ ok: true, link: 'ham-pair:1?t=x' })),
+      pairDecide: vi.fn(async () => undefined),
+      removeDevice: vi.fn(async () => undefined)
+    },
     openExternal: vi.fn()
   }
   ;(window as unknown as { ham: unknown }).ham = ham
@@ -61,7 +69,7 @@ describe('Settings sheet', () => {
   it('opens on Appearance by default, with every section in the nav', () => {
     settings()
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
-    expect(nav().getAllByRole('button').map((b) => b.textContent)).toEqual(['Appearance', 'Linked inbox', 'App lock', 'Slack', 'Keyboard shortcuts', 'Advanced', 'About'])
+    expect(nav().getAllByRole('button').map((b) => b.textContent)).toEqual(['Appearance', 'Linked inbox', 'App lock', 'Phone', 'Slack', 'Keyboard shortcuts', 'Advanced', 'About'])
     expect(current()?.textContent).toBe('Appearance')
     expect(screen.getByRole('heading', { level: 2, name: 'Appearance' })).toBeTruthy()
     expect(document.activeElement).toBe(current())
@@ -241,6 +249,43 @@ describe('Settings sheet', () => {
     const { onClose } = settings()
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(onClose).toHaveBeenCalled()
+  })
+})
+
+describe('Phone settings', () => {
+  const on = { ...REMOTE_OFF, enabled: true, listening: true, tailscale: true, addresses: ['100.101.102.103'] }
+
+  it('turns sync on, with nothing else shown while it’s off', () => {
+    const { ham } = settings(state(), 'phone')
+    expect(screen.queryByLabelText('Network')).toBeNull()
+    fireEvent.click(screen.getByRole('switch', { name: 'Sync with HAM for Android' }))
+    expect(ham.remote.setEnabled).toHaveBeenCalledWith(true)
+  })
+
+  it('offers the networks as a menu, and pairing', () => {
+    const { ham } = settings(state({ remote: on }), 'phone')
+    const network = screen.getByLabelText(/Network/) as HTMLSelectElement
+    expect(network.value).toBe('tailscale')
+    expect([...network.options].map((o) => o.textContent)).toEqual(['Tailscale only', 'LAN and Tailscale'])
+    expect(screen.getByText('100.101.102.103')).toBeTruthy()
+    fireEvent.change(network, { target: { value: 'lan' } })
+    expect(ham.remote.setNetworks).toHaveBeenCalledWith('lan')
+    fireEvent.click(screen.getByRole('button', { name: 'Pair phone' }))
+    expect(ham.remote.pairStart).toHaveBeenCalled()
+  })
+
+  it('asks before pairing the phone that scanned the code, and lists paired phones', () => {
+    const remote = {
+      ...on,
+      devices: [{ id: 'd1', name: 'Pixel 7 Pro', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() }],
+      pairing: { link: 'ham-pair:1?t=x', expiresAt: new Date(Date.now() + 60_000).toISOString(), confirming: 'Pixel 8' }
+    }
+    const { ham } = settings(state({ remote }), 'phone')
+    expect(screen.getByRole('heading', { name: 'Pair Pixel 8?' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Pair' }))
+    expect(ham.remote.pairDecide).toHaveBeenCalledWith(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Pixel 7 Pro' }))
+    expect(ham.remote.removeDevice).toHaveBeenCalledWith('d1')
   })
 })
 

@@ -17,6 +17,11 @@ export const freshPending = (): PendingInfo => ({
 
 export const noSlack = (): SlackInfo => ({ linked: null, session: false, profile: {} })
 
+/**
+ * An account for the window. Partitions never reach the renderer; paired
+ * phones get their own allowlisted projection, and their sessions, from
+ * remote/sync.ts instead.
+ */
 export function toPublic(a: StoredAccount): Account {
   const { partition, attemptPath, ...rest } = a
   void partition // never sent to the renderer

@@ -74,6 +74,17 @@ const api: HamApi = {
     setIdle: (minutes) => call('lock.setIdle', minutes),
     setBiometrics: (on) => call('lock.setBiometrics', on)
   },
+  remote: {
+    setEnabled: (on) => call('remote.setEnabled', on),
+    setNetworks: (networks) => call('remote.setNetworks', networks),
+    setPort: (port) => call('remote.setPort', port),
+    setWorksWhileLocked: (on) => call('remote.setWorksWhileLocked', on),
+    setKeepRunning: (on) => call('remote.setKeepRunning', on),
+    pairStart: () => call('remote.pairStart'),
+    pairCancel: () => call('remote.pairCancel'),
+    pairDecide: (accept) => call('remote.pairDecide', accept),
+    removeDevice: (id) => call('remote.removeDevice', id)
+  },
   openExternal: (url) => call('openExternal', url),
   dismissUpdate: () => call('dismissUpdate'),
   onEvent: (listener) => {

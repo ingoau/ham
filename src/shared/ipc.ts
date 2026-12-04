@@ -10,6 +10,7 @@ import type {
   ImportResult,
   LockResult,
   LockStatus,
+  RemoteNetworks,
   ProfileInput,
   RefreshResult,
   SaveResult,
@@ -128,6 +129,21 @@ export interface HamApi {
     setBiometrics(on: boolean): Promise<LockResult>
   }
 
+  /** HAM for Android (Settings › Phone). */
+  remote: {
+    setEnabled(on: boolean): Promise<void>
+    setNetworks(networks: RemoteNetworks): Promise<void>
+    setPort(port: number): Promise<void>
+    setWorksWhileLocked(on: boolean): Promise<void>
+    setKeepRunning(on: boolean): Promise<void>
+    /** Open pairing: the link for the QR code. */
+    pairStart(): Promise<{ ok: true; link: string } | { ok: false; message: string }>
+    pairCancel(): Promise<void>
+    /** The answer to "Pair <device>?". */
+    pairDecide(accept: boolean): Promise<void>
+    removeDevice(id: string): Promise<void>
+  }
+
   openExternal(url: string): Promise<void>
   dismissUpdate(): Promise<void>
 
@@ -192,5 +208,14 @@ export type InvokeMethod =
   | 'lock.disable'
   | 'lock.setIdle'
   | 'lock.setBiometrics'
+  | 'remote.setEnabled'
+  | 'remote.setNetworks'
+  | 'remote.setPort'
+  | 'remote.setWorksWhileLocked'
+  | 'remote.setKeepRunning'
+  | 'remote.pairStart'
+  | 'remote.pairCancel'
+  | 'remote.pairDecide'
+  | 'remote.removeDevice'
   | 'openExternal'
   | 'dismissUpdate'

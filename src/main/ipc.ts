@@ -16,6 +16,7 @@ import type { InboxService } from './inbox'
 import { checkAccounts } from './inbox-match'
 import { bool, handlerFor, num, str, strArr } from './ipc-input'
 import type { LockService } from './lock'
+import type { RemoteService } from './remote/service'
 import { isSafeExternalUrl } from './lockdown'
 import { closeSlack, launchSlack } from './slack'
 import { TokensFailed, TokensSignedOut, fetchSlackTokens } from './slack-tokens'
@@ -28,6 +29,7 @@ export interface IpcContext {
   accounts: AccountService
   inbox: InboxService
   lock: LockService
+  remote: RemoteService
   mainWindow(): BrowserWindow | null
   dashboard(): DashboardManager | null
   state(): AppState
@@ -285,6 +287,15 @@ export function registerIpc(ctx: IpcContext) {
     'lock.disable': (current: unknown) => lock.disable(str(current)),
     'lock.setIdle': (minutes: unknown) => lock.setIdle(num(minutes)),
     'lock.setBiometrics': (on: unknown) => lock.setBiometrics(bool(on)),
+    'remote.setEnabled': (on: unknown) => ctx.remote.setEnabled(bool(on)),
+    'remote.setNetworks': (networks: unknown) => ctx.remote.setNetworks(networks === 'lan' ? 'lan' : 'tailscale'),
+    'remote.setPort': (port: unknown) => ctx.remote.setPort(num(port) ?? -1),
+    'remote.setWorksWhileLocked': (on: unknown) => ctx.remote.setWorksWhileLocked(bool(on)),
+    'remote.setKeepRunning': (on: unknown) => ctx.remote.setKeepRunning(bool(on)),
+    'remote.pairStart': () => ctx.remote.pairStart(),
+    'remote.pairCancel': () => ctx.remote.cancelPairing(),
+    'remote.pairDecide': (accept: unknown) => ctx.remote.pairDecide(bool(accept)),
+    'remote.removeDevice': (id: unknown) => ctx.remote.removeDevice(str(id)),
     dismissUpdate: () => {
       const update = ctx.update()
       if (update) store.dismissedUpdate = update.version

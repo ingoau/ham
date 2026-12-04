@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "desktopName": "Ingo’s MacBook",
+  "syncedAt": "2026-12-04T10:20:00.000Z",
+  "locked": true,
+  "applied": [],
+  "rejected": [{ "id": "e9", "reason": "changed", "current": "Work" }, { "id": "e10", "reason": "not-found", "current": null }],
+  "accounts": [],
+  "groups": [],
+  "tags": [],
+  "slackFields": [],
+  "addresses": ["192.168.1.20"],
+  "port": 47173
+}

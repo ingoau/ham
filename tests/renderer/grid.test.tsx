@@ -2,7 +2,7 @@
 // The account grid inside the whole window: editing cells, copy and paste, fill, undo, and Apply.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_VIEW, type Account, type AppState, type HamEvent, type MenuCommand, type ViewSettings } from '../../src/shared/types'
+import { DEFAULT_VIEW, REMOTE_OFF, type Account, type AppState, type HamEvent, type MenuCommand, type ViewSettings } from '../../src/shared/types'
 import { App } from '../../src/renderer/src/App'
 import { VIRTUAL_AFTER, cellId } from '../../src/renderer/src/components/AccountGrid'
 import { acct } from './helpers'
@@ -42,7 +42,8 @@ function state(accounts: Account[], view: Partial<ViewSettings> = {}): AppState 
     inbox: { state: 'off', email: null, host: null, error: null },
     inboxes: [],
     autoSlack: false,
-    lock: { enabled: false, locked: false, biometry: null, biometrics: false, idleMinutes: 15, retryAt: null }
+    lock: { enabled: false, locked: false, biometry: null, biometrics: false, idleMinutes: 15, retryAt: null },
+    remote: REMOTE_OFF
   }
 }
 
