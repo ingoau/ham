@@ -162,6 +162,8 @@ class SecureStore(context: Context) : StoreBackend {
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
             .setUserAuthenticationRequired(true)
+            // The screen lock opens it too, so a new fingerprint mustn't lock the store away.
+            .setInvalidatedByBiometricEnrollment(false)
             .apply {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     setUserAuthenticationParameters(AUTH_WINDOW_SEC, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)

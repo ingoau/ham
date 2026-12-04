@@ -2,7 +2,8 @@
 // HTTPS server (pairing, auth, the lock, what a reply may contain).
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { request } from 'node:https'
+import { Server, request } from 'node:https'
+import type { ListenOptions } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { connect } from 'node:tls'
@@ -12,7 +13,7 @@ vi.mock('electron', () => ({ app: { getPath: () => '/tmp' } }))
 
 const { createIdentity, isValidIdentity, spkiFingerprint } = await import('../src/main/remote/certs')
 const { applyOutbox, parseEdit, projectAccount, sessionCookies } = await import('../src/main/remote/sync')
-const { RemoteService, allowedLocal, isTailscale } = await import('../src/main/remote/service')
+const { RemoteService, allowedConnection, isTailscale } = await import('../src/main/remote/service')
 const { Store } = await import('../src/main/store')
 const { Organizer } = await import('../src/main/organizer')
 const { account, removeTempDirs, tempFile } = await import('./main-helpers')
@@ -43,13 +44,19 @@ describe('addresses', () => {
     expect(isTailscale('fd7a:115c:a1e0::1')).toBe(true)
   })
 
-  it('allows only Tailscale and loopback in Tailscale-only mode', () => {
-    expect(allowedLocal('100.100.1.1', 'tailscale')).toBe(true)
-    expect(allowedLocal('127.0.0.1', 'tailscale')).toBe(true)
-    expect(allowedLocal('::1', 'tailscale')).toBe(true)
-    expect(allowedLocal('192.168.1.2', 'tailscale')).toBe(false)
-    expect(allowedLocal('192.168.1.2', 'lan')).toBe(true)
-    expect(allowedLocal(undefined, 'lan')).toBe(false)
+  it('allows only Tailscale and loopback, at both ends, in Tailscale-only mode', () => {
+    expect(allowedConnection('100.100.1.1', '100.90.2.3', 'tailscale')).toBe(true)
+    expect(allowedConnection('::ffff:100.100.1.1', '::ffff:100.90.2.3', 'tailscale')).toBe(true)
+    expect(allowedConnection('fd7a:115c:a1e0::1', 'fd7a:115c:a1e0::2', 'tailscale')).toBe(true)
+    expect(allowedConnection('127.0.0.1', '127.0.0.1', 'tailscale')).toBe(true)
+    expect(allowedConnection('::1', '::1', 'tailscale')).toBe(true)
+    expect(allowedConnection('192.168.1.2', '192.168.1.3', 'tailscale')).toBe(false)
+    // Arrived on the Tailscale address, but not from the tailnet (a LAN host routing to 100.x).
+    expect(allowedConnection('100.100.1.1', '192.168.1.3', 'tailscale')).toBe(false)
+    expect(allowedConnection('::ffff:100.100.1.1', '::ffff:192.168.1.3', 'tailscale')).toBe(false)
+    expect(allowedConnection('100.100.1.1', undefined, 'tailscale')).toBe(false)
+    expect(allowedConnection('192.168.1.2', '192.168.1.3', 'lan')).toBe(true)
+    expect(allowedConnection(undefined, '192.168.1.3', 'lan')).toBe(false)
   })
 })
 
@@ -228,6 +235,8 @@ describe('RemoteService', () => {
   let locked: boolean
   let store: InstanceType<typeof Store>
   let refreshed: string[]
+  let readOnly: boolean
+  let refresh: (id: string) => Promise<unknown>
   let service: InstanceType<typeof RemoteService>
   let changes: number
 
@@ -235,6 +244,8 @@ describe('RemoteService', () => {
     settings = null
     locked = false
     refreshed = []
+    readOnly = false
+    refresh = async (id) => void refreshed.push(id)
     changes = 0
     const o = organized([
       account('a', {
@@ -253,7 +264,7 @@ describe('RemoteService', () => {
     service = new RemoteService({
       load: () => settings,
       save: (s) => (settings = s),
-      readOnly: () => false,
+      readOnly: () => readOnly,
       crypto: { encrypt: (t) => `enc:${t}`, decrypt: (d) => d.slice(4) },
       accounts: {
         ...o.target,
@@ -264,7 +275,7 @@ describe('RemoteService', () => {
           return o.target.tags
         },
         all: () => store.accounts,
-        refresh: async (id) => void refreshed.push(id),
+        refresh: (id) => refresh(id),
         cookies: async (partition) => [
           { name: 'session_token', value: `tok-${partition}`, domain: 'auth.hackclub.com', hostOnly: true, path: '/', secure: true, httpOnly: true, expirationDate: 1798970400 },
           { name: '_identity_vault_session_v2', value: 'rails', domain: 'auth.hackclub.com', hostOnly: true, path: '/' },
@@ -283,6 +294,8 @@ describe('RemoteService', () => {
   })
 
   afterEach(async () => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
     await service.close()
     removeTempDirs()
   })
@@ -290,10 +303,14 @@ describe('RemoteService', () => {
   const port = () => service.port()!
   const pin = () => service.fingerprint()!
 
-  async function pairPhone(): Promise<string> {
+  function pairToken(): string {
     const start = service.pairStart()
     if (!start.ok) throw new Error(start.message)
-    const token = new URLSearchParams(start.link.split('?')[1]).get('t')!
+    return new URLSearchParams(start.link.split('?')[1]).get('t')!
+  }
+
+  async function pairPhone(): Promise<string> {
+    const token = pairToken()
     const reply = call(port(), pin(), 'POST', '/v1/pair', { token, deviceName: 'Pixel 8' })
     await vi.waitFor(() => expect(service.status().pairing?.confirming).toBe('Pixel 8'))
     service.pairDecide(true)
@@ -370,6 +387,33 @@ describe('RemoteService', () => {
     for (const secret of ['654321', '/login/xyz', 'p-c', 'pending', 'partition', 'attemptPath', 'rails']) expect(text).not.toContain(secret)
   })
 
+  it('waits for touched accounts’ refreshes before it replies', async () => {
+    const token = await pairPhone()
+    let calls = 0
+    refresh = async (id) => {
+      calls++
+      await new Promise((r) => setTimeout(r, 50))
+      store.find(id)!.firstName = 'Fresh'
+    }
+    const r = await call(port(), pin(), 'POST', '/v1/sync', { outbox: [], touched: ['a', 'a', 'nope'] }, token)
+    expect(calls).toBe(1)
+    expect((r.body.accounts as { id: string; firstName: string }[]).find((a) => a.id === 'a')!.firstName).toBe('Fresh')
+  })
+
+  it('replies after 10 seconds even if a refresh hangs', async () => {
+    const token = await pairPhone()
+    let called = false
+    refresh = () => {
+      called = true
+      return new Promise(() => {})
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const reply = call(port(), pin(), 'POST', '/v1/sync', { outbox: [], touched: ['a'] }, token)
+    await vi.waitFor(() => expect(called).toBe(true))
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect((await reply).status).toBe(200)
+  })
+
   it('answers 423 while locked, unless sync while locked is on, and then sends no sessions', async () => {
     const token = await pairPhone()
     locked = true
@@ -386,6 +430,88 @@ describe('RemoteService', () => {
     expect(on.body.locked).toBe(true)
     expect(on.body.sessions).toBeUndefined()
     expect(store.find('a')!.localName).toBe('Locked edit')
+  })
+
+  it('drops a pairing whose phone disconnects while the desktop asks', async () => {
+    const token = pairToken()
+    const data = JSON.stringify({ token, deviceName: 'Gone' })
+    const req = request({ host: '127.0.0.1', port: port(), method: 'POST', path: '/v1/pair', rejectUnauthorized: false, headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } })
+    req.on('error', () => {})
+    req.end(data)
+    await vi.waitFor(() => expect(service.status().pairing?.confirming).toBe('Gone'))
+    req.destroy()
+    await vi.waitFor(() => expect(service.status().pairing).toBeNull())
+    service.pairDecide(true)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(settings!.devices).toHaveLength(0)
+  })
+
+  it('stops the code’s five minutes once a phone is asking', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const token = pairToken()
+    vi.advanceTimersByTime(4 * 60_000 + 50_000)
+    const reply = call(port(), pin(), 'POST', '/v1/pair', { token, deviceName: 'Late' })
+    await vi.waitFor(() => expect(service.status().pairing?.confirming).toBe('Late'))
+    vi.advanceTimersByTime(30_000)
+    expect(service.status().pairing?.confirming).toBe('Late')
+    service.pairDecide(true)
+    expect((await reply).status).toBe(200)
+    expect(settings!.devices).toHaveLength(1)
+  })
+
+  it('answers /v1/pair before reading the body when no pairing is open, and caps its body', async () => {
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port: port(), method: 'POST', path: '/v1/pair', rejectUnauthorized: false, headers: { 'Content-Type': 'application/json', 'Content-Length': 1_000_000 } }, (res) => {
+        resolve(res.statusCode ?? 0)
+        req.destroy()
+      })
+      req.on('error', reject)
+      // Headers only: the body never comes.
+      req.flushHeaders()
+    })
+    expect(status).toBe(410)
+    const token = pairToken()
+    expect((await call(port(), pin(), 'POST', '/v1/pair', { token, deviceName: 'x'.repeat(5000) })).status).toBe(413)
+    expect((service as unknown as { server: { maxConnections: number } }).server.maxConnections).toBe(32)
+  })
+
+  it('won’t pair while the store is read-only', () => {
+    readOnly = true
+    const start = service.pairStart()
+    expect(start.ok).toBe(false)
+    expect(service.status().pairing).toBeNull()
+  })
+
+  it('ends up as the last on/off asked for, however the calls overlap', async () => {
+    await service.setEnabled(false)
+    const listen = vi.spyOn(Server.prototype, 'listen')
+    await Promise.all([service.setEnabled(true), service.setEnabled(false)])
+    expect(service.status().listening).toBe(false)
+    expect(service.port()).toBeNull()
+    await Promise.all([service.setEnabled(true), service.setEnabled(true)])
+    expect(service.status().listening).toBe(true)
+    // The first was superseded before it bound: one server, not a leaked one.
+    expect(listen).toHaveBeenCalledTimes(1)
+    expect((await call(port(), pin(), 'GET', '/v1/ping')).status).toBe(401)
+  })
+
+  it('falls back to 0.0.0.0 where IPv6 is off', async () => {
+    const real = Server.prototype.listen
+    const hosts: string[] = []
+    vi.spyOn(Server.prototype, 'listen').mockImplementation(function (this: InstanceType<typeof Server>, ...args: unknown[]) {
+      const host = (args[0] as ListenOptions).host!
+      hosts.push(host)
+      if (host === '::') {
+        process.nextTick(() => this.emit('error', Object.assign(new Error('IPv6 off'), { code: 'EAFNOSUPPORT' })))
+        return this
+      }
+      return (real as (...a: unknown[]) => InstanceType<typeof Server>).apply(this, args)
+    })
+    await service.close()
+    await service.start()
+    expect(hosts).toEqual(['::', '0.0.0.0'])
+    expect(service.status()).toMatchObject({ listening: true, error: null })
+    expect((await call(port(), pin(), 'GET', '/v1/ping')).status).toBe(401)
   })
 
   it('won’t pair while locked, and a lock ends pairing', async () => {
@@ -407,9 +533,39 @@ describe('RemoteService', () => {
     expect((await call(port(), pin(), 'GET', '/v1/ping', undefined, second)).status).toBe(401)
   })
 
+  it('rejects a malformed edit on its own, and applies the rest', async () => {
+    const token = await pairPhone()
+    const outbox = [
+      { id: 'x' },
+      { id: 'e1', accountId: 'b', kind: 'tag', tagId: 't1', on: true },
+      { accountId: 'a', kind: 'tag', tagId: 't1', on: true },
+      'junk',
+      null,
+      { id: 'y'.repeat(101), kind: 'tag' },
+      { id: 'e2', accountId: 'a', kind: 'field', field: 'pinned', base: 'no', value: true }
+    ]
+    const r = await call(port(), pin(), 'POST', '/v1/sync', { outbox, touched: [] }, token)
+    expect(r.status).toBe(200)
+    expect(r.body.applied).toEqual(['e1'])
+    expect(r.body.rejected).toEqual([
+      { id: 'x', reason: 'malformed', current: null },
+      { id: 'e2', reason: 'malformed', current: null }
+    ])
+    expect(store.find('b')!.tagIds).toEqual(['t1'])
+    expect(store.find('a')!.tagIds).toEqual([])
+  })
+
+  it('looks at only the first 500 edits', async () => {
+    const token = await pairPhone()
+    const outbox = Array.from({ length: 501 }, (_, i) => ({ id: `e${i}`, accountId: 'a', kind: 'tag', tagId: 't1', on: i % 2 === 0 }))
+    const r = await call(port(), pin(), 'POST', '/v1/sync', { outbox, touched: [] }, token)
+    expect((r.body.applied as string[]).length).toBe(500)
+    expect(r.body.applied).not.toContain('e500')
+    expect(r.body.rejected).toEqual([])
+  })
+
   it('rejects malformed and oversized syncs', async () => {
     const token = await pairPhone()
-    expect((await call(port(), pin(), 'POST', '/v1/sync', { outbox: [{ id: 'x' }], touched: [] }, token)).status).toBe(400)
     expect((await call(port(), pin(), 'POST', '/v1/sync', { outbox: 'no' }, token)).status).toBe(400)
     const big = { outbox: [], touched: ['x'.repeat(1024 * 1024)] }
     expect((await call(port(), pin(), 'POST', '/v1/sync', big, token)).status).toBe(413)

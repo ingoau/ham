@@ -73,7 +73,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ingoau.ham.data.AccountView
 import com.ingoau.ham.data.HamRepository
+import com.ingoau.ham.data.SaveState
 import com.ingoau.ham.data.StoreData
 import com.ingoau.ham.data.view
 import com.ingoau.ham.hca.ProfileInput
@@ -98,6 +101,7 @@ import com.ingoau.ham.hca.SaveOutcome
 import com.ingoau.ham.slack.SlackOutcome
 import com.ingoau.ham.sync.Conflict
 import com.ingoau.ham.sync.OutboxField
+import com.ingoau.ham.sync.RejectionReason
 import com.ingoau.ham.sync.RemoteStatus
 import com.ingoau.ham.sync.SlackFieldDef
 import com.ingoau.ham.sync.SlackFieldKind
@@ -220,8 +224,15 @@ private fun ConflictCard(c: Conflict, d: StoreData, onDismiss: () -> Unit) {
     ) {
         Row(Modifier.padding(start = 20.dp, top = 8.dp, bottom = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Changed on desktop", style = MaterialTheme.typography.titleSmall)
-                Text(if (c.reason == com.ingoau.ham.sync.RejectionReason.NotFound) "$what · gone" else "$what · $value", style = MaterialTheme.typography.bodyMedium)
+                Text(if (c.reason == RejectionReason.Changed || c.reason == RejectionReason.NotFound) "Changed on desktop" else "Not saved", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    when (c.reason) {
+                        RejectionReason.Changed -> "$what · $value"
+                        RejectionReason.NotFound -> "$what · gone"
+                        RejectionReason.Malformed, RejectionReason.Other -> what
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
             IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Dismiss") }
         }
@@ -285,7 +296,9 @@ private fun HackClubSection(repository: HamRepository, v: AccountView, snackbar:
     var phone by rememberSaveable(v.id) { mutableStateOf(a.phone) }
     var dirty by rememberSaveable(v.id) { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
+    val saves by repository.hcaSaves.collectAsStateWithLifecycle()
+    val save = saves[v.id]
+    val saving = save is SaveState.Running
     var errors by remember { mutableStateOf(emptyList<String>()) }
     var note by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -298,11 +311,11 @@ private fun HackClubSection(repository: HamRepository, v: AccountView, snackbar:
         is ProfileOutcome.Unexpected -> o.message
     }
 
+    LaunchedEffect(loading, saving) { setLoading(loading || saving) }
     // Read the profile fresh when the page opens.
     LaunchedEffect(v.id, editable) {
         if (!editable) return@LaunchedEffect
         loading = true
-        setLoading(true)
         val out = repository.readHca(v.id)
         if (out is ProfileOutcome.Ok && !dirty) {
             first = out.profile.firstName
@@ -311,7 +324,21 @@ private fun HackClubSection(repository: HamRepository, v: AccountView, snackbar:
         }
         note = describe(out)
         loading = false
-        setLoading(false)
+    }
+    // The save runs in the repository, so Back or rotating doesn't stop it.
+    LaunchedEffect(save) {
+        if (save !is SaveState.Done) return@LaunchedEffect
+        when (val out = save.outcome) {
+            is SaveOutcome.Ok -> {
+                dirty = false
+                first = out.profile.firstName; last = out.profile.lastName; phone = out.profile.phone
+                note = null
+                scope.launch { snackbar.showSnackbar("Saved") }
+            }
+            is SaveOutcome.Validation -> errors = out.messages
+            is ProfileOutcome -> errors = listOfNotNull(describe(out))
+        }
+        repository.consumeHcaSave(v.id)
     }
     // Keep showing the synced values until the user types.
     LaunchedEffect(a.firstName, a.lastName, a.phone) {
@@ -346,24 +373,7 @@ private fun HackClubSection(repository: HamRepository, v: AccountView, snackbar:
                 }) { Text("Discard") }
             }
             Button(
-                onClick = {
-                    scope.launch {
-                        saving = true
-                        setLoading(true)
-                        when (val out = repository.saveHca(v.id, ProfileInput(first, last, phone))) {
-                            is SaveOutcome.Ok -> {
-                                dirty = false
-                                first = out.profile.firstName; last = out.profile.lastName; phone = out.profile.phone
-                                note = null
-                                snackbar.showSnackbar("Saved")
-                            }
-                            is SaveOutcome.Validation -> errors = out.messages
-                            is ProfileOutcome -> errors = listOfNotNull(describe(out))
-                        }
-                        saving = false
-                        setLoading(false)
-                    }
-                },
+                onClick = { repository.startSaveHca(v.id, ProfileInput(first, last, phone)) },
                 enabled = dirty && !saving,
                 shapes = ButtonDefaults.shapes(),
             ) {
@@ -375,15 +385,23 @@ private fun HackClubSection(repository: HamRepository, v: AccountView, snackbar:
 
 // --- Slack ---------------------------------------------------------------------------------------
 
+/** Unsaved Slack edits, kept across rotation. */
+private val EditsSaver = Saver<SnapshotStateMap<String, String>, ArrayList<String>>(
+    save = { m -> ArrayList(m.flatMap { (k, v) -> listOf(k, v) }) },
+    restore = { l -> mutableStateMapOf<String, String>().apply { l.chunked(2).forEach { (k, v) -> put(k, v) } } },
+)
+
 private val STANDARD = listOf("real_name" to "Full name", "display_name" to "Display name", "title" to "Title", "pronouns" to "Pronouns")
 
 @Composable
 private fun SlackSection(repository: HamRepository, v: AccountView, d: StoreData, snackbar: SnackbarHostState, setLoading: (Boolean) -> Unit) {
     val a = v.account
     val profile = a.slack.profile
-    val edits = remember(v.id) { mutableStateMapOf<String, String>() }
+    val edits = rememberSaveable(v.id, saver = EditsSaver) { mutableStateMapOf() }
     var loading by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
+    val saves by repository.slackSaves.collectAsStateWithLifecycle()
+    val save = saves[v.id]
+    val saving = save is SaveState.Running
     var note by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -402,13 +420,23 @@ private fun SlackSection(repository: HamRepository, v: AccountView, d: StoreData
     }
     suspend fun reload() {
         loading = true
-        setLoading(true)
         val out = repository.readSlack(v.id)
         note = if (out is SlackOutcome.Network) "Offline" else describe(out)
         loading = false
-        setLoading(false)
     }
+    LaunchedEffect(loading, saving) { setLoading(loading || saving) }
     LaunchedEffect(v.id, editable) { if (editable) reload() }
+    // The save runs in the repository, so Back or rotating doesn't stop it.
+    LaunchedEffect(save) {
+        if (save !is SaveState.Done) return@LaunchedEffect
+        val out = save.outcome
+        if (out is SlackOutcome.Ok) {
+            edits.clear()
+            note = null
+            scope.launch { snackbar.showSnackbar("Saved") }
+        } else error = describe(out)
+        repository.consumeSlackSave(v.id)
+    }
 
     SectionHeader("Slack") {
         SectionStatus(
@@ -430,6 +458,8 @@ private fun SlackSection(repository: HamRepository, v: AccountView, d: StoreData
         }
         // Name pronunciation and the like sit with the name.
         val header = d.slackFields.filter { it.sectionType == "HEADER" }
+        val invalid = value("real_name").isBlank() ||
+            d.slackFields.any { f -> f.editable && f.kind == SlackFieldKind.Link && value("${f.id}.text").isNotBlank() && value("${f.id}.url").isBlank() }
         STANDARD.forEach { (k, label) -> Field(label, value(k), { set(k, it) }, error = k == "real_name" && value(k).isBlank()) }
         header.forEach { CustomField(it, ::value, ::set, a.slack.users) }
 
@@ -453,21 +483,8 @@ private fun SlackSection(repository: HamRepository, v: AccountView, d: StoreData
                 SplitButtonLayout(
                     leadingButton = {
                         SplitButtonDefaults.LeadingButton(
-                            onClick = {
-                                scope.launch {
-                                    saving = true
-                                    setLoading(true)
-                                    val out = repository.saveSlack(v.id, edits.toMap())
-                                    if (out is SlackOutcome.Ok) {
-                                        edits.clear()
-                                        note = null
-                                        snackbar.showSnackbar("Saved")
-                                    } else error = describe(out)
-                                    saving = false
-                                    setLoading(false)
-                                }
-                            },
-                            enabled = edits.isNotEmpty() && !saving,
+                            onClick = { repository.startSaveSlack(v.id, edits.toMap()) },
+                            enabled = edits.isNotEmpty() && !saving && !invalid,
                         ) {
                             if (saving) LoadingIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary)
                             else Text("Save")
@@ -646,20 +663,26 @@ private fun TimezoneField(value: String, onChange: (String) -> Unit) {
 private fun HamSection(repository: HamRepository, v: AccountView, d: StoreData) {
     val a = v.account
     var local by rememberSaveable(v.id) { mutableStateOf(a.localName) }
+    var localDirty by rememberSaveable(v.id) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    LaunchedEffect(a.localName) { local = a.localName }
+    // Follow the synced value until the user types (and again once they save).
+    LaunchedEffect(a.localName) { if (!localDirty) local = a.localName }
+    fun saveLocal() {
+        if (local.trim() != a.localName) repository.setLocalName(v.id, local)
+        localDirty = false
+    }
     SectionHeader("HAM") { if (v.pending) PendingBadge() }
     SectionCard {
         Field(
-            "Local name", local, { local = it },
+            "Local name", local, { local = it; localDirty = true },
             supporting = if (OutboxField.LocalName in v.pendingFields) "Pending" else null,
             onDone = {
-                if (local.trim() != a.localName) repository.setLocalName(v.id, local)
+                saveLocal()
                 focus.clearFocus()
             },
             trailing = {
                 AnimatedVisibility(local.trim() != a.localName) {
-                    IconButton(onClick = { repository.setLocalName(v.id, local) }) { Icon(Icons.Rounded.Check, contentDescription = "Save local name") }
+                    IconButton(onClick = ::saveLocal) { Icon(Icons.Rounded.Check, contentDescription = "Save local name") }
                 }
             },
         )

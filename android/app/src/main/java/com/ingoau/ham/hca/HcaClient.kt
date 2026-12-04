@@ -103,9 +103,9 @@ class HcaClient(
                     is SaveOutcome -> after
                 }
             }
-            if (res.status == 422) continue // stale CSRF token: fetch a new one and retry once
             val messages = parseErrors(res.body)
             if (messages.isNotEmpty()) return@guard SaveOutcome.Validation(messages)
+            if (res.status == 422) continue // no field errors: a stale CSRF token. Fetch a new one and retry once.
             return@guard ProfileOutcome.Unexpected("Unexpected response (${res.status}).")
         }
         ProfileOutcome.Unexpected("Hack Club rejected the save. Refresh and try again.")

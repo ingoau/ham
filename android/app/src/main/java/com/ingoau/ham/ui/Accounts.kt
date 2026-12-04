@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,11 +67,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ingoau.ham.data.AccountFilter
 import com.ingoau.ham.data.AccountView
 import com.ingoau.ham.data.HamRepository
+import com.ingoau.ham.data.decodeAccountFilter
+import com.ingoau.ham.data.encode
 import com.ingoau.ham.data.filtered
 import com.ingoau.ham.data.views
 import com.ingoau.ham.sync.RemoteStatus
 import com.ingoau.ham.ui.theme.tagTone
 import kotlinx.coroutines.launch
+
+private val FilterSaver = Saver<Set<AccountFilter>, ArrayList<String>>(
+    save = { f -> ArrayList(f.map { it.encode() }) },
+    restore = { l -> l.mapNotNull(::decodeAccountFilter).toSet() },
+)
 
 private data class Section(val key: String, val title: String, val items: List<AccountView>)
 
@@ -80,7 +88,7 @@ fun AccountsScreen(repository: HamRepository, onOpen: (String) -> Unit, onSettin
     val sync by repository.sync.collectAsStateWithLifecycle()
     val d = data ?: return
     var query by rememberSaveable { mutableStateOf("") }
-    var filters by remember { mutableStateOf(emptySet<AccountFilter>()) }
+    var filters by rememberSaveable(stateSaver = FilterSaver) { mutableStateOf(emptySet<AccountFilter>()) }
     val now = rememberNow()
     val all = remember(d, now) { d.views(now) }
     val shown = remember(all, query, filters) { all.filtered(query, filters) }
@@ -114,8 +122,11 @@ fun AccountsScreen(repository: HamRepository, onOpen: (String) -> Unit, onSettin
         floatingActionButton = {
             HorizontalFloatingToolbar(expanded = true, modifier = Modifier.offset(y = (-8).dp)) {
                 IconButton(onClick = {
-                    scope.launch { list.animateScrollToItem(0) }
-                    search.requestFocus()
+                    scope.launch {
+                        list.animateScrollToItem(0)
+                        // Only once the search field is back on screen (it may have scrolled out of composition).
+                        search.requestFocus()
+                    }
                 }) { Icon(Icons.Rounded.Search, contentDescription = "Search") }
                 IconButton(
                     onClick = { filters = if (AccountFilter.Pinned in filters) filters - AccountFilter.Pinned else filters + AccountFilter.Pinned },

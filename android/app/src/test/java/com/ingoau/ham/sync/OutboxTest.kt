@@ -88,6 +88,36 @@ class OutboxTest {
     }
 
     @Test
+    fun `a malformed rejection drops the edit and becomes a conflict`() {
+        val o = Outbox().setField(account, OutboxField.LocalName, JsonPrimitive("Club"), emptySet(), id)
+        val (after, conflicts) = o.afterSync(reply(rejected = listOf(SyncRejection("e1", RejectionReason.Malformed))))
+        assertTrue(after.edits.isEmpty())
+        assertEquals(RejectionReason.Malformed, conflicts.single().reason)
+    }
+
+    @Test
+    fun `edits the desktop didn't answer for stay pending`() {
+        var o = Outbox()
+        repeat(3) { i -> o = o.setField(account.copy(id = "a$i"), OutboxField.Pinned, JsonPrimitive(true), emptySet(), id) }
+        val (after, conflicts) = o.afterSync(reply(applied = listOf("e1")))
+        assertEquals(listOf("e2", "e3"), after.edits.map { it.id })
+        assertTrue(conflicts.isEmpty())
+    }
+
+    @Test
+    fun `an unanswered edit takes the value of a newer one for the same field`() {
+        val sent = Outbox().setField(account, OutboxField.LocalName, JsonPrimitive("A"), emptySet(), id)
+        val o = sent.setField(account, OutboxField.LocalName, JsonPrimitive("B"), setOf("e1"), id)
+        assertEquals(2, o.edits.size)
+        // The desktop didn't get to e1: it still has the old base, so the queue keeps one edit.
+        val (after, _) = o.afterSync(reply())
+        assertEquals(listOf(OutboxEdit.localName("e1", "a1", "", "B")), after.edits)
+        // Edited back to the start: nothing left to send.
+        val back = sent.setField(account, OutboxField.LocalName, JsonPrimitive(""), setOf("e1"), id)
+        assertTrue(back.afterSync(reply()).first.edits.isEmpty())
+    }
+
+    @Test
     fun `the outbox survives the store's JSON`() {
         val o = Outbox()
             .setField(account, OutboxField.GroupId, JsonPrimitive("g1"), emptySet(), id)

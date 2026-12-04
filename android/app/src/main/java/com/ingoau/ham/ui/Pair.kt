@@ -1,7 +1,11 @@
 package com.ingoau.ham.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
@@ -67,7 +72,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ingoau.ham.data.HamRepository
 import com.ingoau.ham.data.PairState
@@ -103,12 +110,24 @@ fun PairScreen(repository: HamRepository) {
 @Composable
 private fun PairStart(error: String?, onLink: (PairingLink) -> Unit) {
     val context = LocalContext.current
-    var camera by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    val activity = LocalActivity.current
+    fun granted() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    var camera by remember { mutableStateOf(granted()) }
+    // Denied with "don't ask again": the system won't show the dialog, only Settings can grant it.
+    var blocked by rememberSaveable { mutableStateOf(false) }
+    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        camera = ok
+        blocked = !ok && activity != null && !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
     }
-    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { camera = it }
+    // Back from Settings.
+    LifecycleResumeEffect(Unit) {
+        camera = granted()
+        if (camera) blocked = false
+        onPauseOrDispose {}
+    }
     var text by rememberSaveable { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
+    var scanProblem by remember { mutableStateOf<String?>(null) }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     fun submit(value: String) {
@@ -138,7 +157,7 @@ private fun PairStart(error: String?, onLink: (PairingLink) -> Unit) {
                         val link = PairingLink.parse(scanned)
                         if (link != null) onLink(link) else if (scanned != lastBad) {
                             lastBad = scanned
-                            problem = "Not a HAM pairing code"
+                            scanProblem = "Not a HAM pairing code"
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
@@ -147,16 +166,34 @@ private fun PairStart(error: String?, onLink: (PairingLink) -> Unit) {
                 Box(
                     Modifier.fillMaxSize(0.62f).border(4.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.9f), RoundedCornerShape(28.dp)),
                 )
+                androidx.compose.animation.AnimatedVisibility(scanProblem != null, modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp)) {
+                    ErrorBanner(scanProblem.orEmpty(), Modifier.widthIn(max = 320.dp))
+                }
             } else {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     SpinningShape(MaterialShapes.Cookie9Sided, MaterialTheme.colorScheme.secondaryContainer, 120.dp) {
                         Icon(Icons.Rounded.QrCodeScanner, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
                     }
                     Spacer(Modifier.height(24.dp))
-                    FilledTonalButton(onClick = { askCamera.launch(Manifest.permission.CAMERA) }, shapes = ButtonDefaults.shapes()) {
-                        Icon(Icons.Rounded.PhotoCamera, null, Modifier.size(ButtonDefaults.IconSize))
-                        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                        Text("Scan QR code")
+                    if (blocked) {
+                        FilledTonalButton(
+                            onClick = {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+                                )
+                            },
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Icon(Icons.Rounded.Settings, null, Modifier.size(ButtonDefaults.IconSize))
+                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                            Text("Allow camera in Settings")
+                        }
+                    } else {
+                        FilledTonalButton(onClick = { askCamera.launch(Manifest.permission.CAMERA) }, shapes = ButtonDefaults.shapes()) {
+                            Icon(Icons.Rounded.PhotoCamera, null, Modifier.size(ButtonDefaults.IconSize))
+                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                            Text("Scan QR code")
+                        }
                     }
                 }
             }

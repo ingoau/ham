@@ -77,6 +77,15 @@ class ProtocolTest {
     }
 
     @Test
+    fun `malformed and unknown rejection reasons decode`() {
+        val r = HamJson.decodeFromString(
+            SyncReply.serializer(),
+            """{"v":1,"desktopName":"D","syncedAt":"","locked":true,"rejected":[{"id":"e1","reason":"malformed","current":null},{"id":"e2","reason":"something-new","current":null}]}""",
+        )
+        assertEquals(listOf(RejectionReason.Malformed, RejectionReason.Other), r.rejected.map { it.reason })
+    }
+
+    @Test
     fun `sync request round-trips exactly`() {
         val text = Fixtures.text("remote/sync-request.json")
         val req = HamJson.decodeFromString(SyncRequest.serializer(), text)

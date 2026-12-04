@@ -209,12 +209,19 @@ data class SyncRequest(
 enum class RejectionReason {
     @SerialName("changed") Changed,
     @SerialName("not-found") NotFound,
+
+    /** The desktop couldn't read the edit. */
+    @SerialName("malformed") Malformed,
+
+    /** A reason this version doesn't know. */
+    @SerialName("other") Other,
 }
 
 @Serializable
 data class SyncRejection(
     val id: String,
-    val reason: RejectionReason,
+    /** Unknown reasons decode as [RejectionReason.Other] (`coerceInputValues`). */
+    val reason: RejectionReason = RejectionReason.Other,
     /** The desktop's value now (for a field edit), or null. */
     val current: JsonElement = JsonNull,
 )

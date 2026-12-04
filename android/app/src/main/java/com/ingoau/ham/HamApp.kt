@@ -1,6 +1,7 @@
 package com.ingoau.ham
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -10,6 +11,7 @@ import com.ingoau.ham.data.RealServices
 import com.ingoau.ham.data.Services
 import com.ingoau.ham.demo.DemoOptions
 import com.ingoau.ham.demo.DemoServices
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,7 +20,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class HamApp : Application() {
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** Lives as long as the app. A failure in one job is logged, not a crash. */
+    val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> Log.e("HamApp", "Background job failed", e) },
+    )
 
     lateinit var repository: HamRepository
         private set

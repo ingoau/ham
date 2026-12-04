@@ -73,8 +73,9 @@ data class Outbox(val edits: List<OutboxEdit> = emptyList()) {
     }
 
     /**
-     * Fold in a sync reply: applied and rejected edits leave the queue; rejected ones become
-     * conflicts. Edits queued while the sync was running stay.
+     * Fold in a sync reply: applied and rejected edits leave the queue; rejected ones (whatever the
+     * reason) become conflicts. Edits the desktop didn't answer for (queued while the sync ran, or
+     * past the desktop's per-sync limit) stay.
      */
     fun afterSync(reply: SyncReply): Pair<Outbox, List<Conflict>> {
         val rejected = reply.rejected.associateBy { it.id }
@@ -86,6 +87,26 @@ data class Outbox(val edits: List<OutboxEdit> = emptyList()) {
                 is OutboxEdit.Tag -> Conflict(e.id, e.accountId, tagId = e.tagId, mine = JsonPrimitive(e.on), current = r.current, reason = r.reason)
             }
         }
-        return Outbox(edits.filter { it.id !in done }) to conflicts
+        return Outbox(edits.filter { it.id !in done }).merged() to conflicts
+    }
+
+    /**
+     * One field edit per account and field. An edit the desktop didn't get to can leave two (the
+     * unanswered one and a newer one made while it was in flight): the first keeps its id and base
+     * and takes the newest value, since the desktop hasn't applied it.
+     */
+    private fun merged(): Outbox {
+        val fields = edits.filterIsInstance<OutboxEdit.Field>().groupBy { it.accountId to it.field }
+        if (fields.values.none { it.size > 1 }) return this
+        val out = edits.mapNotNull { e ->
+            if (e !is OutboxEdit.Field) return@mapNotNull e
+            val same = fields.getValue(e.accountId to e.field)
+            when {
+                same.size == 1 -> e
+                e !== same.first() -> null
+                else -> e.copy(value = same.last().value).takeIf { it.base.plain() != it.value.plain() }
+            }
+        }
+        return Outbox(out)
     }
 }

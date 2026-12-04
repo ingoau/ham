@@ -55,8 +55,8 @@ The phone **never signs out**. When it sees a session has ended, it shows the ac
 ## Connection and security
 
 - **Opt-in.** Settings › Phone, off by default.
-- **Networks:** Tailscale only (the default), or LAN and Tailscale. The server listens on `0.0.0.0` and destroys connections whose `socket.localAddress` isn't allowed, in the `'connection'` event, before the TLS handshake starts.
-- **Port:** `47173` by default, and the user can change it. A port that's taken shows as an error. Request bodies are capped at 1 MB and have timeouts.
+- **Networks:** Tailscale only (the default), or LAN and Tailscale. The server listens dual-stack on `::` (falling back to `0.0.0.0` where IPv6 is off) and destroys connections that aren't allowed, in the `'connection'` event, before the TLS handshake starts. Tailscale only needs both `socket.localAddress` and `socket.remoteAddress` to be Tailscale or loopback addresses.
+- **Port:** `47173` by default, and the user can change it. A port that's taken shows as an error. Request bodies are capped at 1 MB (4 KB for pairing) and have timeouts, and the server takes at most 32 connections at once.
 - **TLS:** a self-signed ECDSA P-256 certificate made with `@peculiar/x509`, with its key stored with `safeStorage`. The phone pins its SPKI SHA-256 from the QR code.
 - **Device token:** 32 bytes issued at pairing. The desktop stores only its SHA-256. Requests send it as `Authorization: Bearer …`.
 - **Pairing:**
@@ -64,9 +64,9 @@ The phone **never signs out**. When it sees a session has ended, it shows the ac
   2. The phone scans it and sends `POST /v1/pair`.
   3. The desktop asks "Pair <deviceName>?".
   4. Pairing needs the desktop unlocked. It's refused if the store is read-only or `safeStorage` isn't available.
-  5. Settings › Phone lists devices with when each last synced, and a Remove button. **Reset** removes every paired device.
+  5. Settings › Phone lists devices with when each last synced, and a Remove button, plus **Remove all** (after a confirm) with two or more. **Reset** removes every paired device.
 - **Sessions only while unlocked.** Sync replies include `sessions` **only while the desktop is unlocked**, whatever the lock setting says. A stolen device token can then only pull cookies while you're at an unlocked desktop.
-- **Works while HAM is locked** (default on) covers everything else: the outbox, `touched`, and account data. Off, the desktop answers `423` while locked. Either way the phone keeps editing with the sessions it already has. The comment in `src/main/lock.ts:4-8` gets updated to name this exception.
+- **Works while HAM is locked** (default off) covers everything else: the outbox, `touched`, and account data. Off, the desktop answers `423` while locked. Either way the phone keeps editing with the sessions it already has. The comment in `src/main/lock.ts:4-8` gets updated to name this exception.
 - **Mock mode:** everything works under `HAM_MOCK=1`.
 
 **The phone's store:**

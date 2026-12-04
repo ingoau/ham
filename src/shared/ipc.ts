@@ -154,6 +154,8 @@ export interface HamApi {
     /** The answer to "Pair <device>?". */
     pairDecide(accept: boolean): Promise<void>
     removeDevice(id: string): Promise<void>
+    /** Remove every paired phone. */
+    removeAll(): Promise<void>
   }
 
   openExternal(url: string): Promise<void>
@@ -235,5 +237,6 @@ export type InvokeMethod =
   | 'remote.pairCancel'
   | 'remote.pairDecide'
   | 'remote.removeDevice'
+  | 'remote.removeAll'
   | 'openExternal'
   | 'dismissUpdate'

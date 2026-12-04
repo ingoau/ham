@@ -34,13 +34,14 @@ ham-pair:1?h=100.101.102.103,ham-desktop.tail1234.ts.net&p=47173&fp=<spki sha256
 
 ### `POST /v1/pair`
 
-Body: `{"token": "<from QR>", "deviceName": "Pixel 8"}`.
+Body: `{"token": "<from QR>", "deviceName": "Pixel 8"}`, at most 4 KB.
 
-- The desktop holds the request open while it asks the user, for up to 2 minutes.
+- The desktop holds the request open while it asks the user, for up to 2 minutes. The 5-minute code stops counting once the desktop is asking.
+- If the phone disconnects while the desktop is asking, the question goes away and nothing is paired.
 - **Confirmed:** `200` with `{v, deviceId, deviceToken, desktopName}`.
 - **Failures:**
   - `403 declined`: the user cancelled.
-  - `410 expired`: the token is wrong, used or timed out.
+  - `410 expired`: the token is wrong, used or timed out, or no pairing is open (answered before the body is read).
   - `409 busy`: another pairing is already waiting for confirmation.
   - `423 locked`: HAM is locked. Pairing always needs HAM unlocked, whatever "Sync while HAM is locked" says.
 
@@ -64,6 +65,8 @@ The desktop decides each edit like this:
 - Otherwise it's **rejected** with `reason: "changed"` and `current`.
 - Tag ops always apply (they're idempotent).
 - An unknown account, group or tag gets **rejected** with `reason: "not-found"`.
+- An edit the desktop can't read (a missing or wrong-typed field, an unknown `kind` or `field`) gets **rejected** with `reason: "malformed"` and `current: null`, if it has a string `id` of 1 to 100 characters. Without one it's dropped. The rest of the batch still applies.
+- Only the first 500 edits are considered. Any edit whose `id` is neither in `applied` nor in `rejected` stays pending: the phone sends it again next time.
 
 **`touched`** lists the account ids the phone saved on Hack Club Auth or Slack, or saw signed out. The desktop refreshes them now. Its own refresh decides the account's status: the phone's word alone never marks an account signed out.
 

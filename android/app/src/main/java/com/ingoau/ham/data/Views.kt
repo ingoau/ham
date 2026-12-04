@@ -86,6 +86,24 @@ sealed interface AccountFilter {
     data object Pinned : AccountFilter
 }
 
+/** A filter as a string, for saved UI state. */
+fun AccountFilter.encode(): String = when (this) {
+    is AccountFilter.Group -> "g:$id"
+    is AccountFilter.Tag -> "t:$id"
+    is AccountFilter.Status -> "s:${status.name}"
+    AccountFilter.Pending -> "pending"
+    AccountFilter.Pinned -> "pinned"
+}
+
+fun decodeAccountFilter(s: String): AccountFilter? = when {
+    s.startsWith("g:") -> AccountFilter.Group(s.removePrefix("g:"))
+    s.startsWith("t:") -> AccountFilter.Tag(s.removePrefix("t:"))
+    s.startsWith("s:") -> RemoteStatus.entries.firstOrNull { it.name == s.removePrefix("s:") }?.let { AccountFilter.Status(it) }
+    s == "pending" -> AccountFilter.Pending
+    s == "pinned" -> AccountFilter.Pinned
+    else -> null
+}
+
 fun List<AccountView>.filtered(query: String, filters: Set<AccountFilter>): List<AccountView> {
     val q = query.trim().lowercase()
     return filter { v ->

@@ -106,6 +106,14 @@ class HcaClientTest {
     }
 
     @Test
+    fun `a 422 with errors is a validation failure, not a CSRF retry`() = runBlocking {
+        server.enqueue(html(edit))
+        server.enqueue(html(errors, 422))
+        assertEquals(SaveOutcome.Validation(listOf("Last name can't be blank")), client.saveProfile(ProfileInput("Fiona", "", "")))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
     fun `redirects to welcome or login mean signed out`() = runBlocking {
         server.enqueue(redirect("/welcome?return_to=%2Fidentity%2Fedit"))
         assertEquals(ProfileOutcome.SignedOut, client.readProfile())

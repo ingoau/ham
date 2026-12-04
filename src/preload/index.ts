@@ -91,7 +91,8 @@ const api: HamApi = {
     pairStart: () => call('remote.pairStart'),
     pairCancel: () => call('remote.pairCancel'),
     pairDecide: (accept) => call('remote.pairDecide', accept),
-    removeDevice: (id) => call('remote.removeDevice', id)
+    removeDevice: (id) => call('remote.removeDevice', id),
+    removeAll: () => call('remote.removeAll')
   },
   openExternal: (url) => call('openExternal', url),
   dismissUpdate: () => call('dismissUpdate'),

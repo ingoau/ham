@@ -325,6 +325,7 @@ export function registerIpc(ctx: IpcContext) {
     'remote.pairCancel': () => ctx.remote.cancelPairing(),
     'remote.pairDecide': (accept: unknown) => ctx.remote.pairDecide(bool(accept)),
     'remote.removeDevice': (id: unknown) => ctx.remote.removeDevice(str(id)),
+    'remote.removeAll': () => ctx.remote.forgetDevices(),
     dismissUpdate: () => {
       const update = ctx.update()
       if (update) store.dismissedUpdate = update.version

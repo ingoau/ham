@@ -224,6 +224,7 @@
 /* Phone: pairing. The QR code stays dark on white in both themes so cameras read it. */
 .st-pair { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 14px 16px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); text-align: center; }
 .st-pair-title { margin: 0; font-size: 13.5px; font-weight: 600; }
+.st-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .st-qr { width: 232px; height: 232px; padding: 8px; border-radius: 10px; background: #ffffff; box-sizing: content-box; }
 .st-port { width: 84px; text-align: right; font-variant-numeric: tabular-nums; }
 .st-row-icon { flex: none; color: var(--muted); }

@@ -45,7 +45,9 @@ function mockHam() {
       setNetworks: vi.fn(async () => undefined),
       pairStart: vi.fn(async () => ({ ok: true, link: 'ham-pair:1?t=x' })),
       pairDecide: vi.fn(async () => undefined),
-      removeDevice: vi.fn(async () => undefined)
+      pairCancel: vi.fn(async () => undefined),
+      removeDevice: vi.fn(async () => undefined),
+      removeAll: vi.fn(async () => undefined)
     },
     openExternal: vi.fn()
   }
@@ -313,7 +315,7 @@ describe('Phone settings', () => {
 
   it('offers the networks as a menu, and pairing', () => {
     const { ham } = settings(state({ remote: on }), 'phone')
-    const network = screen.getByLabelText(/Network/) as HTMLSelectElement
+    const network = screen.getByLabelText('Network') as HTMLSelectElement
     expect(network.value).toBe('tailscale')
     expect([...network.options].map((o) => o.textContent)).toEqual(['Tailscale only', 'LAN and Tailscale'])
     expect(screen.getByText('100.101.102.103')).toBeTruthy()
@@ -335,6 +337,55 @@ describe('Phone settings', () => {
     expect(ham.remote.pairDecide).toHaveBeenCalledWith(true)
     fireEvent.click(screen.getByRole('button', { name: 'Remove Pixel 7 Pro' }))
     expect(ham.remote.removeDevice).toHaveBeenCalledWith('d1')
+  })
+
+  const phone = (id: string, name: string) => ({ id, name, pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() })
+
+  it('lists paired phones while it isn’t listening, without pairing', () => {
+    const { ham } = settings(state({ remote: { ...REMOTE_OFF, devices: [phone('d1', 'Pixel 7 Pro')] } }), 'phone')
+    expect(screen.getByRole('list', { name: 'Paired phones' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Pair phone' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Remove all' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Pixel 7 Pro' }))
+    expect(ham.remote.removeDevice).toHaveBeenCalledWith('d1')
+  })
+
+  it('asks before removing every paired phone', () => {
+    const { ham } = settings(state({ remote: { ...on, devices: [phone('d1', 'Pixel 7 Pro'), phone('d2', 'Pixel 8')] } }), 'phone')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove all' }))
+    expect(ham.remote.removeAll).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('alertdialog', { name: 'Remove all paired phones?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove all' }))
+    expect(ham.remote.removeAll).toHaveBeenCalled()
+  })
+
+  it('shows a failed call as an error, and clears it when pairing changes', async () => {
+    const remote = { ...on, pairing: { link: 'ham-pair:1?t=x', expiresAt: new Date(Date.now() + 60_000).toISOString(), confirming: null } }
+    const ham = mockHam()
+    ham.remote.pairCancel.mockRejectedValueOnce(new Error('gone'))
+    const props = { app: state({ remote }), section: 'phone' as const, onView: vi.fn(), onClose: vi.fn() }
+    const { rerender } = render(<SettingsDialog {...props} />)
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' })))
+    expect(screen.getByRole('alert').textContent).toBe('Couldn’t cancel pairing.')
+    rerender(<SettingsDialog {...props} app={state({ remote: on })} />)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a failed copy as an error', async () => {
+    const remote = { ...on, pairing: { link: 'ham-pair:1?t=x', expiresAt: new Date(Date.now() + 60_000).toISOString(), confirming: null } }
+    settings(state({ remote }), 'phone')
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Copy link' })))
+    expect(writeText).toHaveBeenCalledWith('ham-pair:1?t=x')
+    expect(screen.getByRole('alert').textContent).toBe('Couldn’t copy the link.')
+    writeText.mockRestore()
+  })
+
+  it('names the network menu by its label alone, described by the addresses', () => {
+    settings(state({ remote: on }), 'phone')
+    const network = screen.getByRole('combobox', { name: 'Network' })
+    expect(network.getAttribute('aria-describedby')).toBeTruthy()
+    expect(document.getElementById(network.getAttribute('aria-describedby')!)!.textContent).toBe('100.101.102.103')
   })
 })
 

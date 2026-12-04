@@ -1,6 +1,7 @@
 // Settings › Phone: HAM for Android. Turn the phone server on, choose where
 // phones may connect from, pair one with a QR code, and remove paired phones.
 import { useEffect, useState } from 'react'
+import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import { Plus, Smartphone } from 'lucide-react'
 import QRCode from 'qrcode'
 import type { RemoteNetworks, RemoteState } from '@shared/types'
@@ -11,6 +12,9 @@ const NETWORKS: { id: RemoteNetworks; label: string }[] = [
   { id: 'tailscale', label: 'Tailscale only' },
   { id: 'lan', label: 'LAN and Tailscale' }
 ]
+
+/** An IPC call from a click: a failure shows as the section's error. */
+type Run = (call: Promise<unknown>, message: string) => void
 
 function ago(iso: string): string {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000)
@@ -33,7 +37,7 @@ function PairQr({ link }: { link: string }) {
   return src ? <img className="st-qr" src={src} width={232} height={232} alt="Pairing QR code" /> : <div className="st-qr" aria-hidden />
 }
 
-function Pairing({ pairing }: { pairing: NonNullable<RemoteState['pairing']> }) {
+function Pairing({ pairing, run }: { pairing: NonNullable<RemoteState['pairing']>; run: Run }) {
   const [, tick] = useState(0)
   useEffect(() => {
     const t = setInterval(() => tick((n) => n + 1), 1000)
@@ -48,10 +52,10 @@ function Pairing({ pairing }: { pairing: NonNullable<RemoteState['pairing']> }) 
           Pair {pairing.confirming}?
         </h3>
         <div className="st-actions">
-          <button type="button" className="st-btn st-btn-primary" onClick={() => void window.ham.remote.pairDecide(true)}>
+          <button type="button" className="st-btn st-btn-primary" onClick={() => run(window.ham.remote.pairDecide(true), 'Couldn’t pair the phone.')}>
             Pair
           </button>
-          <button type="button" className="st-btn" onClick={() => void window.ham.remote.pairDecide(false)}>
+          <button type="button" className="st-btn" onClick={() => run(window.ham.remote.pairDecide(false), 'Couldn’t cancel pairing.')}>
             Cancel
           </button>
         </div>
@@ -68,10 +72,10 @@ function Pairing({ pairing }: { pairing: NonNullable<RemoteState['pairing']> }) 
         {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
       </span>
       <div className="st-actions">
-        <button type="button" className="st-btn" onClick={() => void navigator.clipboard.writeText(pairing.link)}>
+        <button type="button" className="st-btn" onClick={() => run(navigator.clipboard.writeText(pairing.link), 'Couldn’t copy the link.')}>
           Copy link
         </button>
-        <button type="button" className="st-btn" onClick={() => void window.ham.remote.pairCancel()}>
+        <button type="button" className="st-btn" onClick={() => run(window.ham.remote.pairCancel(), 'Couldn’t cancel pairing.')}>
           Cancel
         </button>
       </div>
@@ -79,7 +83,7 @@ function Pairing({ pairing }: { pairing: NonNullable<RemoteState['pairing']> }) 
   )
 }
 
-function PortInput({ port }: { port: number }) {
+function PortInput({ port, run }: { port: number; run: Run }) {
   const [text, setText] = useState(String(port))
   const [seen, setSeen] = useState(port)
   if (seen !== port) {
@@ -88,7 +92,7 @@ function PortInput({ port }: { port: number }) {
   }
   const commit = () => {
     const n = Number(text)
-    if (Number.isInteger(n) && n >= 1024 && n <= 65535 && n !== port) void window.ham.remote.setPort(n)
+    if (Number.isInteger(n) && n >= 1024 && n <= 65535 && n !== port) run(window.ham.remote.setPort(n), 'Couldn’t change the port.')
     else setText(String(port))
   }
   return (
@@ -106,11 +110,22 @@ function PortInput({ port }: { port: number }) {
 
 export function PhoneSettings({ remote, mac }: { remote: RemoteState; mac: boolean }) {
   const [error, setError] = useState<string | null>(null)
+  const [confirmRemoveAll, setConfirmRemoveAll] = useState(false)
+  // A new pairing state or server state makes an earlier error moot.
+  const moment = `${remote.listening} ${remote.pairing?.link ?? ''} ${remote.pairing?.confirming ?? ''}`
+  const [seenMoment, setSeenMoment] = useState(moment)
+  if (seenMoment !== moment) {
+    setSeenMoment(moment)
+    setError(null)
+  }
+  const run: Run = (call, message) => void call.catch(() => setError(message))
   const pair = async () => {
     setError(null)
     const r = await window.ham.remote.pairStart()
     if (!r.ok) setError(r.message)
   }
+  const live = remote.enabled && remote.listening
+  const addressesId = 'st-phone-addresses'
   return (
     <div className="st-stack">
       <div className="st-group">
@@ -118,16 +133,24 @@ export function PhoneSettings({ remote, mac }: { remote: RemoteState; mac: boole
           <label className="st-row-label" id="st-phone-label" htmlFor="st-phone">
             Sync with HAM for Android
           </label>
-          <Switch id="st-phone" checked={remote.enabled} onChange={(on) => void window.ham.remote.setEnabled(on)} />
+          <Switch id="st-phone" checked={remote.enabled} onChange={(on) => run(window.ham.remote.setEnabled(on), on ? 'Couldn’t turn on Phone.' : 'Couldn’t turn off Phone.')} />
         </div>
         {remote.enabled && (
           <>
             <div className="st-row">
-              <label className="st-row-label st-linked" htmlFor="st-phone-network">
-                Network
-                <span className="st-sub">{remote.addresses.length ? remote.addresses.join(', ') : remote.networks === 'tailscale' ? 'No Tailscale address' : 'No network address'}</span>
-              </label>
-              <select id="st-phone-network" className="st-select" value={remote.networks} onChange={(e) => void window.ham.remote.setNetworks(e.target.value as RemoteNetworks)}>
+              <span className="st-row-label st-linked">
+                <label htmlFor="st-phone-network">Network</label>
+                <span className="st-sub" id={addressesId}>
+                  {remote.addresses.length ? remote.addresses.join(', ') : remote.networks === 'tailscale' ? 'No Tailscale address' : 'No network address'}
+                </span>
+              </span>
+              <select
+                id="st-phone-network"
+                className="st-select"
+                aria-describedby={addressesId}
+                value={remote.networks}
+                onChange={(e) => run(window.ham.remote.setNetworks(e.target.value as RemoteNetworks), 'Couldn’t change the network.')}
+              >
                 {NETWORKS.map((n) => (
                   <option key={n.id} value={n.id}>
                     {n.label}
@@ -139,20 +162,20 @@ export function PhoneSettings({ remote, mac }: { remote: RemoteState; mac: boole
               <label className="st-row-label" htmlFor="st-phone-port">
                 Port
               </label>
-              <PortInput port={remote.port} />
+              <PortInput port={remote.port} run={run} />
             </div>
             <div className="st-row">
               <label className="st-row-label" id="st-phone-locked-label" htmlFor="st-phone-locked">
                 Sync while HAM is locked
               </label>
-              <Switch id="st-phone-locked" checked={remote.worksWhileLocked} onChange={(on) => void window.ham.remote.setWorksWhileLocked(on)} />
+              <Switch id="st-phone-locked" checked={remote.worksWhileLocked} onChange={(on) => run(window.ham.remote.setWorksWhileLocked(on), 'Couldn’t change the setting.')} />
             </div>
             {!mac && (
               <div className="st-row">
                 <label className="st-row-label" id="st-phone-keep-label" htmlFor="st-phone-keep">
                   Keep running when the window is closed
                 </label>
-                <Switch id="st-phone-keep" checked={remote.keepRunning} onChange={(on) => void window.ham.remote.setKeepRunning(on)} />
+                <Switch id="st-phone-keep" checked={remote.keepRunning} onChange={(on) => run(window.ham.remote.setKeepRunning(on), 'Couldn’t change the setting.')} />
               </div>
             )}
           </>
@@ -163,7 +186,7 @@ export function PhoneSettings({ remote, mac }: { remote: RemoteState; mac: boole
           {remote.error ?? error}
         </p>
       )}
-      {remote.enabled && remote.listening && (
+      {(live || remote.devices.length > 0) && (
         <section className="st-stack-tight" aria-labelledby="st-phones">
           <h3 className="st-caption" id="st-phones">
             Paired phones
@@ -177,25 +200,51 @@ export function PhoneSettings({ remote, mac }: { remote: RemoteState; mac: boole
                     <strong>{d.name}</strong>
                     <span className="st-sub">Synced {ago(d.lastSeenAt)}</span>
                   </span>
-                  <button type="button" className="st-btn" aria-label={`Remove ${d.name}`} onClick={() => void window.ham.remote.removeDevice(d.id)}>
+                  <button type="button" className="st-btn" aria-label={`Remove ${d.name}`} onClick={() => run(window.ham.remote.removeDevice(d.id), `Couldn’t remove ${d.name}.`)}>
                     Remove
                   </button>
                 </li>
               ))}
             </ul>
           )}
-          {remote.pairing ? (
-            <Pairing pairing={remote.pairing} />
+          {live && remote.pairing ? (
+            <Pairing pairing={remote.pairing} run={run} />
           ) : (
-            <div>
-              <button type="button" className="st-btn" onClick={() => void pair()}>
-                <Plus size={13} aria-hidden />
-                Pair phone
-              </button>
-            </div>
+            (live || remote.devices.length > 1) && (
+              <div className="st-actions">
+                {live && (
+                  <button type="button" className="st-btn" onClick={() => void pair().catch(() => setError('Couldn’t start pairing.'))}>
+                    <Plus size={13} aria-hidden />
+                    Pair phone
+                  </button>
+                )}
+                {remote.devices.length > 1 && (
+                  <button type="button" className="st-btn st-btn-danger" onClick={() => setConfirmRemoveAll(true)}>
+                    Remove all
+                  </button>
+                )}
+              </div>
+            )
           )}
         </section>
       )}
+
+      <AlertDialog.Root open={confirmRemoveAll} onOpenChange={setConfirmRemoveAll}>
+        <AlertDialog.Portal>
+          <AlertDialog.Overlay className="overlay" />
+          <AlertDialog.Content className="sheet" aria-describedby={undefined}>
+            <div className="sheet-head">
+              <AlertDialog.Title>Remove all paired phones?</AlertDialog.Title>
+            </div>
+            <div className="dialog-actions">
+              <AlertDialog.Cancel className="btn">Cancel</AlertDialog.Cancel>
+              <AlertDialog.Action className="btn btn-danger-solid" onClick={() => run(window.ham.remote.removeAll(), 'Couldn’t remove the phones.')}>
+                Remove all
+              </AlertDialog.Action>
+            </div>
+          </AlertDialog.Content>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
     </div>
   )
 }

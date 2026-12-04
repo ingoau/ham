@@ -82,7 +82,8 @@ export interface SyncRequest {
 
 export interface SyncRejection {
   id: string
-  reason: 'changed' | 'not-found'
+  /** `malformed`: the edit couldn't be read. */
+  reason: 'changed' | 'not-found' | 'malformed'
   /** The desktop's value now (for a field edit), or null. */
   current: string | boolean | null
 }

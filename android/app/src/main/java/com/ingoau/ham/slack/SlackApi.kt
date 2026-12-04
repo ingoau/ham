@@ -91,13 +91,21 @@ class SlackApi(
         }
     }
 
+    private suspend fun readBody(res: Response): String = withContext(Dispatchers.IO) {
+        try {
+            res.body.string()
+        } catch (e: IOException) {
+            throw SlackNetworkError(if (e is InterruptedIOException) "Slack took too long to respond." else "The connection to Slack was interrupted.")
+        }
+    }
+
     private suspend fun getAuth(): SlackAuth = auth ?: authLock.withLock {
         auth ?: run {
             val res = fetch(Request.Builder().url(authUrl))
             val html = res.use {
                 // Only a page without tokens means signed out; an error page is Slack having a moment.
                 if (!it.isSuccessful) throw SlackNetworkError("Slack isn’t responding (${it.code}). Try again in a minute.")
-                withContext(Dispatchers.IO) { it.body.string() }
+                readBody(it)
             }
             (parseClientAuth(html) ?: throw SlackSignedOut()).also { auth = it }
         }
@@ -112,7 +120,8 @@ class SlackApi(
             val body = FormBody.Builder().add("token", a.token).apply { params.forEach { (k, v) -> add(k, v) } }.build()
             val res = fetch(Request.Builder().url("${a.api}api/$method").post(body))
             val (status, retryAfter, json) = res.use {
-                Triple(it.code, it.header("Retry-After"), runCatching { HamJson.parseToJsonElement(withContext(Dispatchers.IO) { it.body.string() }) as? JsonObject }.getOrNull())
+                val text = readBody(it)
+                Triple(it.code, it.header("Retry-After"), runCatching { HamJson.parseToJsonElement(text) as? JsonObject }.getOrNull())
             }
             val ok = (json?.get("ok") as? JsonPrimitive)?.booleanOrNull == true
             val error = when {

@@ -18,6 +18,8 @@ import com.ingoau.ham.sync.PairingLink
 import com.ingoau.ham.sync.RemoteAccount
 import com.ingoau.ham.sync.SyncReply
 import com.ingoau.ham.sync.SyncRequest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,6 +57,12 @@ sealed interface SyncProblem {
 
 data class SyncState(val running: Boolean = false, val problem: SyncProblem? = null)
 
+/** A save to Hack Club Auth or Slack, run in the repository's scope so leaving the screen doesn't stop it. */
+sealed interface SaveState<out T> {
+    data object Running : SaveState<Nothing>
+    data class Done<T>(val outcome: T) : SaveState<T>
+}
+
 sealed interface PairState {
     data object Idle : PairState
     data class Waiting(val desktopName: String) : PairState
@@ -70,6 +78,7 @@ class HamRepository(
     val services: Services,
     private val scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val _data = MutableStateFlow<StoreData?>(null)
     val data: StateFlow<StoreData?> = _data.asStateFlow()
@@ -83,6 +92,12 @@ class HamRepository(
     private val _pair = MutableStateFlow<PairState>(PairState.Idle)
     val pair: StateFlow<PairState> = _pair.asStateFlow()
 
+    private val _hcaSaves = MutableStateFlow<Map<String, SaveState<SaveOutcome>>>(emptyMap())
+    val hcaSaves: StateFlow<Map<String, SaveState<SaveOutcome>>> = _hcaSaves.asStateFlow()
+
+    private val _slackSaves = MutableStateFlow<Map<String, SaveState<SlackOutcome>>>(emptyMap())
+    val slackSaves: StateFlow<Map<String, SaveState<SlackOutcome>>> = _slackSaves.asStateFlow()
+
     private var session: StoreSession? = null
     private val jars = ConcurrentHashMap<String, AccountCookieJar>()
     private val hcaClients = ConcurrentHashMap<String, HcaApi>()
@@ -92,11 +107,23 @@ class HamRepository(
     @Volatile private var inFlight: Set<String> = emptySet()
     private val retouched = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var syncing = false
-    private var syncJob: Job? = null
     private val writes = Channel<Unit>(Channel.CONFLATED)
 
+    // Sync scheduling, guarded by syncLock: a pending delay can be moved, a running sync is never
+    // cancelled (its reply says which edits the desktop applied), and a request while one runs
+    // runs exactly one more after it.
+    private val syncLock = Any()
+    private var delayJob: Job? = null
+    private var runJob: Job? = null
+    private var running = false
+    private var again = false
+
+    /** Guards swapping the in-memory session, so a late lock can't clear a newer unlock. */
+    private val memoryLock = Any()
+    @Volatile private var generation = 0L
+
     init {
-        scope.launch(Dispatchers.IO) { for (unit in writes) writeNow() }
+        scope.launch(io) { for (unit in writes) writeNow() }
     }
 
     private fun initialPhase(): Phase = when {
@@ -115,9 +142,20 @@ class HamRepository(
     fun unlock() {
         val store = services.store
         try {
-            val (s, d) = if (store.exists()) store.open() else store.create()
-            session = s
-            _data.value = d
+            val (s, opened) = if (store.exists()) store.open() else store.create()
+            val d = synchronized(memoryLock) {
+                generation++
+                val kept = _data.value
+                if (session != null && kept != null) {
+                    // Locked a moment ago and not cleared yet: memory is newer than the file.
+                    s.close()
+                    kept
+                } else {
+                    session = s
+                    _data.value = opened
+                    opened
+                }
+            }
             _phase.value = if (d.pairing == null) Phase.Unpaired else Phase.Ready
             if (d.pairing != null) syncSoon()
         } catch (e: UserNotAuthenticatedException) {
@@ -129,15 +167,26 @@ class HamRepository(
         }
     }
 
-    /** Drop everything from memory. Pending writes finish first. */
+    /** Drop everything from memory. A running sync and pending writes finish first. */
     fun lock() {
         if (_data.value == null && _phase.value !is Phase.Ready && _phase.value !is Phase.Unpaired) return
-        syncJob?.cancel()
+        val syncRun = synchronized(syncLock) {
+            delayJob?.cancel()
+            again = false
+            runJob
+        }
+        val gen = generation
         _phase.value = initialPhase()
-        scope.launch(Dispatchers.IO) {
+        scope.launch(io) {
+            syncRun?.join()
             writeNow()
             writeMutex.withLock {
-                clearMemory()
+                synchronized(memoryLock) {
+                    if (generation == gen) {
+                        clearMemory()
+                        generation++
+                    }
+                }
             }
         }
     }
@@ -152,14 +201,26 @@ class HamRepository(
         slackClients.clear()
         _sync.value = SyncState()
         _pair.value = PairState.Idle
+        _hcaSaves.value = emptyMap()
+        _slackSaves.value = emptyMap()
     }
 
     /** Delete the store and its key, and start over. */
     fun reset() {
-        syncJob?.cancel()
-        clearMemory()
-        services.store.wipe()
-        _phase.value = initialPhase()
+        synchronized(syncLock) {
+            delayJob?.cancel()
+            runJob?.cancel()
+            again = false
+        }
+        synchronized(memoryLock) { generation++ }
+        scope.launch(io) {
+            // No save can slip in between: it would write the file back without its key.
+            writeMutex.withLock {
+                synchronized(memoryLock) { clearMemory() }
+                services.store.wipe()
+            }
+            _phase.value = initialPhase()
+        }
     }
 
     fun unpair() = reset()
@@ -172,7 +233,7 @@ class HamRepository(
     private suspend fun writeNow() = writeMutex.withLock {
         val s = session ?: return@withLock
         val d = _data.value ?: return@withLock
-        runCatching { withContext(Dispatchers.IO) { services.store.save(s, d) } }
+        runCatching { withContext(io) { services.store.save(s, d) } }
     }
 
     // --- pairing -------------------------------------------------------------------------------
@@ -201,6 +262,10 @@ class HamRepository(
                 )
             } catch (e: DesktopException.Unreachable) {
                 _pair.value = PairState.Failed("Can't reach the desktop")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _pair.value = PairState.Failed(e.message ?: "Pairing failed")
             }
         }
     }
@@ -217,12 +282,48 @@ class HamRepository(
 
     // --- sync ----------------------------------------------------------------------------------
 
-    /** Sync in a moment (edits come in bursts). */
+    /**
+     * Sync in a moment (edits come in bursts). Calling again moves the wait; it never cancels a
+     * sync that's already talking to the desktop. A request while one runs syncs once more after.
+     */
     fun syncSoon(delayMs: Long = 0) {
-        syncJob?.cancel()
-        syncJob = scope.launch {
-            if (delayMs > 0) delay(delayMs)
-            sync()
+        synchronized(syncLock) {
+            delayJob?.cancel()
+            delayJob = scope.launch {
+                if (delayMs > 0) delay(delayMs)
+                startSync()
+            }
+        }
+    }
+
+    private fun startSync() {
+        synchronized(syncLock) {
+            if (running) {
+                again = true
+                return
+            }
+            running = true
+            runJob = scope.launch {
+                try {
+                    do sync() while (oneMore())
+                } finally {
+                    synchronized(syncLock) {
+                        running = false
+                        again = false
+                    }
+                }
+            }
+        }
+    }
+
+    /** Whether to sync again; if not, the run ends here (atomically, so no request is lost). */
+    private fun oneMore(): Boolean = synchronized(syncLock) {
+        if (again && (_phase.value is Phase.Ready || _phase.value is Phase.Unpaired)) {
+            again = false
+            true
+        } else {
+            running = false
+            false
         }
     }
 
@@ -247,6 +348,11 @@ class HamRepository(
                 423 -> SyncProblem.DesktopLocked
                 else -> SyncProblem.Failed(e.message ?: "Sync failed")
             }
+        } catch (e: CancellationException) {
+            _sync.value = SyncState(running = false, problem = _sync.value.problem)
+            throw e
+        } catch (e: Exception) {
+            SyncProblem.Failed(e.message ?: "Sync failed")
         } finally {
             inFlight = emptySet()
             syncing = false
@@ -290,6 +396,8 @@ class HamRepository(
             }
         }
         jars.keys.retainAll(known)
+        hcaClients.keys.retainAll(known)
+        slackClients.keys.filterNot { it in known }.forEach { slackClients.remove(it)?.reset() }
     }
 
     /**
@@ -352,15 +460,22 @@ class HamRepository(
     private fun updateAccount(id: String, fn: (RemoteAccount) -> RemoteAccount) =
         update { d -> d.copy(accounts = d.accounts.map { if (it.id == id) fn(it) else it }) }
 
-    private fun sawHcaSignedOut(id: String) {
-        val token = cookieValue(jar(id).all(), HCA_SESSION, HCA_HOST) ?: return
-        update { d -> d.copy(hcaEnded = d.hcaEnded + (id to token)) }
+    private fun hcaToken(id: String) = cookieValue(jar(id).all(), HCA_SESSION, HCA_HOST)
+    private fun slackToken(id: String) = cookieValue(jar(id).all(), SLACK_SESSION, SLACK_DOMAIN)
+
+    /**
+     * [before] is the token sent with the request: the signed-out reply may have cleared it with
+     * Set-Cookie. The desktop hears either way.
+     */
+    private fun sawHcaSignedOut(id: String, before: String?) {
+        val token = before ?: hcaToken(id)
+        if (token != null) update { d -> d.copy(hcaEnded = d.hcaEnded + (id to token)) }
         touch(id)
     }
 
-    private fun sawSlackSignedOut(id: String) {
-        val token = cookieValue(jar(id).all(), SLACK_SESSION, SLACK_DOMAIN) ?: return
-        update { d -> d.copy(slackEnded = d.slackEnded + (id to token)) }
+    private fun sawSlackSignedOut(id: String, before: String?) {
+        val token = before ?: slackToken(id)
+        if (token != null) update { d -> d.copy(slackEnded = d.slackEnded + (id to token)) }
         touch(id)
     }
 
@@ -380,10 +495,11 @@ class HamRepository(
     }
 
     suspend fun readHca(id: String): ProfileOutcome {
+        val before = hcaToken(id)
         val out = hca(id).readProfile()
         when (out) {
             is ProfileOutcome.Ok -> applyHca(id, out.profile)
-            ProfileOutcome.SignedOut -> sawHcaSignedOut(id)
+            ProfileOutcome.SignedOut -> sawHcaSignedOut(id, before)
             else -> Unit
         }
         return out
@@ -391,23 +507,25 @@ class HamRepository(
 
     suspend fun saveHca(id: String, input: ProfileInput): SaveOutcome {
         hcaProblems(input.firstName, input.lastName).takeIf { it.isNotEmpty() }?.let { return SaveOutcome.Validation(it) }
+        val before = hcaToken(id)
         val out = hca(id).saveProfile(input)
         when (out) {
             is SaveOutcome.Ok -> {
                 applyHca(id, out.profile)
                 touch(id)
             }
-            ProfileOutcome.SignedOut -> sawHcaSignedOut(id)
+            ProfileOutcome.SignedOut -> sawHcaSignedOut(id, before)
             else -> Unit
         }
         return out
     }
 
     suspend fun readSlack(id: String): SlackOutcome {
+        val before = slackToken(id)
         val out = slack(id).read()
         when (out) {
             is SlackOutcome.Ok -> applySlack(id, out.read)
-            SlackOutcome.SignedOut -> sawSlackSignedOut(id)
+            SlackOutcome.SignedOut -> sawSlackSignedOut(id, before)
             else -> Unit
         }
         return out
@@ -418,16 +536,51 @@ class HamRepository(
         val a = d.accounts.firstOrNull { it.id == id } ?: return SlackOutcome.Rejected("Account not found.")
         slackChangeProblem(d.slackFields, a.slack.profile, changes)?.let { return SlackOutcome.Rejected(it) }
         if (changes.isEmpty()) return SlackOutcome.Ok(SlackRead(a.slack.id ?: "", a.slack.profile, d.slackFields, a.slack.users))
+        val before = slackToken(id)
         val out = slack(id).save(changes)
         when (out) {
             is SlackOutcome.Ok -> {
                 applySlack(id, out.read)
                 touch(id)
             }
-            SlackOutcome.SignedOut -> sawSlackSignedOut(id)
+            SlackOutcome.SignedOut -> sawSlackSignedOut(id, before)
             // Part of the save may have landed: tell the desktop to look.
             is SlackOutcome.Rejected, is SlackOutcome.Network -> touch(id)
         }
         return out
+    }
+
+    // --- saves that outlive the screen ---------------------------------------------------------
+
+    /** Save to Hack Club Auth in the background; watch [hcaSaves] for the outcome. */
+    fun startSaveHca(id: String, input: ProfileInput) =
+        start(_hcaSaves, id, { ProfileOutcome.Unexpected(it) }) { saveHca(id, input) }
+
+    /** Save to Slack in the background; watch [slackSaves] for the outcome. */
+    fun startSaveSlack(id: String, changes: Map<String, String>) =
+        start(_slackSaves, id, { SlackOutcome.Rejected(it) }) { saveSlack(id, changes) }
+
+    /** The screen has shown a finished save. */
+    fun consumeHcaSave(id: String) = _hcaSaves.update { if (it[id] is SaveState.Done) it - id else it }
+    fun consumeSlackSave(id: String) = _slackSaves.update { if (it[id] is SaveState.Done) it - id else it }
+
+    private fun <T> start(states: MutableStateFlow<Map<String, SaveState<T>>>, id: String, failed: (String) -> T, fn: suspend () -> T) {
+        while (true) {
+            val cur = states.value
+            if (cur[id] is SaveState.Running) return
+            if (states.compareAndSet(cur, cur + (id to SaveState.Running))) break
+        }
+        val gen = generation
+        scope.launch {
+            val out = try {
+                fn()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed(e.message ?: "Couldn't save.")
+            }
+            // Locked (and cleared) meanwhile: nobody's watching.
+            if (generation == gen) states.update { it + (id to SaveState.Done(out)) }
+        }
     }
 }

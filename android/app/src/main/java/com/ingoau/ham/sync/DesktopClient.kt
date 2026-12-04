@@ -102,7 +102,12 @@ class DesktopClient(
                 continue
             }
             res.use {
-                val text = it.body.string()
+                val text = try {
+                    it.body.string()
+                } catch (e: IOException) {
+                    // The connection dropped mid-reply: the request may have landed, so don't try another host.
+                    throw DesktopException.Unreachable(e.message ?: "The connection was interrupted.")
+                }
                 if (it.isSuccessful) {
                     val value = try {
                         HamJson.decodeFromString(replySerializer, text)
