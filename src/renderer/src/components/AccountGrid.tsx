@@ -1,17 +1,18 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { DndContext, DragOverlay, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent, type DragOverEvent } from '@dnd-kit/core'
 import { restrictToHorizontalAxis, restrictToVerticalAxis } from '@dnd-kit/modifiers'
 import { SortableContext, arrayMove, horizontalListSortingStrategy, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Check, ChevronDown, GripVertical, Lock, Pin } from 'lucide-react'
-import { checkValue } from '@shared/fields'
+import { ArrowDown, ArrowUp, ChevronDown, GripVertical, Pin } from 'lucide-react'
+import { checkValue, fieldEditable, fieldValue } from '@shared/fields'
 import { COLUMN_WIDTH, type Account, type AccountTag, type Density, type ViewSettings } from '@shared/types'
 import { cellText, headerSorted, isDateColumn, isEditable, pendingKey, readOnlyReason, sortFor, type CellContext, type Column } from '../columns'
 import { fillDownTargets, fillTargets, inRange, moveBy, parseTsv, pasteTargets, rangeOf, rangeSize, toTsv, type CellPos, type CellRange } from '../grid'
 import { useStableCallback } from '../hooks'
 import { badgeFor, statusText, type GroupModel, type RowModel } from '../view'
-import { daysUntil } from '../util'
+import { StatusChip } from './StatusChip'
+import { daysUntil, formatDate, nameless } from '../util'
 import { Avatar } from './Avatar'
 import { TagDot, TagDots } from './Tags'
 import { CheckBox } from './ColumnsMenu'
@@ -19,14 +20,16 @@ import { Ticking } from './Ticking'
 import '../grid.css'
 
 /** A drop into another section: pin it, or move it into a group (null: ungrouped). */
-export type SectionMove = { id: string; pinned: true } | { id: string; pinned: false; groupId: string | null }
+/** A drag into another section. `groupId` undefined (no grouping): unpinned, its group left as it is. */
+export type SectionMove = { id: string; pinned: true } | { id: string; pinned: false; groupId: string | null | undefined }
 
 /** Past this many rows the grid only renders what's on screen (and drag reordering is off). */
 export const VIRTUAL_AFTER = 200
 
 const ROW_HEIGHT: Record<Density, number> = { compact: 30, comfortable: 42 }
 const HEADER_HEIGHT = 28
-
+/** Room the cell error tooltip takes above its cell: the tip, its arrow and the gap. */
+const ERROR_TIP_HEIGHT = 30
 
 export interface GridEdit {
   /** pendingKey → value, editable cells only. */
@@ -53,6 +56,10 @@ interface Props {
   picked: Set<string>
   /** Where the cell cursor starts (the remembered account). */
   initialRow: string | null
+  /** Move the cursor here without opening anything (J/K outside the grid while accounts are ticked or no panel is open). */
+  cursorTo?: { id: string } | null
+  /** An arrow pressed outside the grid while no panel is open: the grid takes the keyboard back and moves its cursor. */
+  arrowKey?: { key: string; shift: boolean } | null
   onOpen(id: string): void
   /** The cursor moved to another account's row. */
   onCursorRow(id: string): void
@@ -71,12 +78,18 @@ interface Props {
   onReorder(ids: string[], moved: SectionMove | null): void
   /** The header checkbox: select every account on show (not ones in collapsed sections), or none. */
   onToggleAll(): void
-  /** The accounts a cell range covers once it's settled (empty for one row). */
-  onRangeRows(ids: string[]): void
+  /** The accounts a cell range covers once it's settled (empty for one row), and its column when it spans just one. */
+  onRangeRows(ids: string[], col?: string): void
   /** Rows moved under a range that was the selection: keep those accounts selected as ticks. */
   onRangeToPicks(ids: string[]): void
+  /** The settled cell range is what the panel acts on (nothing ticked): its rows wear the selection tint. */
+  rangeIsSelection?: boolean
   /** Bumped to shrink the cell range back to the cursor. */
   collapse: number
+  /** Bumped to move the cursor to the first invalid cell. */
+  showError: number
+  /** Asked to show the first invalid cell, but none is on screen (filtered out, column hidden). */
+  onErrorHidden(): void
   onClearSelection(): void
   empty?: ReactNode
 }
@@ -93,6 +106,19 @@ interface Editing {
 
 const sectionId = (g: GroupModel) => `section:${g.key || 'rest'}`
 export const cellId = (accountId: string, colId: string) => `cell-${accountId}-${colId.replace(/[^\w-]/g, '_')}`
+
+/** Why a cell's unapplied value can't be applied, or ''. */
+function cellProblem(a: Account, col: Column, ctx: CellContext): string {
+  if (!col.field) return ''
+  const key = pendingKey(a.id, col.field.id)
+  if (!ctx.pending.has(key)) return ''
+  return ctx.problems ? (ctx.problems.get(key) ?? '') : checkValue(col.field, ctx.pending.get(key)!)
+}
+
+const NO_CURSOR: CellPos = { row: -1, col: -1 }
+
+/** A column no one can type into (Email, Status, Session expires, Tags, templates, admin-only Slack fields): its header is in the secondary colour. */
+const columnReadOnly = (c: Column) => (c.kind !== 'field' && c.kind !== 'name') || (!!c.field && !fieldEditable(c.field))
 
 export function AccountGrid(props: Props) {
   const { groups, order, columns, view, ctx, tags, inboxOn, selectedId, picked, filtering } = props
@@ -113,12 +139,15 @@ export function AccountGrid(props: Props) {
   const orderKey = order.join('\n')
   const lastOrder = useRef(orderKey)
   const settledKey = useRef('')
+  const settledCol = useRef<string | undefined>(undefined)
 
   // The cursor and the selection's other corner, by account and column id so they survive re-sorts.
   const start = props.initialRow && rowIndex.has(props.initialRow) ? props.initialRow : (order[0] ?? null)
   const [cursor, setCursor] = useState<{ id: string | null; col: string }>({ id: start, col: 'name' })
   const [anchor, setAnchor] = useState<{ id: string | null; col: string }>({ id: start, col: 'name' })
   const [editing, setEditing] = useState<Editing | null>(null)
+  // The cell cursor shows once the grid is used (focused, a cell clicked), not on first load.
+  const [engaged, setEngaged] = useState(false)
   const [fillTo, setFillTo] = useState<number | null>(null)
   // A column being resized, before the width is saved.
   const [resizing, setResizing] = useState<{ id: string; width: number } | null>(null)
@@ -131,6 +160,8 @@ export function AccountGrid(props: Props) {
   const [overId, setOverId] = useState<string | null>(null)
   const sinkRef = useRef<HTMLTextAreaElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  // Scrolled sideways: the frozen Name column casts a shadow over what slides under it.
+  const [scrolledX, setScrolledX] = useState(false)
 
   const pos = (p: { id: string | null; col: string }): CellPos => ({
     row: p.id !== null && rowIndex.has(p.id) ? rowIndex.get(p.id)! : 0,
@@ -159,6 +190,7 @@ export function AccountGrid(props: Props) {
     // A range that was the selection keeps its accounts selected, as ticks.
     if (settledKey.current) props.onRangeToPicks(settledKey.current.split('\n'))
     settledKey.current = ''
+    settledCol.current = undefined
     setAnchor((an) => (an.id === cursor.id && an.col === cursor.col ? an : cursor))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderKey])
@@ -175,10 +207,34 @@ export function AccountGrid(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId])
 
+  useEffect(() => {
+    const id = props.cursorTo?.id
+    if (id && rowIndex.has(id)) {
+      // The cursor only shows once the grid has been used: show it now, or J/K would move it unseen.
+      setEngaged(true)
+      if (id === cursor.id) return
+      const p = { id, col: cursor.col }
+      setCursor(p)
+      setAnchor(p)
+      requestAnimationFrame(() => reveal(pos(p)))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.cursorTo])
+
+  useEffect(() => {
+    if (!props.arrowKey || !hasRows) return
+    focusSink()
+    arrow(props.arrowKey.key, props.arrowKey.shift)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.arrowKey])
+
   // A range over several rows selects those accounts (for the panel and the right-click menu), once it's settled.
   // While the mouse is still dragging it out, the last settled range stands (no flicker on a shift-click).
   const liveKey = range.r1 > range.r0 ? order.slice(range.r0, range.r1 + 1).join('\n') : ''
   const rangeRowsKey = selecting ? settledKey.current : liveKey
+  // The range's one column (for the bulk panel), held like the rows while the mouse is still down.
+  const liveCol = liveKey && range.c0 === range.c1 ? columns[range.c0]?.id : undefined
+  const rangeColId = selecting ? settledCol.current : liveCol
   const rangeOrder = useRef(orderKey)
   useEffect(() => {
     // Rows just moved: the effect above has turned the range into ticks and collapses it, so these rows aren't the range's accounts.
@@ -187,15 +243,34 @@ export function AccountGrid(props: Props) {
       return
     }
     settledKey.current = rangeRowsKey
-    props.onRangeRows(rangeRowsKey ? rangeRowsKey.split('\n') : [])
+    settledCol.current = rangeColId
+    props.onRangeRows(rangeRowsKey ? rangeRowsKey.split('\n') : [], rangeColId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rangeRowsKey, orderKey])
+  }, [rangeRowsKey, rangeColId, orderKey])
 
   // Asked to drop the selection (the × on the selection bar, a click on empty space).
   useEffect(() => {
     if (props.collapse) setAnchor((an) => (an.id === cursor.id && an.col === cursor.col ? an : cursor))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.collapse])
+
+  // The toolbar's error chip: the first invalid cell, top to bottom, left to right.
+  useEffect(() => {
+    if (!props.showError) return
+    for (let row = 0; row < order.length; row++) {
+      const a = accountsById.get(order[row])
+      if (!a) continue
+      const col = columns.findIndex((c) => !!cellProblem(a, c, ctx))
+      if (col < 0) continue
+      setEditing(null)
+      go({ row, col }, false)
+      focusSink()
+      return
+    }
+    props.onErrorHidden()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.showError])
+
 
 
   const focusSink = () => sinkRef.current?.focus({ preventScroll: true })
@@ -234,6 +309,41 @@ export function AccountGrid(props: Props) {
   })
   const itemIndex = useMemo(() => new Map(items.map((it, i) => [it.key, i])), [items])
 
+  // The active cell's error: a tooltip above it in the scroll area, so it doesn't cover the next row's cell.
+  // Flipped under it when above would run into the sticky header (or a stuck section header).
+  const cursorAccount = cursor.id ? accountsById.get(cursor.id) : undefined
+  const cursorCol = columns.find((c) => c.id === cursor.col)
+  const cursorProblem = engaged && cursorAccount && cursorCol && !editing ? cellProblem(cursorAccount, cursorCol, ctx) : ''
+  const [errorAt, setErrorAt] = useState<{ top: number; left: number; below: boolean } | null>(null)
+  const [scrollTick, setScrollTick] = useState(0)
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current
+    const el = cursorProblem && cursor.id ? document.getElementById(cellId(cursor.id, cursor.col)) : null
+    let next: { top: number; left: number; below: boolean } | null = null
+    if (scroller && el) {
+      const s = scroller.getBoundingClientRect()
+      const c = el.getBoundingClientRect()
+      const head = scroller.querySelector('.grid-head')?.getBoundingClientRect()
+      let ceiling = head ? head.bottom : s.top
+      for (const g of scroller.querySelectorAll('.grid-group-row')) {
+        const r = g.getBoundingClientRect()
+        if (r.top <= ceiling + 0.5 && r.bottom > ceiling) ceiling = r.bottom
+      }
+      const below = c.top - ERROR_TIP_HEIGHT < ceiling
+      const edge = below ? c.bottom : c.top
+      next = { top: Math.round(edge - s.top + scroller.scrollTop - scroller.clientTop), left: Math.round(c.left - s.left + scroller.scrollLeft - scroller.clientLeft), below }
+    }
+    if (next?.top !== errorAt?.top || next?.left !== errorAt?.left || next?.below !== errorAt?.below) setErrorAt(next)
+    // Also re-measured when rows or columns move under it, and on scroll while it shows (the flip depends on where the header is).
+  }, [cursorProblem, cursor.id, cursor.col, errorAt?.top, errorAt?.left, errorAt?.below, items, columns, view, resizing, scrollTick])
+  useEffect(() => {
+    const scroller = scrollRef.current
+    if (!cursorProblem || !scroller) return
+    const onScroll = () => setScrollTick((n) => n + 1)
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    return () => scroller.removeEventListener('scroll', onScroll)
+  }, [cursorProblem])
+
   /** Bring a cell into view (scrolling a long list to it first). */
   const reveal = (p: CellPos) => {
     const id = order[p.row]
@@ -252,6 +362,12 @@ export function AccountGrid(props: Props) {
     setCursor(next)
     if (!extend) setAnchor(next)
     reveal(p)
+  }
+
+  /** ↑ ↓ ← →: move the cursor, or (with Shift) stretch the range. */
+  const arrow = (k: string, extend: boolean) => {
+    const [dr, dc] = k === 'ArrowUp' ? [-1, 0] : k === 'ArrowDown' ? [1, 0] : k === 'ArrowLeft' ? [0, -1] : [0, 1]
+    go(moveBy(cur, dr, dc, order.length, columns.length), extend)
   }
 
   // ---------- editing ----------
@@ -355,8 +471,7 @@ export function AccountGrid(props: Props) {
       case 'ArrowLeft':
       case 'ArrowRight': {
         e.preventDefault()
-        const [dr, dc] = k === 'ArrowUp' ? [-1, 0] : k === 'ArrowDown' ? [1, 0] : k === 'ArrowLeft' ? [0, -1] : [0, 1]
-        return go(moveBy(cur, dr, dc, order.length, columns.length), e.shiftKey)
+        return arrow(k, e.shiftKey)
       }
       case 'Tab':
         e.preventDefault()
@@ -504,11 +619,11 @@ export function AccountGrid(props: Props) {
     const idx = lists[to].indexOf(overId)
     lists[to].splice(idx === -1 ? lists[to].length : idx, 0, id)
     const target = groups[to]
-    props.onReorder(lists.flat(), target.pinned ? { id, pinned: true } : { id, pinned: false, groupId: target.groupId ?? null })
+    props.onReorder(lists.flat(), target.pinned ? { id, pinned: true } : { id, pinned: false, groupId: target.groupId })
   }
 
   // ---------- rendering ----------
-  const widthOf = (c: Column) => (resizing?.id === c.id ? resizing.width : (view.colWidths[c.id] ?? c.width))
+  const widthOf = (c: Column) => Math.max(c.minWidth ?? 0, resizing?.id === c.id ? resizing.width : (view.colWidths[c.id] ?? c.width))
   const template = columns.map((c) => `${widthOf(c)}px`).join(' ') + ' minmax(0, 1fr)'
   const width = columns.reduce((n, c) => n + widthOf(c), 0)
   const clampWidth = (w: number) => Math.round(Math.min(COLUMN_WIDTH.max, Math.max(COLUMN_WIDTH.min, w)))
@@ -558,6 +673,8 @@ export function AccountGrid(props: Props) {
     if (widest > 0) setWidth(c, widest)
   }
   const multi = rangeSize(range) > 1
+  // Not while the mouse is still dragging it out: the panel still shows the last settled range then.
+  const rangePicks = !!props.rangeIsSelection && !selecting && range.r1 > range.r0
   const fillRange: CellRange | null = fillTo !== null && fillTo > range.r1 ? { r0: range.r1 + 1, r1: fillTo, c0: range.c0, c1: range.c1 } : null
   const rangeEditable = columns.slice(range.c0, range.c1 + 1).some((c) => c.kind === 'field')
   const activeId = hasRows && order[cur.row] && columns[cur.col] ? cellId(order[cur.row], columns[cur.col].id) : undefined
@@ -589,12 +706,13 @@ export function AccountGrid(props: Props) {
         density={view.density}
         draggable={draggable}
         checked={picked.has(a.id)}
+        rangePicked={rangePicks && index >= range.r0 && index <= range.r1}
         anyPicked={anyPicked}
         open={a.id === selectedId}
         range={range}
         dropLine={!!dragId && overId === a.id && sectionOf.get(dragId) !== sectionOf.get(a.id)}
         multi={multi}
-        cursor={cur}
+        cursor={engaged ? cur : NO_CURSOR}
         fill={fillRange}
         showHandle={!editing && rangeEditable && index === range.r1}
         editing={editing && editing.id === a.id ? editing : null}
@@ -602,7 +720,17 @@ export function AccountGrid(props: Props) {
         onCellEnter={onCellEnter}
         onCellDouble={onCellDouble}
         onHandleDown={onHandleDown}
-        onCheck={(e) => props.onTogglePick(a.id, e.shiftKey)}
+        onCheck={(e) => {
+          // The cursor goes with the ticks (to the row just ticked, or the last one still ticked), so it never marks a row that isn't.
+          const ticking = !picked.has(a.id) || e.shiftKey
+          const to = ticking ? a.id : cursor.id === a.id ? [...picked].filter((id) => id !== a.id && rowIndex.has(id)).pop() : undefined
+          if (to) {
+            const p = { id: to, col: cursor.col }
+            setCursor(p)
+            setAnchor(p)
+          }
+          props.onTogglePick(a.id, e.shiftKey)
+        }}
         onContextMenu={(e) => {
           e.preventDefault()
           // The right-clicked cell becomes the selection, unless it's inside the one there is.
@@ -658,8 +786,7 @@ export function AccountGrid(props: Props) {
         const label = (
           <>
             <span className="grid-head-label">{c.label}</span>
-            {c.kind !== 'field' && c.kind !== 'name' && <Lock size={10} className="grid-head-lock" aria-label="Read-only" />}
-            {sorted && <ChevronDown size={12} aria-hidden className={view.sortDir === 'desc' ? 'flip' : undefined} />}
+            {sorted && (view.sortDir === 'desc' ? <ArrowDown size={12} aria-hidden className="grid-sort-dir" /> : <ArrowUp size={12} aria-hidden className="grid-sort-dir" />)}
           </>
         )
         return (
@@ -668,7 +795,7 @@ export function AccountGrid(props: Props) {
             id={c.id}
             fixed={i === 0}
             ariaSort={sorted ? (view.sortDir === 'desc' ? 'descending' : 'ascending') : undefined}
-            className={`grid-head-cell${i === 0 ? ' first' : ''}${resizing?.id === c.id ? ' resizing' : ''}`}
+            className={`grid-head-cell${i === 0 ? ' first' : ''}${columnReadOnly(c) ? ' readonly' : ''}${resizing?.id === c.id ? ' resizing' : ''}`}
             onContextMenu={(e) => {
               e.preventDefault()
               props.onHeaderMenu(c)
@@ -754,7 +881,7 @@ export function AccountGrid(props: Props) {
   )
 
   return (
-    <div className={`grid density-${view.density}${anyPicked ? ' picking' : ''}`}>
+    <div className={`grid density-${view.density}${anyPicked ? ' picking' : ''}${scrolledX ? ' scrolled-x' : ''}`}>
       <textarea
         ref={sinkRef}
         className="grid-sink"
@@ -762,6 +889,7 @@ export function AccountGrid(props: Props) {
         aria-activedescendant={activeId}
         aria-keyshortcuts="Enter Space"
         onKeyDown={onKey}
+        onFocus={() => setEngaged(true)}
         onCopy={onCopy}
         onCut={onCut}
         onPaste={onPaste}
@@ -774,6 +902,7 @@ export function AccountGrid(props: Props) {
       <div
         ref={scrollRef}
         className="grid-scroll"
+        onScroll={(e) => setScrolledX(e.currentTarget.scrollLeft > 0)}
         // Keep keyboard moves clear of the frozen Name column, the header and a stuck section header.
         style={{ scrollPaddingLeft: columns[0] ? widthOf(columns[0]) : 0, scrollPaddingTop: groups.some((g) => g.name !== '') ? HEADER_HEIGHT * 2 : HEADER_HEIGHT }}
         // A click below the rows (or beside them) clears the selection.
@@ -833,7 +962,7 @@ export function AccountGrid(props: Props) {
               <DragOverlay dropAnimation={null}>
                 {dragId && accountsById.get(dragId) ? (
                   <div className="drag-chip">
-                    <Avatar account={accountsById.get(dragId)!} size={20} />
+                    <Avatar account={accountsById.get(dragId)!} size={22} />
                     <span>{order.includes(dragId) ? (groups.flatMap((g) => g.rows).find((rr) => rr.account.id === dragId)?.title ?? '') : ''}</span>
                   </div>
                 ) : null}
@@ -842,6 +971,11 @@ export function AccountGrid(props: Props) {
           </div>
         )}
         {!hasRows && props.empty}
+        {cursorProblem && errorAt && (
+          <div className={`cell-error${errorAt.below ? ' below' : ''}`} role="tooltip" style={{ top: errorAt.top, left: errorAt.left }}>
+            <span>{cursorProblem}</span>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -863,6 +997,8 @@ interface RowProps {
   density: Density
   draggable: boolean
   checked: boolean
+  /** In the cell range that stands in for ticks: tinted like a ticked row, its box left unticked. */
+  rangePicked: boolean
   anyPicked: boolean
   open: boolean
   range: CellRange
@@ -903,9 +1039,9 @@ const GridRow = memo(function GridRow(p: RowProps) {
     <div
       ref={setNodeRef}
       role="row"
-      aria-selected={p.checked}
+      aria-selected={p.checked || p.rangePicked}
       aria-rowindex={index + 1}
-      className={`grid-row${p.checked ? ' checked' : ''}${p.open ? ' open' : ''}${isDragging ? ' dragging' : ''}${p.dropLine ? ' drop-line' : ''}`}
+      className={`grid-row${p.checked ? ' checked' : ''}${p.rangePicked && !p.checked ? ' range-picked' : ''}${p.open ? ' open' : ''}${isDragging ? ' dragging' : ''}${p.dropLine ? ' drop-line' : ''}`}
       style={{ gridTemplateColumns: p.template, transform: CSS.Translate.toString(transform), transition }}
       onContextMenu={p.onContextMenu}
     >
@@ -914,10 +1050,14 @@ const GridRow = memo(function GridRow(p: RowProps) {
         const active = p.cursor.row === index && p.cursor.col === ci
         const key = col.field ? pendingKey(a.id, col.field.id) : ''
         const pending = !!key && p.ctx.pending.has(key)
-        const problem = pending && col.field ? checkValue(col.field, p.ctx.pending.get(key)!) : ''
+        const problem = pending ? cellProblem(a, col, p.ctx) : ''
         const why = col.kind === 'field' ? readOnlyReason(a, col) : null
+        const fixed = columnReadOnly(col)
         const inFill = p.fill !== null && inRange(p.fill, index, ci)
         const editing = p.editing?.col === col.id
+        // The editor turns red while what it holds can't be applied: the cell's own problem until it's changed, then a check of what's typed.
+        const editInvalid =
+          editing && !!col.field && (p.editing!.value === (pending ? p.ctx.pending.get(key) : fieldValue(a, col.field)) ? !!problem : !!checkValue(col.field, p.editing!.value))
         const cls = [
           'grid-cell',
           `kind-${col.kind}`,
@@ -926,6 +1066,7 @@ const GridRow = memo(function GridRow(p: RowProps) {
           pending ? 'pending' : '',
           problem ? 'invalid' : '',
           why ? 'readonly' : '',
+          fixed || why ? 'no-edit' : '',
           inFill ? 'in-fill' : ''
         ]
           .filter(Boolean)
@@ -948,16 +1089,14 @@ const GridRow = memo(function GridRow(p: RowProps) {
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={p.onCheck}
               >
-                <span className="row-avatar">
-                  <Avatar account={a} size={p.density === 'compact' ? 20 : 26} />
-                </span>
-                <span className="checkbox" aria-hidden>
-                  {p.checked && <Check size={11} strokeWidth={3} />}
-                </span>
+                <CheckBox checked={p.checked} />
               </button>
+              <span className="row-avatar">
+                <Avatar account={a} size={p.density === 'compact' ? 22 : 26} />
+              </span>
               <span className="name-stack">
                 <span className="name-line">
-                  <span className="name">{p.title}</span>
+                  <span className={`name${nameless(a) ? ' muted' : ''}`}>{p.title}</span>
                   {!p.tagsShown && <TagDots tags={p.tags.filter((t) => a.tagIds.includes(t.id))} />}
                 </span>
                 {p.density === 'comfortable' && (
@@ -965,19 +1104,17 @@ const GridRow = memo(function GridRow(p: RowProps) {
                 )}
               </span>
               {a.pinned && <Pin size={11} className="pin-mark" aria-label="Pinned" />}
+              {/* The cell cursor here rings the avatar and name, not the checkbox (its ::before and ::after are the frozen edge). */}
+              {active && <span className="name-ring" aria-hidden />}
             </>
           )
         } else if (col.kind === 'status') {
-          content = badge ? (
-            <span className={`badge tone-${badge.tone}`} title={live ? undefined : statusText(a, p.inboxOn, Date.now())}>
-              {badge.label}
-            </span>
-          ) : (
-            <span className="muted">{cellText(a, col, p.ctx)}</span>
-          )
+          // Every status is a pill; the column is wide enough for the widest, and a narrower one ellipsizes.
+          const label = badge?.label ?? cellText(a, col, p.ctx)
+          content = <StatusChip label={label} title={badge && !live ? `${label}: ${statusText(a, p.inboxOn, Date.now())}` : label} />
         } else if (col.kind === 'tags') {
           const own = p.tags.filter((t) => a.tagIds.includes(t.id))
-          content = (
+          content = own.length ? (
             <span className="cell-tags">
               {own.map((t) => (
                 <span key={t.id} className="tag-chip small">
@@ -986,13 +1123,27 @@ const GridRow = memo(function GridRow(p: RowProps) {
                 </span>
               ))}
             </span>
+          ) : (
+            <span className="muted">—</span>
           )
         } else if (col.kind === 'expires') {
           const days = daysUntil(a.expiresAt)
-          content = <span className={days !== null && days <= 7 ? 'warn-text' : 'muted'}>{cellText(a, col, p.ctx)}</span>
-        } else {
           const text = cellText(a, col, p.ctx)
-          content = <span className={col.kind === 'email' || col.kind === 'added' || why ? 'muted' : undefined}>{text || (why ? '—' : '')}</span>
+          const full = a.expiresAt ? formatDate(a.expiresAt) : undefined
+          content =
+            days !== null && days <= 0 ? (
+              <StatusChip label="Expired" title={`Expired ${full}`}>
+                {text}
+              </StatusChip>
+            ) : (
+              <span className={days !== null && days <= 7 ? 'warn-text' : 'muted'} title={full}>
+                {text || '—'}
+              </span>
+            )
+        } else {
+          // Every empty cell shows a dash (copying it still gives nothing).
+          const text = cellText(a, col, p.ctx)
+          content = <span className={col.kind === 'email' || col.kind === 'added' || why || !text ? 'muted' : undefined}>{text || '—'}</span>
         }
         return (
           <div
@@ -1014,8 +1165,9 @@ const GridRow = memo(function GridRow(p: RowProps) {
             {editing && (
               <input
                 ref={editRef}
-                className="cell-editor"
+                className={`cell-editor${editInvalid ? ' invalid' : ''}`}
                 aria-label={col.label}
+                aria-invalid={editInvalid || undefined}
                 value={p.editing!.value}
                 onChange={(e) => p.onEditChange(e.target.value)}
                 onKeyDown={p.onEditKey}

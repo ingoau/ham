@@ -114,7 +114,7 @@ export class MockBackend implements AuthBackend {
   async verifyEmailCode(code: string): Promise<VerifyOutcome> {
     await wait(500)
     if (!this.pendingEmail) return { kind: 'unexpected', message: 'This sign-in has expired. Start again.' }
-    if (normalizeCode(code) === '000000') return { kind: 'invalid', message: 'Invalid or expired code, please try again' }
+    if (normalizeCode(code) === '000000') return { kind: 'invalid', message: 'Invalid or expired code' }
     if (/passkey/.test(this.pendingEmail)) return { kind: 'passkey-only' }
     if (/^2fa/.test(this.pendingEmail)) {
       this.saveAttempt('2fa')
@@ -125,7 +125,7 @@ export class MockBackend implements AuthBackend {
 
   async verifySecondFactor(_kind: 'totp' | 'backup', code: string): Promise<VerifyOutcome> {
     await wait(500)
-    if (code.replace(/[^0-9a-z]/gi, '') === '000000') return { kind: 'invalid', message: 'Invalid code, please try again' }
+    if (code.replace(/[^0-9a-z]/gi, '') === '000000') return { kind: 'invalid', message: 'Invalid code' }
     return this.complete()
   }
 
@@ -227,7 +227,7 @@ export class MockBackend implements AuthBackend {
 
   async saveSlack(changes: SlackProfile): Promise<SlackOutcome> {
     await wait(400)
-    if (changes.status_emoji === ':nope:') return { kind: 'rejected', message: 'Slack doesn’t know that status emoji.' }
+    if (changes.status_emoji === ':nope:') return { kind: 'rejected', message: 'Slack doesn’t know that status emoji' }
     const db = loadDb()
     if (db.slack?.[this.partition] !== true) return { kind: 'signed-out' }
     db.slackProfiles ??= {}

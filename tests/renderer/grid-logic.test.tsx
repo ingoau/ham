@@ -86,6 +86,23 @@ describe('columns', () => {
     expect(cellText({ ...a, slack: { ...a.slack, profile: {} } }, name, ctx)).toBe('Ann Lee')
   })
 
+  it('names an account still being added by its email’s local part', () => {
+    const name = all.find((c) => c.id === 'name')!
+    const ctx = { groups: [], tags: [], templates: new Map(), pending: new Map() }
+    expect(cellText(acct({ status: 'sending', fresh: true, email: 'new.three@example.com', firstName: '', lastName: '' }), name, ctx)).toBe('new.three')
+  })
+
+  it('shows session expiry without this year’s year', () => {
+    const col = all.find((c) => c.id === 'expires')!
+    const ctx = { groups: [], tags: [], templates: new Map(), pending: new Map() }
+    const year = new Date().getFullYear()
+    const past = new Date(Date.now() - 86_400_000)
+    const text = cellText(acct({ expiresAt: past.toISOString() }), col, ctx)
+    expect(text.startsWith('Expired ')).toBe(true)
+    if (past.getFullYear() === year) expect(text).not.toContain(String(year))
+    expect(cellText(acct({ expiresAt: `${year - 1}-03-08T00:00:00Z` }), col, ctx)).toContain(String(year - 1))
+  })
+
   it('shows an unapplied edit in place of the saved value', () => {
     const col = all.find((c) => c.id === 'f:first')!
     const a = acct({ firstName: 'Ann' })
@@ -96,8 +113,8 @@ describe('columns', () => {
     const first = all.find((c) => c.id === 'f:first')!
     const title = all.find((c) => c.id === 'f:title')!
     expect(readOnlyReason(acct(), first)).toBeNull()
-    expect(readOnlyReason(acct({ status: 'signed-out' }), first)).toBe('Not signed in')
-    expect(readOnlyReason(acct(), title)).toBe('Open Slack first')
+    expect(readOnlyReason(acct({ status: 'signed-out' }), first)).toBe('Signed out')
+    expect(readOnlyReason(acct(), title)).toBe('Slack signed out')
     expect(readOnlyReason(acct(), all.find((c) => c.id === 'email')!)).toBe('Read-only')
   })
 
@@ -114,7 +131,7 @@ describe('saved views', () => {
     const view = { ...DEFAULT_VIEW, savedViews: [saved] }
     const attention = viewChoices(view).find((c) => c.id === 'attention')!
     const v2 = applyChoice(view, attention)
-    expect(v2.filter.status).toEqual(['signed-out', 'attention'])
+    expect(v2.filter.status).toEqual(['attention'])
     expect(v2.sortBy).toBe(DEFAULT_VIEW.sortBy)
     const v3 = applyChoice(v2, viewChoices(v2).find((c) => c.id === 'v1')!)
     expect(v3).toMatchObject({ sortBy: 'email', columns: ['name', 'email'], filter: EMPTY_FILTER, activeView: 'v1' })

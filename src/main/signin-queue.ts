@@ -252,7 +252,7 @@ export class SignInQueue {
       this.retries.delete(id)
       const now = this.store.find(id)
       if (now && (now.status === 'queued' || now.status === 'sending')) {
-        this.update(id, { status: 'failed', attemptPath: null, pending: { ...freshPending(), second, message: 'Couldn’t start the sign-in.' } })
+        this.update(id, { status: 'failed', attemptPath: null, pending: { ...freshPending(), second, message: 'Couldn’t start the sign-in' } })
       }
     } finally {
       this.busy.delete(id)
@@ -361,7 +361,7 @@ export class SignInQueue {
   async submitEmailCode(id: string, code: string, auto = false): Promise<CodeResult> {
     const a = this.store.find(id)
     if (!a || a.status !== 'waiting') return { ok: false, message: 'This sign-in has moved on. Check the account.' }
-    if (this.busy.has(id)) return { ok: false, message: 'Already checking a code.' }
+    if (this.busy.has(id)) return { ok: false, message: 'Already checking a code' }
     const slot = this.takeCheck()
     if (typeof slot === 'string') {
       if (auto) this.retryAuto(id, code)
@@ -380,7 +380,7 @@ export class SignInQueue {
   async submitSecondFactor(id: string, kind: 'totp' | 'backup', code: string): Promise<CodeResult> {
     const a = this.store.find(id)
     if (!a || a.status !== 'needs2fa') return { ok: false, message: 'This sign-in has moved on. Check the account.' }
-    if (this.busy.has(id)) return { ok: false, message: 'Already checking a code.' }
+    if (this.busy.has(id)) return { ok: false, message: 'Already checking a code' }
     const slot = this.takeCheck()
     if (typeof slot === 'string') return { ok: false, message: slot }
     this.busy.add(id)
@@ -444,7 +444,7 @@ export class SignInQueue {
       return
     }
     if (read.kind !== 'ok' || !slack) {
-      this.update(id, { status: 'failed', attemptPath: null, pending: { ...freshPending(), message: "Signed in, but HAM couldn't read the account details." } })
+      this.update(id, { status: 'failed', attemptPath: null, pending: { ...freshPending(), message: "Signed in, but HAM couldn't read the account details" } })
       return
     }
     this.inbox?.forget(id)

@@ -6,7 +6,7 @@ import { open, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, clipboard, dialog, ipcMain, Menu, shell, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
 import { IPC, type InvokeMethod } from '@shared/ipc'
-import { INBOX_PROVIDERS, type AppState, type ContextMenuItem, type ExportResult, type FindResult, type HamEvent, type ImportPreview, type ImportResult, type SlackProfile, type SlackTokensResult, type TagColor, type Theme, type UpdateInfo } from '@shared/types'
+import { INBOX_PROVIDERS, type AppState, type ContextMenuItem, type ExportResult, type FindResult, type HamEvent, type ImportPreview, type ImportResult, type LockResult, type SlackProfile, type SlackTokensResult, type TagColor, type Theme, type UpdateInfo } from '@shared/types'
 import { MAX_EXPORT_BYTES, buildExport, exportFileName, parseExport, planImport, viewFromImport, type ImportPlan } from './account-export'
 import type { AccountService } from './accounts'
 import { hcaAccountExists, mockAccountExists } from './auth/check'
@@ -16,6 +16,7 @@ import type { InboxService } from './inbox'
 import { checkAccounts } from './inbox-match'
 import { bool, handlerFor, num, str, strArr } from './ipc-input'
 import type { LockService } from './lock'
+import type { McpService } from './mcp/server'
 import type { RemoteService } from './remote/service'
 import { isSafeExternalUrl } from './lockdown'
 import { closeSlack, launchSlack } from './slack'
@@ -29,6 +30,7 @@ export interface IpcContext {
   accounts: AccountService
   inbox: InboxService
   lock: LockService
+  mcp: McpService
   remote: RemoteService
   mainWindow(): BrowserWindow | null
   dashboard(): DashboardManager | null
@@ -51,12 +53,12 @@ export const WHILE_LOCKED = new Set<InvokeMethod>(['lock.status', 'lock.unlock',
  * not by what stat said.
  */
 export async function readImportFile(path: string): Promise<{ ok: true; text: string } | { ok: false; message: string }> {
-  const tooBig = { ok: false as const, message: 'This file is too big to be a HAM accounts file.' }
+  const tooBig = { ok: false as const, message: 'This file is too big to be a HAM accounts file' }
   let fh: Awaited<ReturnType<typeof open>> | null = null
   try {
     fh = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
     const info = await fh.stat()
-    if (!info.isFile()) return { ok: false, message: 'This isn’t a file HAM can read.' }
+    if (!info.isFile()) return { ok: false, message: 'This isn’t a file HAM can read' }
     if (info.size > MAX_EXPORT_BYTES) return tooBig
     const buf = Buffer.alloc(MAX_EXPORT_BYTES + 1)
     let n = 0
@@ -81,6 +83,8 @@ function cleanSlackChanges(changes: unknown): SlackProfile {
   for (const [k, v] of Object.entries(changes).slice(0, 200)) if (typeof v === 'string' && /^[\w.]{1,64}$/.test(k)) out[k] = v
   return out
 }
+
+export type IpcActions = ReturnType<typeof registerIpc>
 
 export function registerIpc(ctx: IpcContext) {
   const { accounts, store, inbox, lock, mock } = ctx
@@ -188,7 +192,7 @@ export function registerIpc(ctx: IpcContext) {
       return { status: 'ready', token: pendingImport.token, added: plan.fresh.length, existing: plan.existing.length, hasView: plan.view !== null }
     },
     'accounts.importConfirm': (token: unknown, applyView: unknown): ImportResult => {
-      if (!pendingImport || pendingImport.token !== str(token)) return { ok: false, message: 'Open the file again to import it.' }
+      if (!pendingImport || pendingImport.token !== str(token)) return { ok: false, message: 'Open the file again to import it' }
       const { plan } = pendingImport
       pendingImport = null
       // Accounts added since the file was checked aren't added twice: the queue skips emails it has.
@@ -287,6 +291,31 @@ export function registerIpc(ctx: IpcContext) {
     'lock.disable': (current: unknown) => lock.disable(str(current)),
     'lock.setIdle': (minutes: unknown) => lock.setIdle(num(minutes)),
     'lock.setBiometrics': (on: unknown) => lock.setBiometrics(bool(on)),
+    'mcp.setEnabled': (on: unknown) => ctx.mcp.setEnabled(bool(on)),
+    'mcp.setPort': (port: unknown) => ctx.mcp.setPort(num(port) ?? -1),
+    'mcp.resetKey': () => ctx.mcp.resetKey(),
+    'mcp.setApproveTokens': (on: unknown) => ctx.mcp.setApproveTokens(bool(on)),
+    'mcp.answer': async (raw: unknown, approve: unknown, password: unknown): Promise<LockResult> => {
+      const id = str(raw)
+      const { approvals } = ctx.mcp
+      if (!approvals.has(id)) return { ok: false, message: 'This request has ended' }
+      if (!bool(approve)) {
+        approvals.settle(id, 'denied')
+        return { ok: true }
+      }
+      // With the app lock on, approving takes its password, as unlocking does.
+      const checked = await lock.confirm(str(password))
+      if (checked.ok && !approvals.settle(id, 'approved')) return { ok: false, message: 'This request has ended' }
+      return checked
+    },
+    'mcp.approveBiometric': async (raw: unknown): Promise<LockResult> => {
+      const id = str(raw)
+      const { approvals } = ctx.mcp
+      if (!approvals.has(id)) return { ok: false, message: 'This request has ended' }
+      const checked = await lock.confirmWithBiometrics()
+      if (checked.ok && !approvals.settle(id, 'approved')) return { ok: false, message: 'This request has ended' }
+      return checked
+    },
     'remote.setEnabled': (on: unknown) => ctx.remote.setEnabled(bool(on)),
     'remote.setNetworks': (networks: unknown) => ctx.remote.setNetworks(networks === 'lan' ? 'lan' : 'tailscale'),
     'remote.setPort': (port: unknown) => ctx.remote.setPort(num(port) ?? -1),
@@ -306,8 +335,8 @@ export function registerIpc(ctx: IpcContext) {
   async function slackTokens(id: string): Promise<SlackTokensResult> {
     const account = accounts.list().find((a) => a.id === id)
     const partition = accounts.partitionOf(id)
-    if (!account || !partition || account.status !== 'signed-in') return { ok: false, reason: 'signed-out', message: 'Sign in again to get Slack tokens.' }
-    if (!account.slack.linked && !account.slack.session) return { ok: false, reason: 'failed', message: 'This account isn’t on Slack yet. Launch Slack to join.' }
+    if (!account || !partition || account.status !== 'signed-in') return { ok: false, reason: 'signed-out', message: 'Sign in again to get Slack tokens' }
+    if (!account.slack.linked && !account.slack.session) return { ok: false, reason: 'failed', message: 'This account isn’t on Slack yet. Open Slack to join.' }
     if (mock) {
       await new Promise((r) => setTimeout(r, 1200))
       return { ok: true, tokens: mockSlackTokens(account.email) }
@@ -341,4 +370,18 @@ export function registerIpc(ctx: IpcContext) {
     }
     return result
   })
+
+  // The MCP server runs these as HAM's own UI does.
+  const run = handlers as unknown as Record<InvokeMethod, (...args: unknown[]) => unknown>
+  return {
+    slackTokens: (id: string) => run['accounts.slackTokens'](id) as Promise<SlackTokensResult>,
+    launchSlack: async (id: string) => void (await run['accounts.launchSlack'](id)),
+    signOutSlack: async (id: string) => void (await run['accounts.signOutSlack'](id)),
+    remove: (id: string) => run['accounts.remove'](id) as Promise<{ serverSignedOut: boolean; removed: boolean }>,
+    openDashboard: async (id: string) => {
+      if (!ctx.dashboard()) return false
+      await run['dashboard.popOut'](id)
+      return true
+    }
+  }
 }

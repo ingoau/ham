@@ -25,6 +25,8 @@ export interface PendingEdits {
   redo(): boolean
   /** Throw every edit away (one undo step). */
   discard(): number
+  /** How many edits are waiting now (up to date straight after change, before the next render). */
+  count(): number
 }
 
 export function usePendingEdits(): PendingEdits {
@@ -101,8 +103,10 @@ export function usePendingEdits(): PendingEdits {
     return n
   }, [commit])
 
+  const count = useCallback(() => ref.current.now.size, [])
+
   return useMemo(
-    () => ({ pending: state.now, canUndo: state.past.length > 0, canRedo: state.future.length > 0, change, forget, undo, redo, discard }),
-    [state, change, forget, undo, redo, discard]
+    () => ({ pending: state.now, canUndo: state.past.length > 0, canRedo: state.future.length > 0, change, forget, undo, redo, discard, count }),
+    [state, change, forget, undo, redo, discard, count]
   )
 }

@@ -1,12 +1,12 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { Command } from 'cmdk'
-import { Check, ChevronDown, Folder, LogIn, LogOut, Pin, PinOff, Tag, X } from 'lucide-react'
-import { FIELD_GROUPS, HCA_FIELDS, fieldEditable, type FieldDef } from '@shared/fields'
+import { Check, ChevronDown, Folder, MoreHorizontal, Search, Tag, Trash2, X } from 'lucide-react'
+import { FIELD_GROUPS, HCA_FIELDS, fieldEditable, fieldLabel, type FieldDef } from '@shared/fields'
 import type { Account, AccountTag } from '@shared/types'
-import { bulkJobs, planBulk, type BulkPlan } from '../bulk'
+import { bulkJobs, planBulk, type BulkPlan, type Staged } from '../bulk'
 import { useTemplates } from '../templates'
-import { displayName } from '../util'
+import { gridName, nameless } from '../util'
 import { Avatar } from './Avatar'
 import { TemplateInput } from './TemplateInput'
 
@@ -23,10 +23,15 @@ interface Props {
   onSignInAgain(): void
   /** Asks to sign out of and remove every selected account. */
   onSignOut(): void
-  onApply(field: FieldDef, plan: BulkPlan): void
+  /** Stages the plan's changes as unapplied edits (applied with the toolbar's Apply). */
+  onStage(field: FieldDef, plan: BulkPlan): void
+  /** The grid's unapplied edits: bulk edit starts from them. */
+  staged: Staged
   /** Every field (allFields), and the workspace's own Slack ones among them. */
   fields: FieldDef[]
   customFields: FieldDef[]
+  /** The field of the one column a cell range spans: the field to start on. */
+  rangeField?: FieldDef
 }
 
 function FieldPicker({ field, fields, onPick }: { field: FieldDef; fields: FieldDef[]; onPick(f: FieldDef): void }) {
@@ -36,7 +41,7 @@ function FieldPicker({ field, fields, onPick }: { field: FieldDef; fields: Field
       <Popover.Trigger asChild>
         <button id="bulk-field" className="select field-trigger" aria-haspopup="listbox">
           <span className="field-trigger-text">
-            <span>{field.name}</span>
+            <span>{fieldLabel(field)}</span>
             <span className="muted small">{field.group}</span>
           </span>
           <ChevronDown size={15} aria-hidden />
@@ -45,9 +50,12 @@ function FieldPicker({ field, fields, onPick }: { field: FieldDef; fields: Field
       <Popover.Portal>
         <Popover.Content className="popover field-menu" align="start" sideOffset={4} collisionPadding={12}>
           <Command label="Fields" loop>
-            <Command.Input className="cmdk-input small" placeholder="Search fields" autoFocus />
+            <label className="menu-search">
+              <Search size={12} aria-hidden />
+              <Command.Input placeholder="Find a field" aria-label="Find a field" autoFocus />
+            </label>
             <Command.List className="cmdk-list">
-              <Command.Empty className="cmdk-empty">No fields match</Command.Empty>
+              <Command.Empty className="cmdk-empty">No matching fields</Command.Empty>
               {FIELD_GROUPS.filter((g) => fields.some((f) => f.group === g)).map((g) => (
                 <Command.Group key={g} heading={g} className="cmdk-group">
                   {fields.filter((f) => f.group === g).map((f) => {
@@ -63,9 +71,9 @@ function FieldPicker({ field, fields, onPick }: { field: FieldDef; fields: Field
                           setOpen(false)
                         }}
                       >
-                        <span className="cmdk-label">{f.name}</span>
+                        <span className="menu-check">{f.id === field.id && <Check size={13} strokeWidth={2.6} aria-hidden />}</span>
+                        <span className="cmdk-label">{fieldLabel(f)}</span>
                         {!editable && <span className="muted small">Admin only</span>}
-                        {f.id === field.id && <Check size={14} aria-hidden />}
                       </Command.Item>
                     )
                   })}
@@ -80,29 +88,51 @@ function FieldPicker({ field, fields, onPick }: { field: FieldDef; fields: Field
 }
 
 /** The right pane while accounts are selected: who's selected, quick actions, and bulk edit. */
-export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSignInAgain, onSignOut, onApply, fields, customFields }: Props) {
-  const [pickedField, setField] = useState<FieldDef>(HCA_FIELDS[0])
+export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSignInAgain, onSignOut, onStage, staged, fields, customFields, rangeField }: Props) {
+  const startField = rangeField && fieldEditable(rangeField) ? rangeField : undefined
+  const [pickedField, setField] = useState<FieldDef>(startField ?? HCA_FIELDS[0])
+  // A range moved to another column's cells: follow it.
+  const startId = startField?.id
+  useEffect(() => {
+    if (startField) setField(startField)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startId])
   // Slack's field list can change under the picker: keep the newest copy of the chosen field.
   const field = fields.find((f) => f.id === pickedField.id) ?? pickedField
   const [tpl, setTpl] = useState('{{ current }}')
-  const { targets, jobs } = useMemo(() => bulkJobs(picked, field, tpl, customFields), [picked, field, tpl, customFields])
+  const { targets, jobs } = useMemo(() => bulkJobs(picked, field, tpl, customFields, staged), [picked, field, tpl, customFields, staged])
   const results = useTemplates(jobs)
   const fresh = results && results.length === jobs.length ? results : null
-  const plan = planBulk(picked, field, targets, fresh)
+  const plan = planBulk(picked, field, targets, fresh, staged)
   const count = plan.changes.length
+  const nextValue = new Map(plan.changes.map((c) => [c.account.id, c.next]))
   // The field can leave Slack's list, or turn admin-only, while it's picked.
   const gone = !fieldEditable(field) || (!!field.slack && !fields.some((f) => f.id === field.id))
-  const disabled = busy || gone || !fresh || !!plan.templateError || plan.invalid > 0 || count === 0
-  const label = busy ? 'Another update is running' : gone ? 'Can’t change this field' : count ? `Apply to ${count} ${count === 1 ? 'account' : 'accounts'}` : 'No changes'
+  const disabled = gone || !fresh || !!plan.templateError || plan.invalid > 0 || count === 0
+  // It stages the values as the grid's own edits, for the toolbar's Apply. Counts only the cells it would change (as the toolbar and review do). While templates render, the targets stand in.
+  const n = fresh ? count : targets.length
+  const label = gone ? 'Can’t change this field' : n === 0 ? 'Add changes' : `Add ${n} ${n === 1 ? 'change' : 'changes'}`
   const allPinned = picked.every((a) => a.pinned)
   const signedOut = picked.filter((a) => a.status === 'signed-out').length
+  // Less-used actions, so the rest fit on one row.
+  const more = async () => {
+    const choice = await window.ham.ui.contextMenu([
+      { id: 'pin', label: allPinned ? 'Unpin' : 'Pin' },
+      ...(signedOut > 0 ? [{ id: 'sign-in', label: 'Sign In Again' }] : [])
+    ])
+    if (choice === 'pin') onPin(!allPinned)
+    else if (choice === 'sign-in') onSignInAgain()
+  }
 
   return (
     <div className="bulk-panel">
       <header className="detail-header">
         <div className="avatar-stack" aria-hidden>
-          {picked.slice(0, 4).map((a) => (
-            <Avatar key={a.id} account={a} size={26} />
+          {picked.slice(0, 4).map((a, i) => (
+            // The first sits on top, so every avatar's initials stay readable.
+            <span key={a.id} className="avatar-stack-item" style={{ zIndex: 4 - i }}>
+              <Avatar account={a} size={26} />
+            </span>
           ))}
         </div>
         <div className="who">
@@ -110,14 +140,13 @@ export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSig
             {picked.length} {picked.length === 1 ? 'account' : 'accounts'} selected
           </h1>
         </div>
-        <button className="icon-btn" aria-label="Deselect all" title="Deselect all" onClick={onClear}>
+        <button className="icon-btn" aria-label="More actions" title="More actions" aria-haspopup="menu" onClick={() => void more()}>
+          <MoreHorizontal size={15} aria-hidden />
+        </button>
+        <button className="icon-btn" aria-label="Clear selection" title="Clear selection" onClick={onClear}>
           <X size={15} aria-hidden />
         </button>
         <div className="header-actions">
-          <button className="btn" onClick={() => onPin(!allPinned)}>
-            {allPinned ? <PinOff size={15} aria-hidden /> : <Pin size={15} aria-hidden />}
-            {allPinned ? 'Unpin' : 'Pin'}
-          </button>
           <button className="btn" onClick={onGroup} aria-haspopup="menu">
             <Folder size={15} aria-hidden />
             Group
@@ -126,15 +155,9 @@ export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSig
             <Tag size={15} aria-hidden />
             Tags
           </button>
-          {signedOut > 0 && (
-            <button className="btn" onClick={onSignInAgain}>
-              <LogIn size={15} aria-hidden />
-              Sign in again
-            </button>
-          )}
-          <button className="btn" onClick={onSignOut} disabled={busy} title={busy ? 'Another update is running' : undefined}>
-            <LogOut size={15} aria-hidden />
-            {picked.some((a) => a.status === 'signed-in') ? 'Sign out…' : 'Remove…'}
+          <button className="btn btn-danger" onClick={onSignOut} disabled={busy} title={busy ? 'Another update is running' : undefined}>
+            <Trash2 size={14} aria-hidden />
+            Remove…
           </button>
         </div>
       </header>
@@ -149,7 +172,7 @@ export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSig
         <div className="field">
           <div className="label-row">
             <label htmlFor="bulk-tpl">Template</label>
-            <button className="btn-link strong inline" onClick={() => void window.ham.openExternal('https://jinja.palletsprojects.com/en/stable/templates/')}>
+            <button className="text-action" onClick={() => void window.ham.openExternal('https://jinja.palletsprojects.com/en/stable/templates/')}>
               Jinja syntax
             </button>
           </div>
@@ -158,9 +181,7 @@ export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSig
             <p className="error-text small" role="alert">
               {plan.templateError}
             </p>
-          ) : (
-            <span className="hint mono">index · total · current · account.*</span>
-          )}
+          ) : null}
         </div>
 
         <div className="preview" role="region" aria-label="Preview">
@@ -173,13 +194,34 @@ export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSig
               </tr>
             </thead>
             <tbody>
-              {plan.rows.map((r) => (
-                <tr key={r.account.id}>
-                  <td title={r.account.email}>{r.account.fresh ? r.account.email : displayName(r.account)}</td>
-                  <td className="muted">{r.now || '—'}</td>
-                  <td className={`after after-${r.kind}`}>{r.after}</td>
-                </tr>
-              ))}
+              {plan.rows.map((r) => {
+                const empty = <span aria-label="Empty">—</span>
+                // The After column holds only values: the same value muted, an empty one as a muted dash.
+                const after =
+                  r.kind === 'same' ? r.now || empty : r.kind === 'change' ? nextValue.get(r.account.id) || empty : r.after
+                return (
+                  <tr key={r.account.id} className={r.kind === 'skip' ? 'row-skip' : undefined}>
+                    <td title={r.account.email} className={nameless(r.account) ? 'muted' : undefined}>
+                      {gridName(r.account)}
+                    </td>
+                    {r.kind === 'skip' ? (
+                      // A row it won't change: no Now value, just the reason, muted, across both value columns.
+                      <td className="after after-skip" colSpan={2}>
+                        {r.after}
+                      </td>
+                    ) : (
+                      <>
+                        <td className={r.now ? 'muted now' : 'muted'}>{r.now || empty}</td>
+                        <td
+                          className={`after after-${r.kind}${r.kind === 'change' && !nextValue.get(r.account.id) ? ' after-empty' : ''}`}
+                        >
+                          {after}
+                        </td>
+                      </>
+                    )}
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -188,7 +230,7 @@ export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSig
           {plan.invalid > 0 && (
             <span className="error-text small">{plan.invalid === 1 ? '1 value isn’t valid' : `${plan.invalid} values aren’t valid`}</span>
           )}
-          <button className="btn btn-primary" disabled={disabled} onClick={() => onApply(field, plan)}>
+          <button className="btn btn-primary" disabled={disabled} onClick={() => onStage(field, plan)}>
             {label}
           </button>
         </div>

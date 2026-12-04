@@ -76,6 +76,10 @@ export interface SlackInfo {
   keepSignedOut?: boolean
 }
 
+/** The account's trusted Slack user ID, or undefined when Hack Club Auth says it isn't on Slack. */
+export const slackIdOf = (account: Pick<Account, 'slack'>): string | undefined =>
+  account.slack.linked === false && !account.slack.session ? undefined : account.slack.id || undefined
+
 /** A fresh Slack sign-in's web client credentials, for use outside HAM. HAM doesn't keep them. */
 export interface SlackTokens {
   userId: string
@@ -131,12 +135,13 @@ export type Theme = 'system' | 'light' | 'dark'
 export type LineKind = 'best' | 'local' | 'hca' | 'sfull' | 'sdisplay' | 'email' | 'tpl' | 'none'
 /** A fixed sort, or `col:<column id>`: by what a grid column shows. */
 export type SortBy = 'manual' | 'line1' | 'hca' | 'sdisplay' | 'email' | 'added' | 'status' | `col:${string}`
-export type GroupBy = 'none' | 'status' | 'domain' | 'slack' | 'tpl'
+/** `flat`: no grouping (None). `none`: the user's own groups (My groups); the name is from before None, kept for stored views. */
+export type GroupBy = 'flat' | 'none' | 'status' | 'domain' | 'slack' | 'tpl'
 export const LINE_KINDS: readonly LineKind[] = ['best', 'local', 'hca', 'sfull', 'sdisplay', 'email', 'tpl', 'none']
 export const SORT_BYS: readonly SortBy[] = ['manual', 'line1', 'hca', 'sdisplay', 'email', 'added', 'status']
 export const isSortBy = (v: unknown): v is SortBy =>
   typeof v === 'string' && ((SORT_BYS as readonly string[]).includes(v) || (v.startsWith('col:') && v.length > 4 && v.length <= 200))
-export const GROUP_BYS: readonly GroupBy[] = ['none', 'status', 'domain', 'slack', 'tpl']
+export const GROUP_BYS: readonly GroupBy[] = ['flat', 'none', 'status', 'domain', 'slack', 'tpl']
 
 export interface ViewSettings {
   sortBy: SortBy
@@ -199,14 +204,19 @@ export const BUILTIN_VIEWS = ['all', 'attention'] as const
 /** Column and panel sizes are kept within these. */
 export const COLUMN_WIDTH = { min: 60, max: 800 } as const
 export const PANEL_WIDTH = 360
-export const PANEL_HEIGHT = 320
+/** 0: the bottom panel was never resized, so it takes PANEL_HEIGHT_SHARE of the window. */
+export const PANEL_HEIGHT = 0
+export const PANEL_HEIGHT_SHARE = 0.45
 export const PANEL_SIZE = { min: 240, max: 1400 } as const
 
-export const DEFAULT_COLUMNS = ['name', 'email', 'f:display_name', 'f:title', 'f:pronouns', 'status', 'expires']
+export const DEFAULT_COLUMNS = ['name', 'email', 'status', 'f:display_name', 'f:title', 'f:pronouns', 'expires']
 
-/** Status buckets for the sidebar filter. */
-export type StatusFilter = 'signed-in' | 'signed-out' | 'attention' | 'adding'
-export const STATUS_FILTERS: readonly StatusFilter[] = ['signed-in', 'signed-out', 'attention', 'adding']
+/** The sign-in problems that make up 'attention' (Needs attention). */
+export const ATTENTION_PARTS = ['needs2fa', 'passkey', 'no-account', 'failed'] as const
+export type AttentionPart = (typeof ATTENTION_PARTS)[number]
+/** Status buckets for the sidebar filter. 'attention' stands for all of ATTENTION_PARTS; a part on its own narrows it. */
+export type StatusFilter = 'signed-in' | 'signed-out' | 'attention' | 'adding' | AttentionPart
+export const STATUS_FILTERS: readonly StatusFilter[] = ['signed-in', 'signed-out', 'attention', 'adding', ...ATTENTION_PARTS]
 
 /** Stands in for "accounts without tags" in AccountFilter.tags. */
 export const NO_TAGS = 'none'
@@ -225,7 +235,7 @@ export const EMPTY_FILTER: AccountFilter = { tags: [], tagMode: 'any', status: [
 export const DEFAULT_VIEW: ViewSettings = {
   sortBy: 'line1',
   sortDir: 'asc',
-  groupBy: 'none',
+  groupBy: 'flat',
   groupTpl: '{{ account.slack.title | default("No title") }}',
   line1: 'best',
   line1Tpl: '{{ account.hca.first }} {{ account.hca.last }}',
@@ -296,9 +306,56 @@ export interface AppState {
   /** Sign accounts that are on Slack in to Slack automatically, in the background. */
   autoSlack: boolean
   lock: LockStatus
+  mcp: McpStatus
   /** HAM for Android: pairing and sync (Settings › Phone). */
   remote: RemoteState
 }
+
+/** The port the MCP server listens on until it's changed. */
+export const MCP_DEFAULT_PORT = 47821
+/** How long a Slack tokens file from the MCP server stays before HAM deletes it. */
+export const MCP_TOKEN_FILE_MINUTES = 10
+/** How long a request for Slack tokens waits for an answer in HAM. */
+export const MCP_APPROVAL_SECONDS = 120
+
+/** A request from an agent for an account's Slack tokens, waiting for an answer. */
+export interface McpApproval {
+  id: string
+  /** The name the agent's MCP client gave (it can say anything). */
+  client: string
+  accountId: string
+  email: string
+  /** When it's refused if nobody answers (ms since the epoch). */
+  expiresAt: number
+}
+
+/** One tool call, for Settings. */
+export interface McpLogEntry {
+  at: number
+  client: string
+  tool: string
+  /** The accounts or thing it was about. */
+  detail: string
+  ok: boolean
+}
+
+export interface McpStatus {
+  enabled: boolean
+  port: number
+  /** The bearer key agents send. Empty until the server is first turned on. */
+  key: string
+  /** Ask in HAM before handing over Slack tokens. */
+  approveTokens: boolean
+  /** `running`: listening at `url`. `error`: turned on but not listening (see `error`). */
+  state: 'off' | 'running' | 'error'
+  error: string | null
+  url: string
+  /** Requests for Slack tokens waiting for an answer, oldest first. */
+  pending: McpApproval[]
+  /** The latest tool calls, newest first. */
+  recent: McpLogEntry[]
+}
+
 
 /** Which networks paired phones may connect on. */
 export type RemoteNetworks = 'tailscale' | 'lan'
@@ -473,6 +530,7 @@ export type MenuCommand =
   | { type: 'show-shortcuts' }
   | { type: 'select-index'; index: number }
   | { type: 'sign-out' }
+  | { type: 'slack-sign-out-all' }
   | { type: 'select-all' }
   | { type: 'deselect-all' }
   | { type: 'toggle-pin' }
@@ -482,6 +540,8 @@ export type MenuCommand =
   | { type: 'filter' }
   | { type: 'export-accounts' }
   | { type: 'import-accounts' }
+  /** Open an account in the panel (an agent asked, through the MCP server). */
+  | { type: 'show-account'; id: string }
 
 export type HamEvent =
   | { type: 'state'; state: AppState }

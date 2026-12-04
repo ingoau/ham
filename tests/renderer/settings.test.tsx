@@ -22,13 +22,14 @@ function state(patch: Partial<AppState> = {}, platform = 'linux'): AppState {
     inboxes: [],
     autoSlack: false,
     lock: lockOff,
+    mcp: { enabled: false, port: 47821, key: '', approveTokens: true, state: 'off', error: null, url: 'http://127.0.0.1:47821/mcp', pending: [], recent: [] },
     remote: REMOTE_OFF,
     ...patch
   }
 }
 
 const gmail: LinkedInbox = { id: 'g', provider: 'gmail', state: 'connected', email: 'me@example.com', host: 'imap.gmail.com:993', error: null }
-const fastmail: LinkedInbox = { id: 'f', provider: 'fastmail', state: 'error', email: 'two@fastmail.com', host: 'imap.fastmail.com:993', error: 'The email address or app password was rejected.' }
+const fastmail: LinkedInbox = { id: 'f', provider: 'fastmail', state: 'error', email: 'two@fastmail.com', host: 'imap.fastmail.com:993', error: 'The email address or app password was rejected' }
 
 function mockHam() {
   const ham = {
@@ -69,7 +70,7 @@ describe('Settings sheet', () => {
   it('opens on Appearance by default, with every section in the nav', () => {
     settings()
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
-    expect(nav().getAllByRole('button').map((b) => b.textContent)).toEqual(['Appearance', 'Linked inbox', 'App lock', 'Phone', 'Slack', 'Keyboard shortcuts', 'Advanced', 'About'])
+    expect(nav().getAllByRole('button').map((b) => b.textContent)).toEqual(['Appearance', 'General', 'Linked inboxes', 'App lock', 'Phone', 'MCP server', 'Keyboard shortcuts', 'About'])
     expect(current()?.textContent).toBe('Appearance')
     expect(screen.getByRole('heading', { level: 2, name: 'Appearance' })).toBeTruthy()
     expect(document.activeElement).toBe(current())
@@ -78,7 +79,7 @@ describe('Settings sheet', () => {
   it('opens on the section it is given', () => {
     settings(state(), 'lock')
     expect(current()?.textContent).toBe('App lock')
-    expect(screen.getByRole('button', { name: 'Set a password' })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Require password' }).getAttribute('aria-checked')).toBe('false')
   })
 
   it('goes to the section of a new request while it is open (⌘/ with Settings open)', () => {
@@ -88,17 +89,17 @@ describe('Settings sheet', () => {
     const { rerender } = render(<SettingsDialog app={app} request={first} onView={vi.fn()} onClose={vi.fn()} />)
     expect(current()?.textContent).toBe('Appearance')
     // The same request re-rendering leaves the chosen section alone.
-    fireEvent.click(nav().getByRole('button', { name: 'Slack' }))
+    fireEvent.click(nav().getByRole('button', { name: 'General' }))
     rerender(<SettingsDialog app={app} request={first} onView={vi.fn()} onClose={vi.fn()} />)
-    expect(current()?.textContent).toBe('Slack')
+    expect(current()?.textContent).toBe('General')
     rerender(<SettingsDialog app={app} section="shortcuts" request={{ kind: 'settings', section: 'shortcuts' }} onView={vi.fn()} onClose={vi.fn()} />)
     expect(current()?.textContent).toBe('Keyboard shortcuts')
   })
 
   it('switches sections from the nav, by click and by arrow keys', () => {
     settings()
-    fireEvent.click(nav().getByRole('button', { name: 'Linked inbox' }))
-    expect(screen.getByRole('heading', { level: 2, name: 'Linked inbox' })).toBeTruthy()
+    fireEvent.click(nav().getByRole('button', { name: 'Linked inboxes' }))
+    expect(screen.getByRole('heading', { level: 2, name: 'Linked inboxes' })).toBeTruthy()
     expect(document.getElementById('imap-email')).toBeTruthy()
     fireEvent.keyDown(current()!, { key: 'ArrowDown' })
     expect(current()?.textContent).toBe('App lock')
@@ -116,7 +117,7 @@ describe('Settings sheet', () => {
 
     fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Density' })).getByRole('radio', { name: 'Comfortable' }))
     expect(onView).toHaveBeenLastCalledWith({ ...DEFAULT_VIEW, density: 'comfortable' })
-    const panel = within(screen.getByRole('radiogroup', { name: 'Detail panel' }))
+    const panel = within(screen.getByRole('radiogroup', { name: 'Panel' }))
     // One tab stop: the checked radio; arrow keys choose the next one.
     expect(panel.getByRole('radio', { name: 'Right' }).tabIndex).toBe(0)
     expect(panel.getByRole('radio', { name: 'Bottom' }).tabIndex).toBe(-1)
@@ -130,7 +131,7 @@ describe('Settings sheet', () => {
     expect(link.disabled).toBe(true)
     fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'me@example.com' } })
     fireEvent.click(nav().getByRole('button', { name: 'About' }))
-    fireEvent.click(nav().getByRole('button', { name: 'Linked inbox' }))
+    fireEvent.click(nav().getByRole('button', { name: 'Linked inboxes' }))
     expect((screen.getByLabelText('Email address') as HTMLInputElement).value).toBe('me@example.com')
     fireEvent.change(screen.getByLabelText('App password'), { target: { value: 'secret' } })
     fireEvent.click(screen.getByRole('radio', { name: 'Fastmail' }))
@@ -156,7 +157,7 @@ describe('Settings sheet', () => {
     const { ham } = settings(state({ inboxes: [gmail, fastmail] }), 'inbox')
     const list = within(screen.getByRole('list', { name: 'Linked inboxes' }))
     expect(list.getAllByRole('listitem').map((li) => li.querySelector('strong')?.textContent)).toEqual(['me@example.com', 'two@fastmail.com'])
-    expect(list.getByText('The email address or app password was rejected.')).toBeTruthy()
+    expect(list.getByText('The email address or app password was rejected')).toBeTruthy()
     // Named for the address, so each one is told apart.
     expect(screen.queryByRole('button', { name: 'Unlink' })).toBeNull()
     await act(async () => {
@@ -198,16 +199,16 @@ describe('Settings sheet', () => {
   })
 
   it('turns Slack auto sign-in on, as a checkbox', () => {
-    const { ham } = settings(state(), 'slack')
+    const { ham } = settings(state(), 'general')
     const box = screen.getByRole('checkbox', { name: 'Sign in to Slack automatically' })
     expect(box.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(box)
     expect(ham.settings.setAutoSlack).toHaveBeenCalledWith(true)
   })
 
-  it('switches template columns in Advanced', () => {
-    const { onView } = settings(state({ view: { ...DEFAULT_VIEW, templateColumns: true } }), 'advanced')
-    const sw = screen.getByRole('switch', { name: 'Template columns' })
+  it('switches template columns in General', () => {
+    const { onView } = settings(state({ view: { ...DEFAULT_VIEW, templateColumns: true } }), 'general')
+    const sw = screen.getByRole('switch', { name: 'Show template columns' })
     expect(sw.getAttribute('aria-checked')).toBe('true')
     fireEvent.click(sw)
     expect(onView).toHaveBeenCalledWith({ ...DEFAULT_VIEW, templateColumns: false })
@@ -218,13 +219,18 @@ describe('Settings sheet', () => {
     expect(screen.getByRole('heading', { name: 'General' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Grid' })).toBeTruthy()
     const row = screen.getByText('Search accounts and actions').closest('li')!
-    expect([...row.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['⌘', 'K', '⌘', 'F'])
+    expect([...row.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['⌘K', '⌘F'])
     cleanup()
     settings(state(), 'shortcuts')
     const linux = screen.getByText('Search accounts and actions').closest('li')!
-    expect([...linux.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['Ctrl', 'K', 'Ctrl', 'F'])
+    expect([...linux.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['Ctrl+K', 'Ctrl+F'])
     // Alternatives read as "or".
     expect(screen.getByText('Edit a cell').closest('li')!.textContent).toContain('or')
+    // All four arrow keys draw as icons, named for screen readers.
+    const arrows = [...screen.getByText('Move between cells').closest('li')!.querySelectorAll('kbd')].slice(0, 4)
+    expect(arrows.map((k) => k.querySelectorAll('svg').length)).toEqual([1, 1, 1, 1])
+    expect(arrows.map((k) => k.textContent)).toEqual(['Left Arrow', 'Up Arrow', 'Right Arrow', 'Down Arrow'])
+    expect(screen.getByText('Extend the selection').closest('li')!.querySelector('kbd')!.textContent).toBe('Shift+Left Arrow')
   })
 
   it('shows the version and checks for updates', async () => {
@@ -238,11 +244,54 @@ describe('Settings sheet', () => {
 
   it('shows lock controls when the app lock is on', () => {
     settings(state({ lock: { ...lockOff, enabled: true, biometry: 'touch-id' } }, 'darwin'), 'lock')
-    expect(screen.getByRole('button', { name: 'Lock now' }).getAttribute('aria-keyshortcuts')).toBe('Meta+L')
-    expect(screen.getByRole('button', { name: 'Change password' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Turn off' })).toBeTruthy()
+    // Locking lives in Quick settings, the app menu and the shortcut, not here.
+    expect(screen.queryByRole('button', { name: 'Lock now' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Change…' })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Require password' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.getByLabelText('Lock when idle')).toBeTruthy()
     expect(screen.getByRole('switch', { name: 'Unlock with Touch ID' })).toBeTruthy()
+  })
+
+  it('turns the app lock on from its switch, with a password', () => {
+    settings(state(), 'lock')
+    fireEvent.click(screen.getByRole('switch', { name: 'Require password' }))
+    // The form stands in for the switch (still off until the password is saved).
+    expect(screen.queryByRole('switch', { name: 'Require password' })).toBeNull()
+    expect(screen.getByRole('form', { name: 'Set a password' })).toBeTruthy()
+    expect(screen.getByLabelText('Password')).toBeTruthy()
+    expect(screen.getByLabelText('Confirm password')).toBeTruthy()
+    // Cancel brings the switch back, still off, with focus on it.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    const sw = screen.getByRole('switch', { name: 'Require password' })
+    expect(sw.getAttribute('aria-checked')).toBe('false')
+    expect(document.activeElement).toBe(sw)
+    expect(screen.queryByLabelText('Password')).toBeNull()
+  })
+
+  it('marks Confirm password invalid, with the mismatch under it', () => {
+    settings(state(), 'lock')
+    fireEvent.click(screen.getByRole('switch', { name: 'Require password' }))
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'first' } })
+    const confirm = screen.getByLabelText('Confirm password')
+    fireEvent.change(confirm, { target: { value: 'other' } })
+    expect(confirm.getAttribute('aria-invalid')).toBeNull()
+    fireEvent.blur(confirm)
+    expect(confirm.getAttribute('aria-invalid')).toBe('true')
+    expect(document.getElementById(confirm.getAttribute('aria-describedby')!)!.textContent).toBe('The passwords don’t match')
+    expect(screen.getByLabelText('Password').getAttribute('aria-invalid')).toBeNull()
+  })
+
+  it('turns the app lock off from its switch, with the current password', () => {
+    settings(state({ lock: { ...lockOff, enabled: true } }), 'lock')
+    fireEvent.click(screen.getByRole('switch', { name: 'Require password' }))
+    expect(screen.queryByRole('switch', { name: 'Require password' })).toBeNull()
+    expect(screen.getByRole('form', { name: 'Turn off app lock' })).toBeTruthy()
+    expect(screen.getByLabelText('Current password')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Turn off' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    // Still on: the password wasn't removed.
+    expect(screen.getByRole('switch', { name: 'Require password' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByLabelText('Current password')).toBeNull()
   })
 
   it('closes from the close button', () => {
@@ -322,7 +371,8 @@ describe('Quick settings', () => {
     quick()
     expect(screen.queryByRole('button', { name: 'Lock now' })).toBeNull()
     cleanup()
-    const { ham } = quick(state({ lock: { ...lockOff, enabled: true } }))
+    const { ham } = quick(state({ lock: { ...lockOff, enabled: true } }, 'darwin'))
+    expect(screen.getByRole('button', { name: 'Lock now' }).getAttribute('aria-keyshortcuts')).toBe('Meta+L')
     fireEvent.click(screen.getByRole('button', { name: 'Lock now' }))
     expect(ham.lock.lock).toHaveBeenCalled()
     expect(popover()).toBeNull()
@@ -335,7 +385,7 @@ describe('Quick settings', () => {
     expect(popover()).toBeNull()
     cleanup()
     const b = quick(state({}, 'darwin'))
-    const all = screen.getByRole('button', { name: 'All settings…' })
+    const all = screen.getByRole('button', { name: 'All settings' })
     expect(all.getAttribute('aria-keyshortcuts')).toBe('Meta+,')
     expect(all.querySelector('kbd')?.textContent).toBe('⌘,')
     fireEvent.click(all)

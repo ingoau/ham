@@ -102,7 +102,7 @@ export interface HamApi {
 
   inbox: {
     /** Link another inbox, or relink one with the same address (a new password, say). */
-    link(input: ImapLinkInput): Promise<{ ok: true; id: string } | { ok: false; message: string }>
+    link(input: ImapLinkInput): Promise<{ ok: true; id: string } | { ok: false; message: string; field?: 'password' | 'host' }>
     unlink(id: string): Promise<void>
     /** Search the given linked inboxes (every connected one when left out) and merge what they find. */
     findAddresses(ids?: string[]): Promise<FindResult>
@@ -129,6 +129,18 @@ export interface HamApi {
     setBiometrics(on: boolean): Promise<LockResult>
   }
 
+  /** The MCP server for agents. */
+  mcp: {
+    setEnabled(on: boolean): Promise<void>
+    setPort(port: number): Promise<{ ok: true } | { ok: false; message: string }>
+    /** A new key: agents set up with the old one stop working. */
+    resetKey(): Promise<void>
+    setApproveTokens(on: boolean): Promise<void>
+    /** Answer a request for Slack tokens. With the app lock on, approving needs its password. */
+    answer(id: string, approve: boolean, password?: string): Promise<LockResult>
+    /** Approve with Touch ID or Windows Hello. A cancel comes back with an empty message. */
+    approveBiometric(id: string): Promise<LockResult>
+  }
   /** HAM for Android (Settings › Phone). */
   remote: {
     setEnabled(on: boolean): Promise<void>
@@ -208,6 +220,12 @@ export type InvokeMethod =
   | 'lock.disable'
   | 'lock.setIdle'
   | 'lock.setBiometrics'
+  | 'mcp.setEnabled'
+  | 'mcp.setPort'
+  | 'mcp.resetKey'
+  | 'mcp.setApproveTokens'
+  | 'mcp.answer'
+  | 'mcp.approveBiometric'
   | 'remote.setEnabled'
   | 'remote.setNetworks'
   | 'remote.setPort'

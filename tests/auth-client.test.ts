@@ -94,7 +94,7 @@ describe('startLogin', () => {
 
     on('GET /login', form())
     on('POST /login', page('', 500))
-    expect(await new AuthClient('p').startLogin('a@example.com')).toEqual({ kind: 'unexpected', message: 'Unexpected response (500).' })
+    expect(await new AuthClient('p').startLogin('a@example.com')).toEqual({ kind: 'unexpected', message: 'Unexpected response (500)' })
 
     on('GET /login', page('no token here'))
     expect(await new AuthClient('p').startLogin('a@example.com')).toMatchObject({ kind: 'unexpected' })
@@ -150,6 +150,12 @@ describe('verifying codes', () => {
     const c = await started()
     on('POST /login/AbC1/verify', page('<div class="banner error">Invalid code</div>', 422))
     expect(await c.verifyEmailCode('000000')).toEqual({ kind: 'invalid', message: 'Invalid code' })
+  })
+
+  it('drops the server’s “please try again” from a wrong code’s message', async () => {
+    const c = await started()
+    on('POST /login/AbC1/verify', page('<div class="banner error">Invalid or expired code, please try again</div>', 422))
+    expect(await c.verifyEmailCode('000000')).toEqual({ kind: 'invalid', message: 'Invalid or expired code' })
   })
 
   it('reports network errors, and whether the code went out', async () => {

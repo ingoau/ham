@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The account grid inside the whole window: editing cells, copy and paste, fill, undo, and Apply.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_VIEW, REMOTE_OFF, type Account, type AppState, type HamEvent, type MenuCommand, type ViewSettings } from '../../src/shared/types'
 import { App } from '../../src/renderer/src/App'
@@ -43,6 +43,7 @@ function state(accounts: Account[], view: Partial<ViewSettings> = {}): AppState 
     inboxes: [],
     autoSlack: false,
     lock: { enabled: false, locked: false, biometry: null, biometrics: false, idleMinutes: 15, retryAt: null },
+    mcp: { enabled: false, port: 47821, key: '', approveTokens: true, state: 'off', error: null, url: 'http://127.0.0.1:47821/mcp', pending: [], recent: [] },
     remote: REMOTE_OFF
   }
 }
@@ -119,7 +120,7 @@ describe('grid editing', () => {
     pick(a, 'f:first')
     key('Enter')
     expect(editor()).toBeNull()
-    expect(await screen.findByText('Not signed in')).toBeTruthy()
+    expect(await screen.findByText('Signed out')).toBeTruthy()
   })
 
   it('pastes a block from a spreadsheet, skipping read-only cells', async () => {
@@ -152,7 +153,8 @@ describe('grid editing', () => {
     key('d', { ctrlKey: true })
     expect(list.map((a) => text(a, 'f:last'))).toEqual(['One', 'One', 'One'])
     key('Backspace')
-    expect(list.map((a) => text(a, 'f:last'))).toEqual(['', '', ''])
+    // An empty cell shows a dash.
+    expect(list.map((a) => text(a, 'f:last'))).toEqual(['—', '—', '—'])
     key('z', { ctrlKey: true })
     expect(list.map((a) => text(a, 'f:last'))).toEqual(['One', 'One', 'One'])
     key('z', { ctrlKey: true })
@@ -166,7 +168,7 @@ describe('grid editing', () => {
     await mount([a])
     pick(a, 'f:first')
     key('Backspace')
-    expect(text(a, 'f:first')).toBe('')
+    expect(text(a, 'f:first')).toBe('—')
     const ev = new InputEvent('beforeinput', { inputType: 'historyUndo', cancelable: true })
     act(() => void sink().dispatchEvent(ev))
     expect(ev.defaultPrevented).toBe(true)
@@ -211,7 +213,7 @@ describe('grid focus and selection', () => {
     key('ArrowDown')
     key(' ', { shiftKey: true })
     expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(1)
-    expect(screen.getByText('1 selected')).toBeTruthy()
+    expect(screen.getByText('1 account selected')).toBeTruthy()
   })
 
   it('shrinks a selected range to the cursor when rows move', async () => {
@@ -250,8 +252,46 @@ describe('sorting', () => {
   it('offers the columns on show in the sort menu', async () => {
     await mount([acct()])
     fireEvent.click(screen.getByRole('button', { name: 'Sort' }))
-    const options = [...(document.getElementById('view-sort') as HTMLSelectElement).options].map((o) => o.textContent)
+    const options = within(screen.getByRole('radiogroup', { name: 'Sort by' }))
+      .getAllByRole('radio')
+      .map((o) => o.textContent)
     expect(options).toEqual(expect.arrayContaining(['Name', 'First name', 'Last name']))
+  })
+
+  it('groups from its own Group button, which lights up instead of Sort or Filter', async () => {
+    await mount([acct(), acct({ status: 'signed-out' })])
+    const groupButton = screen.getByRole('button', { name: 'Group' })
+    fireEvent.click(groupButton)
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Group by' })).getByRole('radio', { name: 'Status' }))
+    expect(document.querySelector('.group-header')).not.toBeNull()
+    expect(groupButton.classList.contains('active')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Sort' }).classList.contains('active')).toBe(false)
+    expect(screen.getByRole('button', { name: /^Filter/ }).classList.contains('active')).toBe(false)
+  })
+
+  it('starts ungrouped (None) and sorted by name, with Sort and Group lit only when they differ from that', async () => {
+    await mount([acct(), acct({ status: 'signed-out' })])
+    const sortButton = screen.getByRole('button', { name: 'Sort' })
+    const groupButton = screen.getByRole('button', { name: 'Group' })
+    expect(sortButton.textContent).toBe('Sort')
+    expect(groupButton.textContent).toBe('Group')
+    expect(sortButton.classList.contains('active') || groupButton.classList.contains('active')).toBe(false)
+    fireEvent.click(groupButton)
+    const groupBy = within(screen.getByRole('radiogroup', { name: 'Group by' }))
+    expect(groupBy.getByRole('radio', { name: 'None' }).getAttribute('aria-checked')).toBe('true')
+    expect(groupBy.getByRole('radio', { name: 'My groups' }).getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(groupBy.getByRole('radio', { name: 'Status' }))
+    expect(groupButton.classList.contains('active')).toBe(true)
+    expect(groupButton.textContent).toBe('Group: Status')
+    expect(sortButton.classList.contains('active')).toBe(false)
+    fireEvent.click(groupBy.getByRole('radio', { name: 'None' }))
+    expect(groupButton.classList.contains('active')).toBe(false)
+    expect(groupButton.textContent).toBe('Group')
+    fireEvent.click(sortButton)
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Sort by' })).getByRole('radio', { name: 'Email' }))
+    expect(sortButton.classList.contains('active')).toBe(true)
+    expect(sortButton.textContent).toBe('Sort: Email ↑')
+    expect(groupButton.classList.contains('active')).toBe(false)
   })
 })
 
@@ -261,19 +301,55 @@ describe('selection', () => {
     vi.restoreAllMocks()
   })
 
+  it('words sign-in problems as Needs attention everywhere, with its parts under it in the filter', async () => {
+    await mount([acct({ status: 'needs2fa' }), acct({ status: 'stuck' }), acct({ status: 'signed-out' }), acct()])
+    // Signed out isn't one of them.
+    const chip = screen.getByRole('button', { name: '2 need attention' })
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    const row = (name: string) => screen.getByRole('checkbox', { name: new RegExp(`^${name}\\s*\\d+$`) })
+    const count = (name: string) => row(name).querySelector('.filter-count')!.textContent
+    expect(count('Needs attention')).toBe('2')
+    expect([count('2FA'), count('Passkey'), count('No account'), count('Failed')]).toEqual(['1', '1', '0', '0'])
+    expect(row('Failed').closest('.filter-item')!.classList.contains('zero')).toBe(true)
+    fireEvent.click(row('Needs attention'))
+    for (const part of ['2FA', 'Passkey', 'No account', 'Failed']) expect(row(part).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(row('Passkey'))
+    expect(row('Needs attention').getAttribute('aria-checked')).toBe('mixed')
+    expect(document.querySelectorAll('.grid-row').length).toBe(1)
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('hides the cell cursor until the grid is used, and keeps it on ticked rows', async () => {
+    const list = [acct(), acct(), acct()]
+    await mount(list)
+    expect(document.querySelector('.grid-cell.active')).toBeNull()
+    fireEvent.focus(sink())
+    expect(document.querySelector('.grid-cell.active')).not.toBeNull()
+    fireEvent.click(cell(list[2], 'name').querySelector('.row-check')!)
+    expect(cell(list[2], 'name').classList.contains('active')).toBe(true)
+    fireEvent.click(cell(list[1], 'name').querySelector('.row-check')!)
+    expect(cell(list[1], 'name').classList.contains('active')).toBe(true)
+    // Unticked: the cursor goes back to the row still ticked.
+    fireEvent.click(cell(list[1], 'name').querySelector('.row-check')!)
+    expect(cell(list[2], 'name').classList.contains('active')).toBe(true)
+  })
+
   it('treats a range over several rows as selecting those accounts, once the mouse is let go', async () => {
     const list = [acct(), acct(), acct()]
     await mount(list)
     pick(list[0], 'email', false, true)
     fireEvent.mouseEnter(cell(list[2], 'email'))
-    // Still dragging: the panel doesn't flip to the bulk editor yet.
+    // Still dragging: the panel doesn't flip to the bulk editor yet, and the rows aren't tinted.
     expect(screen.queryByText('3 accounts selected')).toBeNull()
+    expect(document.querySelectorAll('.grid-row.range-picked')).toHaveLength(0)
     act(() => void window.dispatchEvent(new MouseEvent('mouseup')))
     expect(screen.getByText('3 accounts selected')).toBeTruthy()
-    // No ticks: the range is the selection.
+    // No ticks: the range is the selection, and its rows wear the selection tint.
     expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(0)
+    expect(document.querySelectorAll('.grid-row.range-picked')).toHaveLength(3)
     pick(list[1], 'email')
     expect(screen.queryByText('3 accounts selected')).toBeNull()
+    expect(document.querySelectorAll('.grid-row.range-picked')).toHaveLength(0)
   })
 
   it('selects the cell you right-click, and leaves ticked accounts alone', async () => {
@@ -285,6 +361,23 @@ describe('selection', () => {
     expect(document.querySelectorAll('.grid-row.checked')).toHaveLength(1)
     await act(async () => {})
     expect(ham.ui.contextMenu).toHaveBeenCalled()
+  })
+
+  it('offers Move Up and Move Down only in your own order', async () => {
+    const menuLabels = (ham: Awaited<ReturnType<typeof mount>>) =>
+      (ham.ui.contextMenu.mock.calls.at(-1) as unknown as [{ label?: string }[]])[0].map((i) => i.label)
+    const list = [acct(), acct()]
+    let ham = await mount(list)
+    fireEvent.contextMenu(cell(list[0], 'email'))
+    await act(async () => {})
+    expect(menuLabels(ham)).toContain('Move Up')
+    cleanup()
+    ham = await mount(list, { sortBy: 'line1' })
+    fireEvent.contextMenu(cell(list[0], 'email'))
+    await act(async () => {})
+    expect(menuLabels(ham)).not.toContain('Move Up')
+    // The sorted column shows its direction as an arrow.
+    expect(document.querySelector('[aria-sort="ascending"] .grid-sort-dir')).toBeTruthy()
   })
 
   it('selects and deselects every account on show from the header checkbox', async () => {
@@ -416,7 +509,7 @@ describe('resizing', () => {
     fireEvent.keyDown(border, { key: 'ArrowLeft' })
     expect(lastView(ham)?.panelWidth).toBe(376)
     fireEvent.doubleClick(border)
-    expect(lastView(ham)).toMatchObject({ panelWidth: 360, panelHeight: 320 })
+    expect(lastView(ham)).toMatchObject({ panelWidth: 360, panelHeight: 0 })
   })
 })
 
@@ -432,7 +525,7 @@ describe('grid apply', () => {
     pick(a, 'f:first')
     fireEvent.paste(sink(), { clipboardData: { getData: () => 'Annie\tLi' } })
     fireEvent.click(screen.getByRole('button', { name: 'Apply 2 changes' }))
-    const dialog = screen.getByRole('dialog', { name: 'Apply 2 changes' })
+    const dialog = screen.getByRole('dialog', { name: 'Review changes' })
     expect(within(dialog).getByText('Annie')).toBeTruthy()
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Apply 2 changes' }))
@@ -441,6 +534,78 @@ describe('grid apply', () => {
     expect(ham.accounts.save).toHaveBeenCalledWith(a.id, { firstName: 'Annie', lastName: 'Li', phone: '1' })
     expect(pendingCount()).toBe(0)
     expect(await screen.findByText('Applied 2 changes')).toBeTruthy()
+  })
+
+  it('gives the keyboard back to the grid once applied, with no panel open', async () => {
+    const a = acct({ firstName: 'Ann', lastName: 'Lee' })
+    await mount([a])
+    pick(a, 'f:first')
+    fireEvent.paste(sink(), { clipboardData: { getData: () => 'Annie' } })
+    expect(document.querySelector('.panel-header')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Apply 1 change' }))
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Apply 1 change' }))
+    })
+    await waitFor(() => expect(document.activeElement).toBe(sink()))
+  })
+
+  it('gives the keyboard back to the grid once discarded, with no panel open', async () => {
+    const a = acct({ firstName: 'Ann', lastName: 'Lee' })
+    await mount([a])
+    pick(a, 'f:first')
+    fireEvent.paste(sink(), { clipboardData: { getData: () => 'Annie' } })
+    const discard = screen.getByRole('button', { name: 'Discard' })
+    discard.focus()
+    fireEvent.click(discard)
+    expect(document.activeElement).toBe(sink())
+  })
+
+  it('counts only the edits it can apply, with the ones it will skip in a separate error chip', async () => {
+    const a = acct({ firstName: 'Ann', lastName: 'Lee' })
+    await mount([a])
+    pick(a, 'f:first')
+    // First name can't be empty: that edit is invalid, the last name one isn't.
+    fireEvent.paste(sink(), { clipboardData: { getData: () => '\tLi' } })
+    expect(cell(a, 'f:first').classList.contains('invalid')).toBe(true)
+    // A pill in the group, left of Discard.
+    const errors = screen.getByRole('button', { name: '1 error' })
+    expect(errors.closest('.pending-group')?.textContent?.indexOf('1 error')).toBeLessThan(errors.closest('.pending-group')!.textContent!.indexOf('Discard'))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply 1 change' }))
+    const dialog = screen.getByRole('dialog', { name: 'Review changes' })
+    expect(within(dialog).getByText('1 error')).toBeTruthy()
+    // The whole reason, where (empty) would be.
+    expect(within(dialog).getByText("Can't be blank")).toBeTruthy()
+    expect(within(dialog).queryByText('(empty)')).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Apply 1 change' })).toBeTruthy()
+  })
+
+  it('shows the active invalid cell’s error by it, and the error chip goes to that cell', async () => {
+    const a = acct({ firstName: 'Ann', lastName: 'Lee' })
+    await mount([a])
+    pick(a, 'f:first')
+    fireEvent.paste(sink(), { clipboardData: { getData: () => '\tLi' } })
+    expect(cell(a, 'f:first').getAttribute('title')).toBe("Can't be blank")
+    // The paste leaves the cursor on the last cell it filled, which is fine.
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    pick(a, 'f:first')
+    expect(screen.getByRole('tooltip').textContent).toBe("Can't be blank")
+    pick(a, 'f:last')
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '1 error' }))
+    expect(cell(a, 'f:first').classList.contains('active')).toBe(true)
+    expect(screen.getByRole('tooltip').textContent).toBe("Can't be blank")
+  })
+
+  it('marks the cell editor while what it holds can’t be applied', async () => {
+    const a = acct({ firstName: 'Ann' })
+    await mount([a])
+    pick(a, 'f:first')
+    key('Enter')
+    expect(editor()!.getAttribute('aria-invalid')).toBeNull()
+    fireEvent.change(editor()!, { target: { value: '' } })
+    expect(editor()!.getAttribute('aria-invalid')).toBe('true')
+    fireEvent.change(editor()!, { target: { value: 'Annie' } })
+    expect(editor()!.getAttribute('aria-invalid')).toBeNull()
   })
 
   it('keeps edits that failed to save', async () => {

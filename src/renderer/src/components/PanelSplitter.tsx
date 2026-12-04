@@ -15,6 +15,8 @@ interface Props {
 
 /** Room the grid always keeps beside or above the panel. */
 const GRID_MIN = { right: 360, bottom: 160 }
+/** The panel's own minimum: along the bottom, enough for a card and the footer. */
+const PANEL_MIN = { right: PANEL_SIZE.min, bottom: 340 }
 
 /** The panel can't push the grid below its minimum, whatever the saved size. */
 export function clampPanel(side: PanelSide, size: number): number {
@@ -22,7 +24,7 @@ export function clampPanel(side: PanelSide, size: number): number {
   const area = document.querySelector('.workspace')?.getBoundingClientRect()
   const total = side === 'right' ? (area?.width || window.innerWidth) : (area?.height || window.innerHeight - 40)
   const room = total - GRID_MIN[side]
-  return Math.round(Math.max(PANEL_SIZE.min, Math.min(size, PANEL_SIZE.max, Math.max(PANEL_SIZE.min, room))))
+  return Math.round(Math.max(PANEL_MIN[side], Math.min(size, PANEL_SIZE.max, Math.max(PANEL_MIN[side], room))))
 }
 
 /** The border between the grid and the account panel: drag it, or use the arrow keys, to resize the panel. */
@@ -64,7 +66,7 @@ export function PanelSplitter({ side, size, onLive, onSize, onReset }: Props) {
       aria-orientation={horizontal ? 'vertical' : 'horizontal'}
       aria-label="Resize the account panel"
       aria-valuenow={size}
-      aria-valuemin={PANEL_SIZE.min}
+      aria-valuemin={PANEL_MIN[side]}
       aria-valuemax={clampPanel(side, PANEL_SIZE.max)}
       tabIndex={0}
       title="Drag to resize, double-click to reset"

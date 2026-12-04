@@ -18,7 +18,7 @@ export function DiscardDialog({ open = true, onDiscard, onCancel }: Props) {
           </div>
           <div className="dialog-actions">
             <AlertDialog.Cancel className="btn">Keep editing</AlertDialog.Cancel>
-            <AlertDialog.Action className="btn btn-primary" onClick={onDiscard}>
+            <AlertDialog.Action className="btn btn-danger-solid" onClick={onDiscard}>
               Discard
             </AlertDialog.Action>
           </div>

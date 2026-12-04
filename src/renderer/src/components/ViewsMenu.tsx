@@ -29,7 +29,7 @@ export function ViewsMenu({ view, accounts, knownTags, onChoose, onSaveNew, onSa
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>{children}</Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content className="popover menu-pop views-menu" side="bottom" align="start" sideOffset={6} collisionPadding={12} aria-label="Views">
+        <Popover.Content className="popover menu-pop views-menu" side="bottom" align="start" sideOffset={4} collisionPadding={12} aria-label="Views">
           <div role="menu" aria-label="Views">
             {choices.map((c) => {
               const on = c.id === active?.id

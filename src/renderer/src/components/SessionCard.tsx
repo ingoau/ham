@@ -1,45 +1,39 @@
 import type { Account } from '@shared/types'
-import { LogOut } from 'lucide-react'
-import { daysUntil, formatDate } from '../util'
+import { daysUntil, formatShortDate } from '../util'
+import { statusLabel } from '../columns'
+import { StatusChip } from './StatusChip'
 
-function slackLabel(a: Account): string {
-  if (a.slack.session) return 'Signed in'
-  if (a.slack.linked) return 'Linked, not signed in'
-  if (a.slack.linked === false) return 'Not on Slack yet'
-  return 'Not signed in'
-}
+const NONE = '—'
 
-export function SessionCard({ account, onSignOut }: { account: Account; onSignOut(): void }) {
-  const signedIn = account.status === 'signed-in'
+/** The same two rows in every state: Status (with Sign in again when signed out), and Expires (or Expired). */
+export function SessionCard({ account, onSignInAgain }: { account: Account; onSignInAgain(): void }) {
   const days = daysUntil(account.expiresAt)
+  const expired = days !== null && days < 0
   return (
     <section className="card" aria-labelledby="session-heading">
       <h2 id="session-heading">Session on this computer</h2>
-      <div className="facts three">
+      <dl className="facts rows">
         <div>
-          <div className="label">Status</div>
-          <div className="value">{signedIn ? 'Signed in' : 'Signed out'}</div>
-        </div>
-        <div>
-          <div className="label">{signedIn ? 'Renew sign-in by' : 'Ended'}</div>
-          <div className="value">
-            {formatDate(account.expiresAt)}
-            {signedIn && days !== null && days <= 7 && days >= 0 && (
-              <span style={{ color: 'var(--warn-text)', fontWeight: 400 }}> · {days === 0 ? 'today' : `in ${days} day${days === 1 ? '' : 's'}`}</span>
+          <dt className="label">Status</dt>
+          <dd className="value with-action">
+            <StatusChip label={statusLabel(account)} />
+            {account.status === 'signed-out' && (
+              <button type="button" className="btn btn-primary btn-small" onClick={onSignInAgain}>
+                Sign in again
+              </button>
             )}
-          </div>
+          </dd>
         </div>
         <div>
-          <div className="label">Slack</div>
-          <div className="value">{slackLabel(account)}</div>
+          <dt className="label">{expired ? 'Expired' : 'Expires'}</dt>
+          <dd className="value">
+            {days === null ? NONE : formatShortDate(account.expiresAt)}
+            {account.status === 'signed-in' && days !== null && days <= 7 && days >= 0 && (
+              <span className="warn-text"> · {days === 0 ? 'today' : `in ${days} day${days === 1 ? '' : 's'}`}</span>
+            )}
+          </dd>
         </div>
-      </div>
-      <div className="card-footer end">
-        <button className="btn btn-danger" onClick={onSignOut}>
-          <LogOut size={15} aria-hidden />
-          {signedIn ? 'Sign out and remove' : 'Remove account'}
-        </button>
-      </div>
+      </dl>
     </section>
   )
 }

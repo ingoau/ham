@@ -37,6 +37,7 @@ export function mockHam(overrides: Record<string, unknown> = {}) {
       refresh: vi.fn(async () => ({ ok: true }))
     },
     ui: { contextMenu: vi.fn(async () => null) },
+    copyText: vi.fn(async () => undefined),
     ...overrides
   }
   ;(globalThis as unknown as { window: { ham: unknown } }).window.ham = ham

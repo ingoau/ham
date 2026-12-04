@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { migrateTemplate } from '@shared/fields'
 import { COLUMN_WIDTH, DEFAULT_COLUMNS, DEFAULT_VIEW, PANEL_SIZE, GROUP_BYS, LINE_KINDS, NO_TAGS, STATUS_FILTERS, isSortBy, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type InboxProvider, type SlackFieldDef, type Theme, type ViewSettings } from '@shared/types'
-import { INBOX_PROVIDERS } from '@shared/types'
+import { INBOX_PROVIDERS, MCP_DEFAULT_PORT } from '@shared/types'
 import { providerForHost } from './inbox-match'
 import type { RemoteSettings, StoredDevice } from './remote/service'
 
@@ -59,7 +59,7 @@ export interface LockSettings {
 
 /** The newest file format this build reads and writes. */
 /** v4: the app lock. v5: several linked inboxes. Older builds open it read-only rather than drop them. */
-export const STORE_VERSION = 5
+export const STORE_VERSION = 6
 /** Changes come in bursts (a bulk tag, a queue tick): write once they settle. */
 const WRITE_DELAY = 250
 
@@ -70,8 +70,30 @@ export type StoreProblem =
   /** Saved by a newer HAM, or unreadable and couldn't be moved aside: nothing is written over it. */
   | { kind: 'read-only'; reason: 'newer' | 'unreadable' }
 
+/** The MCP server for agents. Off until it's turned on in Settings. */
+export interface McpSettings {
+  enabled: boolean
+  port: number
+  /** The bearer key agents send; made the first time the server is turned on. */
+  key: string
+  /** Ask in HAM before handing over Slack tokens. */
+  approveTokens: boolean
+}
+
+export const validPort = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1024 && (v as number) <= 65535
+
+function mcpFrom(raw: unknown): McpSettings {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  return {
+    enabled: r.enabled === true,
+    port: validPort(r.port) ? r.port : MCP_DEFAULT_PORT,
+    key: typeof r.key === 'string' && /^[\w-]{32,128}$/.test(r.key) ? r.key : '',
+    approveTokens: r.approveTokens !== false
+  }
+}
+
 interface StoreFile {
-  version: 5
+  version: typeof STORE_VERSION
   accounts: StoredAccount[]
   groups: AccountGroup[]
   tags: AccountTag[]
@@ -86,6 +108,7 @@ interface StoreFile {
   /** Sign accounts on Slack in to Slack automatically. */
   autoSlack: boolean
   lock: LockSettings | null
+  mcp: McpSettings
   /** HAM for Android (remote/service.ts). Null until Settings › Phone is first used. */
   remote: RemoteSettings | null
   /** Timestamps of recent POST /login and code checks, for the rate limits. */
@@ -95,15 +118,25 @@ interface StoreFile {
 
 const EMPTY_PENDING = null
 
-/** Bring an older store up to v5 (v2: pending accounts, v3: best-name first line, v4: app lock, v5: several inboxes) and fill in newer fields. */
+/** Bring an older store up to v6 (v2: pending accounts, v3: best-name first line, v4: app lock, v5: several inboxes, v6: None grouping and Needs attention without Signed out) and fill in newer fields. */
 function migrate(raw: Record<string, unknown>): StoreFile {
   const version = typeof raw.version === 'number' ? raw.version : 1
   const view = withDefaults((raw.view as Partial<ViewSettings>) ?? {})
   // The first line's default moved from the Hack Club name to the best name.
   if (version < 3 && view.line1 === 'hca') view.line1 = 'best'
+  // "My groups" with no groups to show looks just like no grouping, which now has its own choice (None): use it, so the
+  // Group by menu says what the list shows. With groups, the views keep My groups.
+  if (version < 6 && !(Array.isArray(raw.groups) && raw.groups.length)) {
+    if (view.groupBy === 'none') view.groupBy = 'flat'
+    view.savedViews = view.savedViews.map((s) => (s.groupBy === 'none' ? { ...s, groupBy: 'flat' } : s))
+  }
+  // Needs attention no longer takes in Signed out: a store left on that view with its old filter would still show signed-out accounts.
+  const st = view.filter.status
+  if (version < 6 && view.activeView === 'attention' && !view.filter.tags.length && st.length === 2 && st.includes('attention') && st.includes('signed-out'))
+    view.filter = { ...view.filter, status: ['attention'] }
   const accounts = (Array.isArray(raw.accounts) ? raw.accounts : []) as (Partial<StoredAccount> | null)[]
   return {
-    version: 5,
+    version: STORE_VERSION,
     // A row without these can't be shown or signed in: drop it rather than crash on it.
     accounts: accounts.filter(isUsable).map((a) => ({
       id: a.id!,
@@ -140,6 +173,7 @@ function migrate(raw: Record<string, unknown>): StoreFile {
     inboxes: Array.isArray(raw.inboxes) ? inboxesFrom(raw.inboxes) : inboxesFrom([raw.inbox]),
     autoSlack: raw.autoSlack === true,
     lock: lockFrom(raw.lock),
+    mcp: mcpFrom(raw.mcp),
     remote: remoteFrom(raw.remote),
     loginLog: (raw.loginLog as number[]) ?? [],
     checkLog: (raw.checkLog as number[]) ?? []
@@ -326,7 +360,7 @@ export function withDefaults(view: Partial<ViewSettings>): ViewSettings {
     density: oneOf(v.density, ['compact', 'comfortable'] as const, DEFAULT_VIEW.density),
     panel: oneOf(v.panel, ['right', 'bottom'] as const, DEFAULT_VIEW.panel),
     panelWidth: size(v.panelWidth, PANEL_SIZE, DEFAULT_VIEW.panelWidth),
-    panelHeight: size(v.panelHeight, PANEL_SIZE, DEFAULT_VIEW.panelHeight),
+    panelHeight: v.panelHeight === 0 ? 0 : size(v.panelHeight, PANEL_SIZE, DEFAULT_VIEW.panelHeight),
     // On unless turned off.
     templateColumns: v.templateColumns !== false,
     tplColumns,
@@ -593,6 +627,14 @@ export class Store {
   }
   set autoSlack(on: boolean) {
     this.data.autoSlack = on
+    this.save()
+  }
+
+  get mcp(): McpSettings {
+    return this.data.mcp
+  }
+  set mcp(mcp: McpSettings) {
+    this.data.mcp = mcp
     this.save()
   }
 

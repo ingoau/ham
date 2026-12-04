@@ -1,8 +1,10 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type InputHTMLAttributes } from 'react'
-import { Info, LogOut, MessageSquare } from 'lucide-react'
-import { SLACK_PROFILE_FIELDS, checkValue, type FieldDef } from '@shared/fields'
-import type { Account, SlackProfile } from '@shared/types'
-import { bestName } from '../util'
+import { Check, Copy, LogIn, UserPlus } from 'lucide-react'
+import { toast } from 'sonner'
+import { SLACK_PROFILE_FIELDS, checkValue, fieldLabel, sentenceCase, type FieldDef } from '@shared/fields'
+import { slackIdOf, type Account, type SlackProfile } from '@shared/types'
+import { SLACK_STATE, bestName } from '../util'
+import { StatusChip } from './StatusChip'
 
 export interface SlackProfileHandle {
   save(): void
@@ -17,9 +19,10 @@ interface Props {
   custom: FieldDef[]
   /** Every account, to suggest people for fields such as Manager. */
   accounts: Account[]
-  onLaunch(): void
-  /** Sign out of Slack only. */
-  onSignOut(): Promise<void>
+  /** Signs the account in to Slack, as the menus' Sign In to Slack does. */
+  onSignIn(): void
+  /** Opens the account's Slack window (where a Slack account gets made). */
+  onOpenSlack(): void
   onSaved(text: string, kind: 'success' | 'error'): void
 }
 
@@ -70,15 +73,19 @@ function draftOf(account: Account, fields: FieldDef[]): SlackProfile {
   return d
 }
 
+/** Whether the Slack profile card shows for the account (with its Slack state). */
+/** Always for a signed-in account; otherwise only while it has a Slack session or account to show. */
+export const slackCardShown = (account: Account) => account.status === 'signed-in' || account.slack.session || !!account.slack.linked
+
 /** The account's Hack Club Slack profile, saved with its own Slack session. */
-export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function SlackProfileCard({ account, custom, accounts, onLaunch, onSignOut, onSaved }, ref) {
-  const [signingOut, setSigningOut] = useState(false)
+export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function SlackProfileCard({ account, custom, accounts, onSignIn, onOpenSlack, onSaved }, ref) {
   const fields = useMemo(() => [...SLACK_PROFILE_FIELDS, ...custom], [custom])
   const [draft, setDraft] = useState<SlackProfile>(() => draftOf(account, fields))
   const [saving, setSaving] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   // Which "clear status after" choice was picked, so the menu keeps showing it.
   const [expiryChoice, setExpiryChoice] = useState<string | null>(null)
+  const [copiedId, setCopiedId] = useState(false)
   const session = account.slack.session
   const profileKey = JSON.stringify(account.slack.profile)
   // The values the draft started from, to tell the user's edits from Slack's.
@@ -102,6 +109,26 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
     base.current = { id: account.id, values: next }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account.id, profileKey, fields])
+
+  useEffect(() => {
+    setCopiedId(false)
+  }, [account.id])
+
+  useEffect(() => {
+    if (!copiedId) return
+    const t = setTimeout(() => setCopiedId(false), 1500)
+    return () => clearTimeout(t)
+  }, [copiedId])
+
+  const copySlackId = async (id: string) => {
+    try {
+      await window.ham.copyText(id)
+      setCopiedId(true)
+      toast.success('Copied Slack ID')
+    } catch {
+      toast.error('Couldn’t copy Slack ID')
+    }
+  }
 
   const saved = (f: FieldDef) => account.slack.profile[f.id] ?? ''
   const edited = (f: FieldDef) => {
@@ -146,7 +173,7 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
         resetTo(r.account)
         onSaved('Saved to Slack', 'success')
       }
-      else if (r.reason === 'slack-signed-out') onSaved('Slack signed this account out. Launch Slack to sign in again.', 'error')
+      else if (r.reason === 'slack-signed-out') onSaved('Slack signed this account out. Open Slack to sign in again.', 'error')
       else setErrors([r.message])
     } finally {
       setSaving(false)
@@ -156,9 +183,10 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
   useImperativeHandle(ref, () => ({
     save: () => void save(),
     // Edited by the user, not just behind a fresh read from Slack the form hasn't merged yet.
-    isDirty: () => changed.some((f) => (draft[f.id] ?? '') !== (base.current.values[f.id] ?? '')),
+    // Without a session the fields are hidden, so there's nothing to lose.
+    isDirty: () => session && changed.some((f) => (draft[f.id] ?? '') !== (base.current.values[f.id] ?? '')),
     revert: () => {
-      if (!dirty) return false
+      if (!session || !dirty) return false
       revert()
       return true
     }
@@ -171,9 +199,62 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
   )
   const nameOf = (id: string) => account.slack.users?.[id] ?? people.find((p) => p.id === id)?.name ?? id
 
-  const hasValues = Object.keys(account.slack.profile).length > 0
-  if (!session && !account.slack.linked) return null
-  const disabled = !session || saving
+  const slackId = slackIdOf(account)
+  const slackIdRow = slackId ? (
+    <dl className="facts rows slack-id-row">
+      <div>
+        <dt className="label">Slack ID</dt>
+        <dd className="value with-action">
+          <code className="mono-inline selectable">{slackId}</code>
+          <button
+            type="button"
+            className="icon-btn small"
+            aria-label="Copy Slack ID"
+            title="Copy Slack ID"
+            onClick={() => void copySlackId(slackId)}
+          >
+            {copiedId ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+          </button>
+        </dd>
+      </div>
+    </dl>
+  ) : null
+
+  if (!slackCardShown(account)) return null
+  // No Slack session: just the header, with the state and what to do about it.
+  if (!session) {
+    const none = account.slack.linked === false
+    return (
+      <section className="card" aria-labelledby="slack-heading">
+        <div className="card-title-row">
+          <div className="card-title">
+            <h2 id="slack-heading">Slack profile</h2>
+            {none ? (
+              <StatusChip label={SLACK_STATE.none} />
+            ) : account.slack.linked ? (
+              <StatusChip label={SLACK_STATE.signedOut}>Signed out</StatusChip>
+            ) : (
+              <StatusChip label="—" title="Unknown" />
+            )}
+          </div>
+          {account.status === 'signed-in' &&
+            (none ? (
+              <button type="button" className="btn btn-small" onClick={onOpenSlack}>
+                <UserPlus size={13} aria-hidden />
+                Create Slack account
+              </button>
+            ) : (
+              <button type="button" className="btn btn-small" onClick={onSignIn}>
+                <LogIn size={13} aria-hidden />
+                Sign in to Slack
+              </button>
+            ))}
+        </div>
+        {slackIdRow}
+      </section>
+    )
+  }
+  const disabled = saving
 
   const input = (f: FieldDef, extra: Partial<InputHTMLAttributes<HTMLInputElement>> = {}) => (
     <input
@@ -182,7 +263,7 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
       onChange={(e) => setDraft((d) => ({ ...d, [f.id]: e.target.value }))}
       disabled={disabled || f.locked}
       aria-invalid={!!problemOf(f)}
-      aria-describedby={problemOf(f) || f.hint ? `slack-${f.id}-hint` : undefined}
+      aria-describedby={problemOf(f) ? `slack-${f.id}-hint` : undefined}
       spellCheck={false}
       {...extra}
     />
@@ -190,7 +271,8 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
 
   const note = (f: FieldDef, text?: string) => {
     const problem = problemOf(f)
-    const shown = problem || text || f.hint
+    // Slack's own hints for its fields stay hidden: labels only.
+    const shown = problem || text
     if (!shown) return null
     return (
       <span id={`slack-${f.id}-hint`} className={problem ? 'error-text small' : 'hint'}>
@@ -199,7 +281,7 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
     )
   }
 
-  const label = (f: FieldDef, text = f.name) => (
+  const label = (f: FieldDef, text = fieldLabel(f)) => (
     <div className="label-row">
       <label htmlFor={`slack-${f.id}`}>{text}</label>
       {f.locked && <span className="muted small">Admin only</span>}
@@ -280,13 +362,25 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
       const url = custom.find((u) => u.slack?.id === f.slack?.id && u.part === 'url')!
       // One note for both halves, so both inputs point at it.
       const shown = problemOf(f) ? f : url
-      const noteId = problemOf(shown) || shown.hint ? `slack-${shown.id}-hint` : undefined
+      const noteId = problemOf(shown) ? `slack-${shown.id}-hint` : undefined
       return (
-        <div className="field" key={f.id}>
-          {label(f, f.slack?.label)}
+        <div className="field field-pair" key={f.id} role="group" aria-labelledby={`slack-${f.id}-group`}>
+          <div className="label-row">
+            <span className="group-label" id={`slack-${f.id}-group`}>
+              {sentenceCase(f.slack?.label ?? '')}
+            </span>
+            {f.locked && <span className="muted small">Admin only</span>}
+          </div>
+          {/* The pair's label, then each half's own (as First name / Last name). */}
           <div className="grid-2 tight">
-            {input(f, { placeholder: 'Display text', 'aria-label': `${f.slack?.label} display text`, 'aria-describedby': noteId })}
-            {input(url, { placeholder: 'https://', type: 'url', 'aria-label': `${f.slack?.label} URL`, 'aria-describedby': noteId })}
+            <div className="field">
+              <label htmlFor={`slack-${f.id}`}>Text</label>
+              {input(f, { 'aria-describedby': noteId })}
+            </div>
+            <div className="field">
+              <label htmlFor={`slack-${url.id}`}>URL</label>
+              {input(url, { placeholder: 'https://', type: 'url', 'aria-describedby': noteId })}
+            </div>
           </div>
           {note(shown)}
         </div>
@@ -298,80 +392,46 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
       return (
         <div className="field" key={f.id}>
           {label(f)}
-          {input(f, { list: 'slack-people', placeholder: 'Slack user ID, e.g. U0123ABCD', className: 'mono-input' })}
+          {input(f, { list: 'slack-people', className: 'mono-input', placeholder: 'None', 'aria-describedby': names || problemOf(f) ? `slack-${f.id}-hint` : undefined })}
           {note(f, names)}
         </div>
       )
     }
     if (f.kind === 'date') return simple(f, { type: 'date' })
-    return simple(f, { placeholder: f.hint || undefined })
+    return simple(f)
   }
 
   return (
     <form className="card" onSubmit={save} aria-labelledby="slack-heading">
-      <div className="card-title-row">
-        <h2 id="slack-heading">Slack profile</h2>
-        {session && (
-          <button
-            type="button"
-            className="btn btn-small"
-            disabled={signingOut || saving}
-            onClick={() => {
-              setSigningOut(true)
-              void onSignOut().finally(() => setSigningOut(false))
-            }}
-          >
-            <LogOut size={15} aria-hidden />
-            {signingOut ? 'Signing out…' : 'Sign out of Slack'}
-          </button>
-        )}
+      <h2 id="slack-heading">Slack profile</h2>
+      {slackIdRow}
+
+      <div className="grid-2">
+        {simple(std.get('real_name')!, { autoComplete: 'off' })}
+        {simple(std.get('display_name')!, { autoComplete: 'off' })}
+        {simple(std.get('title')!)}
+        {simple(std.get('pronouns')!)}
+      </div>
+      <div className="grid-2">
+        {custom.filter(isHeader).map(customField)}
+        {simple(std.get('tz')!, { list: 'slack-timezones' })}
       </div>
 
-      {!session && (
-        <div className="banner info">
-          <Info size={16} aria-hidden style={{ flex: 'none' }} />
-          <span className="text">
-            Open Slack to edit this profile.
-          </span>
-          {account.status === 'signed-in' && (
-            <button type="button" className="btn" onClick={onLaunch}>
-              <MessageSquare size={15} aria-hidden />
-              Launch Slack
-            </button>
-          )}
+      <fieldset className="field-section">
+        <legend>Slack status</legend>
+        <div className="grid-2">
+          {simple(std.get('status_emoji')!, { placeholder: ':wave:', className: 'mono-input' })}
+          {simple(std.get('status_text')!)}
         </div>
-      )}
+        {expiryField(std.get('status_expiration')!)}
+      </fieldset>
 
-      {(session || hasValues) && (
-        <>
-          <div className="grid-2">
-            {simple(std.get('real_name')!, { autoComplete: 'off' })}
-            {simple(std.get('display_name')!, { autoComplete: 'off' })}
-            {simple(std.get('title')!)}
-            {simple(std.get('pronouns')!)}
-          </div>
-          <div className="grid-2">
-            {custom.filter(isHeader).map(customField)}
-            {simple(std.get('tz')!, { list: 'slack-timezones', placeholder: 'e.g. Australia/Sydney' })}
-          </div>
-
-          <fieldset className="field-section">
-            <legend>Status</legend>
-            <div className="grid-2">
-              {simple(std.get('status_emoji')!, { placeholder: ':wave:', className: 'mono-input' })}
-              {simple(std.get('status_text')!, { placeholder: 'What’s happening?' })}
-            </div>
-            {expiryField(std.get('status_expiration')!)}
-          </fieldset>
-
-          {sections.map((s) => (
-            <fieldset key={s.label} className="field-section">
-              <legend>{s.label}</legend>
-              {s.fields.map(customField)}
-            </fieldset>
-          ))}
-        </>
-      )}
+      {sections.map((s) => (
+        <fieldset key={s.label} className="field-section">
+          <legend>{sentenceCase(s.label)}</legend>
+          {s.fields.map(customField)}
+        </fieldset>
+      ))}
 
       <datalist id="slack-timezones">
         {TIMEZONES.map((tz) => (
@@ -394,17 +454,14 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
         </ul>
       )}
 
-      {session && (
+      {/* The actions show only once the card has edits. */}
+      {dirty && (
         <div className="form-actions">
-          {dirty && (
-            <>
-              <span className="status">{problems.length ? 'Fix the highlighted fields to save' : 'Unsaved changes'}</span>
-              <button type="button" className="btn" disabled={saving} onClick={revert}>
-                Revert
-              </button>
-            </>
-          )}
-          <button type="submit" className="btn btn-primary" disabled={!canSave} style={{ minWidth: 96 }}>
+          <span className="status">{problems.length ? 'Fix the highlighted fields to save' : 'Unsaved changes'}</span>
+          <button type="button" className="btn" disabled={saving} onClick={revert}>
+            Revert
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={!canSave}>
             {saving ? 'Saving…' : 'Save'}
           </button>
         </div>

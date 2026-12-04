@@ -112,7 +112,7 @@ export function ColumnsMenu({ view, all, onView, onAddTemplate, onEditTemplate, 
     >
       <Popover.Trigger asChild>{children}</Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content className="popover menu-pop columns-menu" side="bottom" align="start" sideOffset={6} collisionPadding={12} aria-label="Columns">
+        <Popover.Content className="popover menu-pop columns-menu" side="bottom" align="start" sideOffset={4} collisionPadding={12} aria-label="Columns">
           <label className="menu-search">
             <Search size={12} aria-hidden />
             <input placeholder="Find a field" aria-label="Find a field" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -158,7 +158,7 @@ export function ColumnsMenu({ view, all, onView, onAddTemplate, onEditTemplate, 
                 })}
               </section>
             ))}
-            {q && shownRows.length === 0 && hiddenSections.length === 0 && <p className="menu-empty">No fields match</p>}
+            {q && shownRows.length === 0 && hiddenSections.length === 0 && <p className="menu-empty">No matching fields</p>}
           </div>
           {view.templateColumns && (
             <Popover.Close asChild>

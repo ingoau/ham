@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ExternalLink, Lock, MessageSquare, MoreHorizontal, Plus, RotateCw, Settings, ShieldCheck, Tag, UserPlus, X } from 'lucide-react'
+import { ExternalLink, ListFilter, MessageSquare, MoreHorizontal, Plus, RotateCw, Settings, ShieldCheck, Tag, Trash2, UserPlus, X } from 'lucide-react'
 import { Toaster, toast } from 'sonner'
 import { FIXED_FIELDS, checkValue, fieldValue, isSlackField, slackCustomFields, type FieldDef } from '@shared/fields'
 import {
-  EMPTY_FILTER,
   isPending,
+  slackIdOf,
   type Account,
   type AccountFilter,
   type AccountGroup,
@@ -15,20 +15,24 @@ import {
   type SlackFieldDef,
   type TemplateColumn,
   type ViewSettings,
-  DEFAULT_VIEW
+  DEFAULT_VIEW,
+  EMPTY_FILTER,
+  PANEL_HEIGHT_SHARE
 } from '@shared/types'
 import { contextFor, linkProblem, setTemplateFields, type BulkPlan } from './bulk'
-import { allColumns, needsAttention, pendingKey, sortValue, splitPendingKey, visibleColumns, type CellContext, type Column } from './columns'
+import { allColumns, needsAttention, pendingKey, sortFor, sortValue, splitPendingKey, visibleColumns, type CellContext, type Column } from './columns'
 import { useStableCallback } from './hooks'
 import { useLatched } from './latch'
+import { DialogSlot } from './components/DialogSlot'
+import { McpApprovalDialog } from './components/McpApprovalDialog'
 import { accountMenu, chipMenu, choiceFor, groupItems, sectionMenu, slackTargets, swapped, tagItems, tagMenu } from './menus'
 import { shortcutText } from './shortcuts'
 import { useTemplates } from './templates'
 import { useBulkJob } from './useBulkJob'
 import { usePendingEdits } from './usePendingEdits'
-import { bestName, displayName, formatDate } from './util'
-import { buildView, type GroupModel, type TemplateValues } from './view'
-import { applyChoice, newViewId, snapshot, type ViewChoice } from './views'
+import { bestName } from './util'
+import { badgeFor, buildView, type GroupModel, type TemplateValues } from './view'
+import { applyChoice, newViewId, snapshot, viewChoices, type ViewChoice } from './views'
 import { AccountGrid, type GridEdit, type SectionMove } from './components/AccountGrid'
 import { AppSheets, type Sheet } from './components/AppSheets'
 import { Avatar } from './components/Avatar'
@@ -43,10 +47,12 @@ import { ProfileForm, type ProfileFormHandle } from './components/ProfileForm'
 import { QuickSettings } from './components/QuickSettings'
 import { ReviewChangesDialog, type ReviewRow } from './components/ReviewChangesDialog'
 import { SessionCard } from './components/SessionCard'
-import { SlackBulkDialog, SlackLaunchDialog } from './components/SlackDialogs'
+import { SlackBulkDialog, SlackLaunchDialog, SlackSignOutAllDialog } from './components/SlackDialogs'
 import { SlackProfileCard, type SlackProfileHandle } from './components/SlackProfileCard'
 import { setSlackCompletions } from './components/TemplateInput'
 import { SignOutDialog } from './components/SignOutDialog'
+import { StatusChip } from './components/StatusChip'
+import { statusLabel } from './status'
 import { TagDot } from './components/Tags'
 import { TemplateColumnDialog } from './components/TemplateColumnDialog'
 import { Toolbar } from './components/Toolbar'
@@ -78,7 +84,7 @@ const remembered = {
 const isEditable = (el: Element | null) =>
   !!el && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el as HTMLElement).isContentEditable)
 
-const busyToast = () => void toast('Wait for the current update to finish')
+const busyToast = () => void toast.info('Wait for the current update to finish')
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** Render the template grouping, by account id. */
@@ -126,10 +132,13 @@ export function App() {
   const [app, setApp] = useState<AppState | null>(null)
   // The account in the panel; null when the panel is closed.
   const [selectedId, setSelectedId] = useState<string | null>(() => remembered.get('selected'))
+  /** An account an agent asked HAM to show, until it can be (see the effect by overlayOpen). */
+  const [showId, setShowId] = useState<string | null>(null)
   const [sheet, setSheet] = useState<Sheet>(null)
   const [confirmSignOut, setConfirmSignOut] = useState<Account[] | null>(null)
   const [slackConfirm, setSlackConfirm] = useState<Account | null>(null)
   const [slackBulkConfirm, setSlackBulkConfirm] = useState<Account[] | null>(null)
+  const [slackSignOutAll, setSlackSignOutAll] = useState<Account[] | null>(null)
   // What to do once unsaved profile edits are discarded.
   const [discard, setDiscard] = useState<{ run(): void } | null>(null)
   const [nameDialog, setNameDialog] = useState<NameDialog | null>(null)
@@ -149,16 +158,24 @@ export function App() {
   const signOutLatch = useLatched(confirmSignOut)
   const slackLatch = useLatched(slackConfirm)
   const slackBulkLatch = useLatched(slackBulkConfirm)
+  const slackSignOutAllLatch = useLatched(slackSignOutAll)
   const discardLatch = useLatched(discard)
   const nameLatch = useLatched(nameDialog)
   const tplLatch = useLatched(tplDialog)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  /** Where a key outside the grid moved the grid's cursor (a new object each time). */
+  const [cursorTo, setCursorTo] = useState<{ id: string } | null>(null)
+  const [gridArrow, setGridArrow] = useState<{ key: string; shift: boolean } | null>(null)
   const [filterOpen, setFilterOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   // Accounts a settled cell range covers: with nothing ticked, they're the selection.
   const [rangeRows, setRangeRows] = useState<string[]>([])
+  // The column a cell range spans, when it's just one: the bulk editor starts on its field.
+  const [rangeCol, setRangeCol] = useState<string | undefined>(undefined)
   const [collapse, setCollapse] = useState(0)
+  // Bumped by the toolbar's error chip: the grid moves to the first invalid cell.
+  const [showError, setShowError] = useState(0)
   const [anchor, setAnchor] = useState<string | null>(null)
   // The grid's cursor row, for ⌘I and Space.
   const cursorRow = useRef<string | null>(remembered.get('selected'))
@@ -182,7 +199,7 @@ export function App() {
       else if (event.type === 'toast') {
         if (event.kind === 'success') toast.success(event.text)
         else if (event.kind === 'error') toast.error(event.text)
-        else toast(event.text)
+        else toast.info(event.text)
       }
     })
   }, [])
@@ -312,13 +329,17 @@ export function App() {
       const ordered = ids.map((id) => byId.get(id)).filter((a): a is Account => !!a)
       const rest = s.accounts.filter((a) => !ids.includes(a.id))
       const list = [...ordered, ...rest].map((a) =>
-        moved?.id !== a.id ? a : moved.pinned ? { ...a, pinned: true } : { ...a, pinned: false, groupId: moved.groupId }
+        moved?.id !== a.id ? a : moved.pinned ? { ...a, pinned: true } : { ...a, pinned: false, groupId: moved.groupId === undefined ? a.groupId : moved.groupId }
       )
       const view = s.view.sortBy === 'manual' ? s.view : { ...s.view, sortBy: 'manual' as const, sortDir: 'asc' as const }
       return { ...s, accounts: list, view }
     })
     if (moved?.pinned) void window.ham.accounts.setPinned([moved.id], true)
-    else if (moved) void window.ham.accounts.setGroup([moved.id], moved.groupId)
+    else if (moved) {
+      const { groupId } = moved
+      if (groupId === undefined) void window.ham.accounts.setPinned([moved.id], false)
+      else void window.ham.accounts.setGroup([moved.id], groupId)
+    }
     void window.ham.accounts.reorder(ids)
     if (app && app.view.sortBy !== 'manual') void window.ham.settings.setView({ ...app.view, sortBy: 'manual', sortDir: 'asc' })
   }
@@ -367,7 +388,7 @@ export function App() {
     const members = accounts.filter((a) => a.groupId === group.id).map((a) => a.id)
     const at = groups.findIndex((g) => g.id === group.id)
     void window.ham.groups.remove(group.id)
-    toast(`Deleted “${group.name}”`, {
+    toast.success(`Deleted “${group.name}”`, {
       action: {
         label: 'Undo',
         onClick: async () => {
@@ -398,7 +419,7 @@ export function App() {
     const members = section.rows.map((r) => r.account)
     const own = section.groupId ? groups.find((g) => g.id === section.groupId) : undefined
     const at = own ? groups.indexOf(own) : -1
-    const choice = await window.ham.ui.contextMenu(sectionMenu(section, groups, own))
+    const choice = await window.ham.ui.contextMenu(sectionMenu(section, groups, own, app?.view.groupBy === 'none' || app?.view.groupBy === 'flat'))
     if (!app) return
     switch (choice) {
       case 'toggle':
@@ -461,7 +482,7 @@ export function App() {
     const at = tags.findIndex((t) => t.id === tag.id)
     const wasFiltered = !!app?.view.filter.tags.includes(tag.id)
     void window.ham.tags.remove(tag.id)
-    toast(`Deleted “${tag.name}”`, {
+    toast.success(`Deleted “${tag.name}”`, {
       action: {
         label: 'Undo',
         onClick: async () => {
@@ -517,16 +538,29 @@ export function App() {
   }
 
   const openHca = (account: Account) => {
-    if (account.status !== 'signed-in') return void toast('Sign in to open Hack Club Auth')
+    if (account.status !== 'signed-in') return void toast.info('Sign in to open Hack Club Auth')
     void window.ham.dashboard.popOut(account.id)
   }
 
-  /** Right-click: on the selection (ticked accounts, or the cell range), or just the row clicked. Ticks are left alone. */
-  const showContextMenu = async (account: Account, inRange = false) => {
+  /** Refresh several profiles, one after another, with one toast at the end. */
+  const refreshMany = async (list: Account[]) => {
+    let failed = 0
+    for (const a of list) {
+      const r = await window.ham.accounts.refresh(a.id).catch(() => ({ ok: false }))
+      if (!r.ok) failed++
+    }
+    if (failed) toast.error(`Couldn’t refresh ${failed} of ${list.length}`)
+    else toast.success(`Refreshed ${list.length} ${list.length === 1 ? 'account' : 'accounts'}`)
+  }
+
+  /** Right-click: on the selection (ticked accounts, or the cell range), or just the row clicked. Ticks are left alone. `fromPanel`: the open account's ⋯ button. */
+  const showContextMenu = async (account: Account, inRange = false, fromPanel = false) => {
     const sel = picked.size > 0 ? picked : new Set(inRange ? rangeRows : [])
     const many = sel.has(account.id) && sel.size > 1
     const list = many ? accounts.filter((a) => sel.has(a.id)) : [account]
-    const choice = await window.ham.ui.contextMenu(accountMenu({ account, list, many, picked, groups, tags, draggable: viewModel.draggable }))
+    // Move Up/Down only in your own order: a drag can still switch a sorted list to it, but a menu item shouldn't.
+    const draggable = viewModel.draggable && app?.view.sortBy === 'manual'
+    const choice = await window.ham.ui.contextMenu(accountMenu({ account, list, many, picked, groups, tags, draggable, open: !fromPanel, shown: !bulkMode && selectedId === account.id }))
     if (handleGroupChoice(choice, list) || handleTagChoice(choice, list)) return
     switch (choice) {
       case 'open':
@@ -544,6 +578,7 @@ export function App() {
       case 'slack-tokens':
         return setSheet({ kind: 'slack-tokens', account })
       case 'refresh':
+        if (many) return void refreshMany(list.filter((a) => a.status === 'signed-in'))
         return void window.ham.accounts.refresh(account.id).then((r) => (r.ok ? toast.success('Profile is up to date') : toast.error('Couldn’t refresh')))
       case 'sign-in':
         return void window.ham.accounts.signInAgain(list.filter((a) => a.status === 'signed-out').map((a) => a.id))
@@ -555,12 +590,18 @@ export function App() {
       case 'select':
         return togglePick(account.id, false)
       case 'deselect':
-        return setPicked(new Set())
+        return clearSelection()
       case 'export':
         return void exportAccounts(list)
       case 'copy':
         await window.ham.copyText(list.map((a) => a.email).join('\n'))
         return void toast.success(list.length > 1 ? `Copied ${list.length} emails` : 'Copied')
+      case 'copy-slack-id': {
+        const ids = list.map(slackIdOf).filter((id): id is string => !!id)
+        if (!ids.length) return
+        await window.ham.copyText(ids.join('\n'))
+        return void toast.success(ids.length > 1 ? `Copied ${ids.length} Slack IDs` : 'Copied Slack ID')
+      }
       case 'remove':
         if (many) return confirmRemove(list)
         if (isPending(account.status)) return void remove(account)
@@ -571,13 +612,16 @@ export function App() {
   /** Right-click on a column header. */
   const showHeaderMenu = async (column: Column) => {
     if (!app) return
+    const sort = sortFor(column)
     const items = [
-      { id: 'hide', label: 'Hide column', enabled: column.id !== 'name' },
-      { id: 'reset-width', label: 'Reset width', enabled: app.view.colWidths[column.id] !== undefined },
-      ...(column.kind === 'template' ? [{ id: 'edit', label: 'Edit template…' }] : [])
+      ...(sort ? [{ id: 'sort-asc', label: 'Sort Ascending' }, { id: 'sort-desc', label: 'Sort Descending' }, { type: 'separator' as const }] : []),
+      { id: 'hide', label: 'Hide Column', enabled: column.id !== 'name' },
+      { id: 'reset-width', label: 'Reset Width', enabled: app.view.colWidths[column.id] !== undefined },
+      ...(column.kind === 'template' ? [{ id: 'edit', label: 'Edit Template…' }] : [])
     ]
     const choice = await window.ham.ui.contextMenu(items)
-    if (choice === 'hide') setView({ ...app.view, columns: app.view.columns.filter((c) => c !== column.id) })
+    if (choice === 'sort-asc' || choice === 'sort-desc') setView({ ...app.view, sortBy: sort, sortDir: choice === 'sort-asc' ? 'asc' : 'desc' })
+    else if (choice === 'hide') setView({ ...app.view, columns: app.view.columns.filter((c) => c !== column.id) })
     else if (choice === 'reset-width') setView({ ...app.view, colWidths: Object.fromEntries(Object.entries(app.view.colWidths).filter(([c]) => c !== column.id)) })
     else if (choice === 'edit' && column.template) setTplDialog({ column: column.template })
   }
@@ -604,20 +648,32 @@ export function App() {
 
   const status = selected?.status
   const pending = !!selected && isPending(selected.status)
-  const signedOut = status === 'signed-out'
   const signedIn = status === 'signed-in'
   const bulkMode = picked.size > 0 || rangeRows.length > 1
+  /** An agent's request for Slack tokens is waiting: its dialog sits over everything. */
+  const approving = (app?.mcp.pending.length ?? 0) > 0
   const overlayOpen =
     sheet !== null ||
     confirmSignOut !== null ||
     paletteOpen ||
     slackConfirm !== null ||
     slackBulkConfirm !== null ||
+    slackSignOutAll !== null ||
     filterOpen ||
     discard !== null ||
     nameDialog !== null ||
     tplDialog !== null ||
-    reviewOpen
+    reviewOpen ||
+    approving
+
+  // An agent asked to show an account: once nothing's in the way and the account has arrived.
+  const selectLatest = useRef(select)
+  selectLatest.current = select
+  useEffect(() => {
+    if (!showId || overlayOpen || !accounts.some((a) => a.id === showId)) return
+    setShowId(null)
+    selectLatest.current(showId)
+  }, [showId, overlayOpen, accounts])
   const mod = mac ? '⌘' : 'Ctrl+'
 
   const refresh = async () => {
@@ -656,10 +712,10 @@ export function App() {
     const r = await window.ham.accounts.importConfirm(summary.token, applyView)
     setSheet(null)
     if (!r.ok) return void toast.error(r.message)
-    if (r.added > 0) toast(`Adding ${r.added} ${r.added === 1 ? 'account' : 'accounts'}`)
+    if (r.added > 0) toast.info(`Adding ${r.added} ${r.added === 1 ? 'account' : 'accounts'}`)
     else if (applyView) toast.success('View settings applied')
     // Every new account was added some other way in the meantime.
-    else toast('Already in HAM')
+    else toast.info('Already in HAM')
   }
 
   const addEmails = async (emails: string[]) => {
@@ -668,9 +724,9 @@ export function App() {
     if (added[0]) select(added[0])
     else if (existing[0]) {
       select(existing[0])
-      toast('That account is already here')
+      toast.info('That account is already here')
     }
-    if (added.length > 1) toast(`Adding ${added.length} accounts`)
+    if (added.length > 1) toast.info(`Adding ${added.length} accounts`)
   }
 
   /**
@@ -685,7 +741,7 @@ export function App() {
     if (!removed) return
     if (account.status === 'signed-in') {
       if (serverSignedOut) toast.success(`Signed out of ${account.email}`)
-      else toast(`Removed ${account.email}`, { description: "HAM couldn't reach the server, so the session will expire on its own." })
+      else toast.info(`Removed ${account.email}`, { description: "HAM couldn't reach the server, so the session will expire on its own." })
     }
     if (selectedId === account.id) setSelectedId(null)
   }
@@ -743,6 +799,30 @@ export function App() {
     }
   }
 
+  /** Ask before signing every account signed in to Slack out of it. */
+  const askSignOutSlackAll = () => {
+    const list = accounts.filter((a) => a.slack.session)
+    if (list.length === 0) return void toast.info('No accounts are signed in to Slack')
+    if (bulk.isRunning()) return busyToast()
+    setSlackSignOutAll(list)
+  }
+
+  /** Sign accounts out of Slack, a few at a time, with a progress pill. */
+  const signOutSlackMany = async (list: Account[]) => {
+    const outcome = await bulk.run({
+      label: 'Signing out of Slack',
+      items: list,
+      concurrency: 4,
+      fn: (a) => window.ham.accounts.signOutSlack(a.id)
+    })
+    if (!outcome) return busyToast()
+    const done = outcome.results.filter((r) => r.ok).length
+    const failed = outcome.results.length - done
+    const stopped = outcome.stopped ? 'Stopped. ' : ''
+    const text = `${stopped}Signed out of Slack on ${plural(done, 'account')}${failed ? ` · ${failed} failed` : ''}`
+    ;(failed ? toast.error : stopped ? toast.info : toast.success)(text)
+  }
+
   /** Sign in to Slack on several accounts, asking first if that would make Slack accounts. */
   const askSignInSlack = (list: Account[]) => {
     const targets = slackTargets(list)
@@ -769,8 +849,8 @@ export function App() {
     const stopped = outcome.stopped ? 'Stopped. ' : ''
     const problems = [failed && `${failed} couldn’t`, signedOut && `${signedOut} signed out of Hack Club`].filter(Boolean).join(' · ')
     const text = `${stopped}Signed in to Slack on ${signedIn} ${signedIn === 1 ? 'account' : 'accounts'}${problems ? ` · ${problems}` : ''}`
-    const description = failed ? 'Launch Slack on those to finish.' : undefined
-    ;(failed || signedOut ? toast.error : stopped ? toast : toast.success)(text, { description })
+    const description = failed ? 'Open Slack on those to finish.' : undefined
+    ;(failed || signedOut ? toast.error : stopped ? toast.info : toast.success)(text, { description })
   }
 
   /** Save field values on one account: the local name in HAM, Hack Club fields in one save, Slack fields in another. Returns the field ids that saved. */
@@ -854,6 +934,11 @@ export function App() {
     edits.forget([...edits.pending.keys()].filter((k) => !live.has(k) && gone(k)))
   }, [reviewRows, edits, customFields, accounts, fieldById])
   const invalidEdits = reviewRows.filter((r) => r.problem).length
+  // The grid marks a cell invalid for the same reasons the review does (a Slack link's halves included).
+  const gridCtx: CellContext = useMemo(
+    () => ({ ...cellCtx, problems: new Map(reviewRows.filter((r) => r.problem).map((r) => [r.key, r.problem])) }),
+    [cellCtx, reviewRows]
+  )
 
   /** Apply the grid's edits (all but invalid ones), then offer Undo. */
   const applyEdits = async () => {
@@ -909,48 +994,27 @@ export function App() {
     if (!edit.verb) return
     const skipped = edit.skipped ? ` · ${edit.skipped} read-only` : ''
     if (n === 0 && !edit.skipped) return
-    toast(`${edit.verb} ${plural(edit.values.size, 'cell')}${skipped}`, { action: n ? { label: 'Undo', onClick: () => edits.undo() } : undefined })
+    // While edits wait, the toolbar has its own Undo: the toast only offers one when that's gone (the edit put every value back).
+    const undo = n > 0 && edits.count() === 0
+    toast.success(`${edit.verb} ${plural(edit.values.size, 'cell')}${skipped}`, { action: undo ? { label: 'Undo', onClick: () => edits.undo() } : undefined })
   }
 
   const undoEdit = () => {
-    if (!edits.undo()) toast('Nothing to undo')
+    if (!edits.undo()) toast.info('Nothing to undo')
   }
   const redoEdit = () => {
-    if (!edits.redo()) toast('Nothing to redo')
+    if (!edits.redo()) toast.info('Nothing to redo')
   }
   const discardEdits = () => {
     const n = edits.discard()
-    if (n) toast(`Discarded ${plural(n, 'change')}`, { action: { label: 'Undo', onClick: () => edits.undo() } })
+    if (n) toast.success(`Discarded ${plural(n, 'change')}`, { action: { label: 'Undo', onClick: () => edits.undo() } })
   }
 
-  /** Save one field across accounts (bulk edit), one at a time, with the progress pill. */
-  const runBulk = async (label: string, field: FieldDef, items: { account: Account; value: string }[], undoable: boolean) => {
-    const result = await runWrites(
-      label,
-      items.map(({ account, value }) => ({ account, values: [[field, value]] as [FieldDef, string][] }))
-    )
-    if (!result) return busyToast()
-    const previous = result.done.map((d) => ({ account: d.account, value: d.before }))
-    const done = previous.length
-    const text = `${result.stopped ? 'Stopped. ' : ''}Updated ${done} ${done === 1 ? 'account' : 'accounts'}${result.failed ? ` · ${result.failed} failed` : ''}`
-    if (undoable && done > 0) {
-      toast.success(text, {
-        duration: 8000,
-        action: { label: 'Undo', onClick: () => void runBulk(`Undoing ${field.name.toLowerCase()}`, field, previous, false) }
-      })
-    } else if (done > 0 || result.failed) {
-      ;(result.failed ? toast.error : toast.success)(undoable ? text : `Changes undone on ${done} ${done === 1 ? 'account' : 'accounts'}`)
-    }
+  /** Bulk edit stages its values as the grid's own edits: they show in the grid and wait for Apply. */
+  const stageBulk = (field: FieldDef, plan: BulkPlan) => {
+    onGridEdit({ values: new Map(plan.changes.map((c) => [pendingKey(c.account.id, field.id), c.next])), skipped: 0, verb: 'Added' })
   }
-
-  const applyBulk = (field: FieldDef, plan: BulkPlan) => {
-    void runBulk(
-      `Updating ${field.name.toLowerCase()}`,
-      field,
-      plan.changes.map((c) => ({ account: c.account, value: c.next })),
-      true
-    )
-  }
+  const stagedValue = useCallback((accountId: string, fieldId: string) => edits.pending.get(pendingKey(accountId, fieldId)), [edits.pending])
 
   // ---------- views and template columns ----------
   const chooseView = (choice: ViewChoice) => app && setView(applyChoice(app.view, choice))
@@ -972,9 +1036,9 @@ export function App() {
     if (!app || !choice.saved) return
     const items = [
       { id: 'rename', label: 'Rename…' },
-      { id: 'update', label: 'Save current layout to this view' },
+      { id: 'update', label: 'Save Current Layout to This View' },
       { type: 'separator' as const },
-      { id: 'delete', label: 'Delete view' }
+      { id: 'delete', label: 'Delete View' }
     ]
     const pick = await window.ham.ui.contextMenu(items)
     if (pick === 'rename') setNameDialog({ kind: 'rename-view', id: choice.id, name: choice.name })
@@ -982,7 +1046,7 @@ export function App() {
     else if (pick === 'delete') {
       const before = app.view.savedViews
       setView({ ...app.view, savedViews: before.filter((s) => s.id !== choice.id), activeView: app.view.activeView === choice.id ? 'all' : app.view.activeView })
-      toast(`Deleted “${choice.name}”`, {
+      toast.success(`Deleted “${choice.name}”`, {
         action: {
           label: 'Undo',
           onClick: async () => {
@@ -1049,6 +1113,9 @@ export function App() {
 
   // Menu commands and shortcuts. Kept in a ref so the listener sees fresh state.
   menuRef.current = (command: MenuCommand) => {
+    if (command.type === 'show-account') return setShowId(command.id)
+    // Nothing opens or changes behind the Slack tokens dialog.
+    if (approving) return
     if (command.type === 'open-palette') {
       if (sheet === null && confirmSignOut === null && discard === null) setPaletteOpen((o) => !o)
       return
@@ -1110,6 +1177,7 @@ export function App() {
         if (target) select(target)
         break
       }
+
       case 'deselect-all':
         clearSelection()
         break
@@ -1130,6 +1198,9 @@ export function App() {
       case 'sign-out':
         confirmRemove(targets())
         break
+      case 'slack-sign-out-all':
+        askSignOutSlackAll()
+        break
       case 'export-accounts':
         void exportAccounts(null)
         break
@@ -1137,6 +1208,95 @@ export function App() {
         void importAccounts()
         break
     }
+  }
+
+  /** The account a bare key acts on: the cursor's while accounts are selected (ticks or a cell range), else the open one (or the cursor's). */
+  const keyAccount = () => {
+    const atCursor = accounts.find((x) => x.id === cursorRow.current)
+    return bulkMode ? atCursor : (selected ?? atCursor)
+  }
+
+  /** With no panel open the grid holds the keyboard: put focus back there (a toolbar button that just went away would leave it on the page). */
+  const refocusGrid = () => {
+    if (!bulkMode && !selected) document.querySelector<HTMLElement>('.grid-sink')?.focus({ preventScroll: true })
+  }
+
+  /** Go to an account by key: while accounts are selected or no panel is open only the grid cursor moves (so X can tick it), otherwise it opens. */
+  const goTo = (id: string) => {
+    if (bulkMode || !selected) {
+      cursorRow.current = id
+      setCursorTo({ id })
+    } else if (id !== selected?.id) select(id)
+  }
+
+  /**
+   * ⌃1–9 on macOS and Alt+1–9 elsewhere switch views, in the Views menu's order (⌘1–9 / Ctrl+1–9 open accounts).
+   * Bare keys outside the grid and text fields (in the grid, letters start editing and the arrows move the cursor):
+   * ↑/↓ and J/K go to the previous or next account, G / ⇧G (Home/End) to the first or last; with no panel open they move
+   * the grid cursor instead, and the arrows hand the keyboard back to the grid. A and S open Hack Club Auth
+   * and Slack; C copies emails, E edits the local name, X ticks the account; / searches and ? shows the shortcuts.
+   */
+  const accountKey = (e: KeyboardEvent, inGrid: boolean | undefined): boolean => {
+    if (e.defaultPrevented || overlayOpen) return false
+    const digit = /^Digit([1-9])$/.exec(e.code)
+    if (digit && !e.shiftKey && !e.metaKey && (mac ? e.ctrlKey && !e.altKey : e.altKey && !e.ctrlKey)) {
+      e.preventDefault()
+      const choice = app && viewChoices(app.view)[Number(digit[1]) - 1]
+      if (choice) chooseView(choice)
+      return true
+    }
+    if (inGrid || e.metaKey || e.ctrlKey || e.altKey) return false
+    const el = document.activeElement
+    if (isEditable(el) || el?.closest('select, [role="menu"], [role="listbox"], [role="tablist"], [role="radiogroup"], [role="slider"], [role="separator"], [role="dialog"]')) return false
+    if (!bulkMode && !selected && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      e.preventDefault()
+      setGridArrow({ key: e.key, shift: e.shiftKey })
+      return true
+    }
+    // Layouts differ on whether / and ? need Shift, so those two ignore it.
+    if (e.key === '/' || e.key === '?') {
+      e.preventDefault()
+      if (e.key === '/') setPaletteOpen(true)
+      else openShortcuts()
+      return true
+    }
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key
+    const order = viewModel.order
+    const last = order.length - 1
+    // ⇧G is the only bare key that takes Shift.
+    const jump = key === 'g' ? (e.shiftKey ? last : 0) : e.shiftKey ? null : key === 'Home' ? 0 : key === 'End' ? last : null
+    const step = e.shiftKey ? 0 : key === 'ArrowDown' || key === 'j' ? 1 : key === 'ArrowUp' || key === 'k' ? -1 : 0
+    if (jump !== null || step) {
+      e.preventDefault()
+      if (order.length === 0) return true
+      const from = (bulkMode ? cursorRow.current : (selected?.id ?? cursorRow.current)) ?? ''
+      const i = order.indexOf(from)
+      let next = jump ?? (i < 0 ? (step > 0 ? 0 : last) : Math.min(last, Math.max(0, i + step)))
+      // An account in a collapsed section isn't in `order`: step to the nearest shown one past it.
+      const hidden = jump === null && i < 0 ? viewModel.visible.indexOf(from) : -1
+      if (hidden >= 0) {
+        const at = (id: string) => viewModel.visible.indexOf(id)
+        const found = step > 0 ? order.findIndex((id) => at(id) > hidden) : order.findLastIndex((id) => at(id) < hidden)
+        next = found >= 0 ? found : step > 0 ? last : 0
+      }
+      goTo(order[next])
+      return true
+    }
+    if (e.shiftKey || e.repeat || !['a', 's', 'c', 'e', 'x'].includes(key)) return false
+    e.preventDefault()
+    if (key === 'c') {
+      const list = targets()
+      if (list.length > 0) void window.ham.copyText(list.map((a) => a.email).join('\n')).then(() => toast.success(list.length > 1 ? `Copied ${list.length} emails` : 'Copied'))
+      return true
+    }
+    const a = keyAccount()
+    if (!a) return true
+    if (key === 'a') openHca(a)
+    else if (key === 'e') setSheet({ kind: 'local-name', account: a })
+    else if (key === 'x') togglePick(a.id, false)
+    else if (a.status !== 'signed-in') toast.info('Sign in to open Slack')
+    else launchSlack(a)
+    return true
   }
 
   // Esc reverts unsaved profile changes, or closes the panel.
@@ -1150,9 +1310,10 @@ export function App() {
       else pickAll()
       return
     }
+    if (accountKey(e, inGrid)) return
     if (e.key !== 'Escape' || e.defaultPrevented || overlayOpen) return
     const reverted = [formRef.current?.revert(), slackRef.current?.revert()].some(Boolean)
-    if (reverted) return void toast('Changes reverted')
+    if (reverted) return void toast.success('Changes reverted')
     // Esc keeps a selection of accounts (⇧⌘A clears it), and closes the panel from the grid.
     if (picked.size === 0 && selected && (inGrid || !isEditable(document.activeElement))) closePanel()
   })
@@ -1166,13 +1327,19 @@ export function App() {
   const view = app.view
   // The selection the bulk panel works on: ticked accounts, or the rows a cell range covers.
   const selectionIds = picked.size > 0 ? picked : new Set(rangeRows)
-  const pickedAccounts = accounts.filter((a) => selectionIds.has(a.id))
+  // In the grid's order, top to bottom (ticked accounts it doesn't show go last).
+  const gridAt = new Map(viewModel.visible.map((id, i) => [id, i]))
+  const pickedAccounts = accounts
+    .filter((a) => selectionIds.has(a.id))
+    .sort((x, y) => (gridAt.get(x.id) ?? gridAt.size) - (gridAt.get(y.id) ?? gridAt.size))
   const attention = accounts.filter(needsAttention).length
   const showPanel = bulkMode || !!selected
   // A drag can't outlive the panel.
   if (!showPanel && livePanel !== null) setLivePanel(null)
-  const panelSize = livePanel ?? clampPanel(view.panel, view.panel === 'right' ? view.panelWidth : view.panelHeight)
+  const panelSize =
+    livePanel ?? clampPanel(view.panel, view.panel === 'right' ? view.panelWidth : view.panelHeight || Math.round(window.innerHeight * PANEL_HEIGHT_SHARE))
 
+  const filteredEmpty = accounts.length > 0 && viewModel.filtering && viewModel.visible.length === 0
   const empty =
     accounts.length === 0 ? (
       <div className="empty">
@@ -1183,16 +1350,46 @@ export function App() {
         <button className="btn btn-primary" onClick={() => setSheet({ kind: 'add', mode: 'one' })}>
           Add accounts
         </button>
-        {app.info.mock && <p className="demo-note">Demo mode: nothing is sent to auth.hackclub.com.</p>}
       </div>
-    ) : viewModel.filtering && viewModel.visible.length === 0 ? (
-      <div className="empty small">
-        <p className="list-empty">No accounts match this filter.</p>
-        <button className="btn btn-small" onClick={() => setFilter(EMPTY_FILTER)}>
+    ) : filteredEmpty ? (
+      <div className="empty">
+        <div className="glyph">
+          <ListFilter size={30} strokeWidth={1.8} aria-hidden />
+        </div>
+        <h1>No matching accounts</h1>
+        <button className="btn btn-primary" onClick={() => setFilter(EMPTY_FILTER)}>
           Clear filter
         </button>
       </div>
     ) : null
+
+  // The open account's tags: under the header on the right, in it along the bottom.
+  const bottom = view.panel === 'bottom'
+  const tagList =
+    selected && !(pending && tagsOf(selected).length === 0) ? (
+      <div className="tag-list" aria-label="Tags" role="group">
+        {tagsOf(selected).map((t) => (
+          <button key={t.id} className="tag-chip" aria-haspopup="menu" onClick={() => void showChipMenu(selected, t)}>
+            <TagDot tag={t} />
+            {t.name}
+          </button>
+        ))}
+        {!pending && (
+          <button
+            className={`tag-chip add${tagsOf(selected).length ? ' icon-only' : ''}`}
+            aria-haspopup="menu"
+            aria-label="Add tag"
+            onClick={() => void showTagPicker([selected])}
+          >
+            {tagsOf(selected).length ? <Plus size={12} aria-hidden /> : <Tag size={11} aria-hidden />}
+            {!tagsOf(selected).length && 'Add tag'}
+          </button>
+        )}
+      </div>
+    ) : null
+
+  // A pending account's grid status pill, beside its email in the header.
+  const statusPill = selected && pending ? <StatusChip label={badgeFor(selected, inboxOn)?.label ?? statusLabel(selected)} /> : null
 
   const panel = bulkMode ? (
     <div className="panel-body">
@@ -1207,30 +1404,42 @@ export function App() {
         onSignInAgain={() => {
           const ids = pickedAccounts.filter((a) => a.status === 'signed-out').map((a) => a.id)
           void window.ham.accounts.signInAgain(ids)
-          toast(`Signing in ${ids.length} ${ids.length === 1 ? 'account' : 'accounts'} again`)
+          toast.info(`Signing in ${ids.length} ${ids.length === 1 ? 'account' : 'accounts'} again`)
         }}
         onSignOut={() => confirmRemove(pickedAccounts)}
-        onApply={applyBulk}
+        onStage={stageBulk}
+        staged={stagedValue}
         fields={allFieldDefs}
         customFields={customFields}
+        rangeField={picked.size === 0 ? columns.find((c) => c.id === rangeCol)?.field : undefined}
       />
     </div>
   ) : selected ? (
     <>
       <header className="panel-header">
-        <Avatar account={selected} size={34} />
+        <Avatar account={selected} size={bottom ? 24 : 34} />
         <div className="who">
-          <h1 className="selectable">{selected.fresh && pending ? selected.email : bestName(selected)}</h1>
-          <span className="email selectable">
-            {pending
-              ? status === 'failed' || status === 'stuck'
-                ? 'Couldn’t add this account'
-                : 'Adding this account'
-              : displayName(selected) !== bestName(selected)
-                ? `${displayName(selected)} · ${selected.email}`
-                : selected.email}
-          </span>
+          {selected.fresh && pending ? (
+            <div className="who-line">
+              <h1 className="selectable">{selected.email}</h1>
+              {statusPill}
+            </div>
+          ) : (
+            <>
+              <h1 className="selectable">{bestName(selected)}</h1>
+              {pending ? (
+                <div className="who-line">
+                  <span className="email selectable">{selected.email}</span>
+                  {statusPill}
+                </div>
+              ) : (
+                <span className="email selectable">{selected.email}</span>
+              )}
+            </>
+          )}
         </div>
+        {/* Along the bottom, one row: the tags sit in the header. */}
+        {bottom && tagList}
         <div className="panel-actions">
           {signedIn && (
             <button className="icon-btn" aria-label="Refresh" title={`Refresh (${mod}R)`} onClick={() => void refresh()} disabled={refreshing}>
@@ -1238,7 +1447,7 @@ export function App() {
             </button>
           )}
           {/* Everything else for the account (Slack tokens among it), as on a right-click. */}
-          <button className="icon-btn" aria-label="More actions" title="More actions" aria-haspopup="menu" onClick={() => void showContextMenu(selected)}>
+          <button className="icon-btn" aria-label="More actions" title="More actions" aria-haspopup="menu" onClick={() => void showContextMenu(selected, false, true)}>
             <MoreHorizontal size={15} aria-hidden />
           </button>
           <button className="icon-btn" aria-label="Close panel" title="Close (Esc)" onClick={closePanel}>
@@ -1246,80 +1455,68 @@ export function App() {
           </button>
         </div>
       </header>
-      <div className="panel-sub">
-        <div className="tag-list" aria-label="Tags" role="group">
-          {tagsOf(selected).map((t) => (
-            <button key={t.id} className="tag-chip" aria-haspopup="menu" onClick={() => void showChipMenu(selected, t)}>
-              <TagDot tag={t} />
-              {t.name}
-            </button>
-          ))}
-          <button
-            className={`tag-chip add${tagsOf(selected).length ? ' icon-only' : ''}`}
-            aria-haspopup="menu"
-            aria-label="Add tag"
-            onClick={() => void showTagPicker([selected])}
-          >
-            {tagsOf(selected).length ? <Plus size={12} aria-hidden /> : <Tag size={11} aria-hidden />}
-            {!tagsOf(selected).length && 'Add tag'}
-          </button>
-        </div>
-      </div>
-      <div className="panel-body">
+      {!bottom && tagList && <div className="panel-sub">{tagList}</div>}
+      {/* Once the cards scroll under the header, the header gets a divider (a class on the panel, so scrolling doesn't re-render). */}
+      <div className="panel-body" onScroll={(e) => e.currentTarget.parentElement?.classList.toggle('scrolled', e.currentTarget.scrollTop > 0)}>
         {pending ? (
           <PendingPane
             account={selected}
             inbox={app.inbox}
-            onRemove={() => void remove(selected)}
             onOpenSettings={() => setSheet({ kind: 'settings', section: 'inbox' })}
           />
         ) : (
           <>
-            {signedOut && (
-              <div className="banner warn">
-                <Lock size={16} aria-hidden />
-                <span className="text">
-                  <strong>This account is signed out</strong>
-                  <span>Its session ended on {formatDate(selected.expiresAt)}.</span>
-                </span>
-                <button className="btn btn-primary btn-small" onClick={() => void window.ham.accounts.restart(selected.id)}>
-                  Sign in again
-                </button>
+            {/* Along the bottom, the cards flow into columns: short ones stack. */}
+            <div className="panel-cards">
+              <ProfileForm ref={formRef} account={selected} onSaved={onSaved} />
+              <div className="panel-stack">
+                <SlackProfileCard
+                  // One form per account: a save that finishes after switching can't touch another account's form.
+                  key={selected.id}
+                  ref={slackRef}
+                  account={selected}
+                  custom={customFields}
+                  accounts={accounts}
+                  onSignIn={() => askSignInSlack([selected])}
+                  onOpenSlack={() => launchSlack(selected)}
+                  onSaved={(text, kind) => (kind === 'success' ? toast.success(text) : toast.error(text))}
+                />
+                <LocalNameCard account={selected} />
               </div>
-            )}
-            <ProfileForm ref={formRef} account={selected} onSaved={onSaved} />
-            <SlackProfileCard
-              // One form per account: a save that finishes after switching can't touch another account's form.
-              key={selected.id}
-              ref={slackRef}
-              account={selected}
-              custom={customFields}
-              accounts={accounts}
-              onLaunch={() => launchSlack(selected)}
-              onSignOut={() => signOutSlack(selected)}
-              onSaved={(text, kind) => (kind === 'success' ? toast.success(text) : toast.error(text))}
-            />
-            <LocalNameCard account={selected} />
-            <SessionCard account={selected} onSignOut={() => confirmRemove([selected])} />
+              <SessionCard account={selected} onSignInAgain={() => void window.ham.accounts.restart(selected.id)} />
+            </div>
           </>
         )}
       </div>
-      {signedIn && (
-        <footer className="panel-footer" aria-label="Open the account">
-          <span className="label">Open in</span>
-          {/* The two places the account opens in its own window. */}
-          <button className="btn btn-small" onClick={() => launchSlack(selected)}>
-            <MessageSquare size={12} aria-hidden />
-            Slack
-            <ExternalLink size={11} aria-hidden className="muted" />
+      <footer className="panel-footer" aria-label="Account actions">
+        {signedIn && (
+          <>
+            {/* The two places the account opens in its own window. */}
+            <button className="btn btn-small" onClick={() => launchSlack(selected)} title={`Open Slack (${shortcutText('slack', mac)})`}>
+              <MessageSquare size={12} aria-hidden />
+              Slack
+              <ExternalLink size={11} aria-hidden className="muted" />
+            </button>
+            <button className="btn btn-small" onClick={() => openHca(selected)} title={`Open Hack Club Auth (${shortcutText('hca', mac)})`}>
+              <ShieldCheck size={12} aria-hidden />
+              Hack Club Auth
+              <ExternalLink size={11} aria-hidden className="muted" />
+            </button>
+          </>
+        )}
+        <span className="spacer" />
+        {/* A new account has no session yet, so it's removed (after the confirm); signing in again is only cancelled. */}
+        {pending && !selected.fresh ? (
+          <button className="btn btn-small" onClick={() => void remove(selected)}>
+            Cancel
           </button>
-          <button className="btn btn-small" onClick={() => openHca(selected)} title={`Open Hack Club Auth (${shortcutText('hca', mac)})`}>
-            <ShieldCheck size={12} aria-hidden />
-            Hack Club Auth
-            <ExternalLink size={11} aria-hidden className="muted" />
+        ) : (
+          <button className="btn btn-small btn-danger" onClick={() => confirmRemove([selected])}>
+            <Trash2 size={12} aria-hidden />
+            Remove…
           </button>
-        </footer>
-      )}
+        )}
+      </footer>
     </>
   ) : null
 
@@ -1333,13 +1530,10 @@ export function App() {
         attention={attention}
         shown={viewModel.visible.length}
         filtering={viewModel.filtering}
+        filteredEmpty={filteredEmpty}
         filterOpen={filterOpen}
         onFilterOpen={setFilterOpen}
         onFilter={setFilter}
-        onNewTag={() => {
-          setFilterOpen(false)
-          setSheet({ kind: 'tag', tag: null, ids: [], fromFilter: true })
-        }}
         onTagMenu={(t) => void showTagMenu(t)}
         onView={setView}
         onChooseView={chooseView}
@@ -1352,8 +1546,16 @@ export function App() {
         onEditTemplate={(c) => c.template && setTplDialog({ column: c.template })}
         pending={reviewRows.length}
         invalid={invalidEdits}
-        onUndo={undoEdit}
-        onDiscard={discardEdits}
+        onUndo={() => {
+          undoEdit()
+          // Only once the last edit is undone: until then the button stays, for another press.
+          if (edits.count() === 0) refocusGrid()
+        }}
+        onShowError={() => setShowError((n) => n + 1)}
+        onDiscard={() => {
+          discardEdits()
+          refocusGrid()
+        }}
         onApply={() => setReviewOpen(true)}
         progress={bulk.progress}
         onCancelProgress={bulk.cancel}
@@ -1362,6 +1564,7 @@ export function App() {
         filterKey={shortcutText('filter', mac)}
         onOpenPalette={() => setPaletteOpen(true)}
         onAdd={() => setSheet({ kind: 'add', mode: 'one' })}
+        demo={app.info.mock}
         settings={
           <QuickSettings app={app} onView={setView} onShortcuts={openShortcuts} onAllSettings={() => setSheet({ kind: 'settings' })}>
             <button className="icon-btn" aria-label="Settings" title={`Settings (${shortcutText('settings', mac)})`}>
@@ -1394,12 +1597,15 @@ export function App() {
             draggable={viewModel.draggable}
             columns={columns}
             view={view}
-            ctx={cellCtx}
+            ctx={gridCtx}
             tags={tags}
             inboxOn={inboxOn}
             selectedId={bulkMode ? null : (selected?.id ?? null)}
             picked={picked}
+            rangeIsSelection={picked.size === 0 && rangeRows.length > 1}
             initialRow={selected?.id ?? cursorRow.current}
+            cursorTo={cursorTo}
+            arrowKey={gridArrow}
             onOpen={select}
             onCursorRow={onCursorRow}
             onTogglePanel={(id) => togglePanel(id)}
@@ -1407,15 +1613,15 @@ export function App() {
             onEdit={onGridEdit}
             onUndo={undoEdit}
             onRedo={redoEdit}
-            onReadOnly={(why) => toast(why)}
-            onCopied={(n) => toast(`Copied ${plural(n, 'cell')}`)}
+            onReadOnly={(why) => toast.info(why)}
+            onCopied={(n) => toast.success(`Copied ${plural(n, 'cell')}`)}
             onContextMenu={(a, inRange) => void showContextMenu(a, inRange)}
             onGroupMenu={(g) => void showGroupMenu(g)}
             onHeaderMenu={(c) => void showHeaderMenu(c)}
             onView={(v) => {
               // Sorting from a header leaves your own order: say so, with a way back.
               if (view.sortBy === 'manual' && v.sortBy !== 'manual')
-                toast('Sorted by a column', {
+                toast.info('Sorted by a column', {
                   // From the view as it is then (columns may have moved since).
                   action: { label: 'Use my order', onClick: () => appRef.current && setView({ ...appRef.current.view, sortBy: 'manual', sortDir: 'asc' }) }
                 })
@@ -1433,23 +1639,21 @@ export function App() {
               if (picked.size > 0 || rangeRows.length > 1) run()
               else changePicked(run)
             }}
-            onRangeRows={(ids) => {
+            onRangeRows={(ids, col) => {
+              const apply = () => {
+                setRangeRows(ids)
+                setRangeCol(col)
+              }
               // Several rows replace the open account's forms with the bulk editor: ask first if they have edits.
-              if (ids.length > 1 && picked.size === 0 && rangeRows.length < 2) leaveProfile(() => setRangeRows(ids))
-              else setRangeRows(ids)
+              if (ids.length > 1 && picked.size === 0 && rangeRows.length < 2) leaveProfile(apply)
+              else apply()
             }}
             collapse={collapse}
+            showError={showError}
+            onErrorHidden={() => setReviewOpen(true)}
             onClearSelection={clearSelection}
             empty={empty}
           />
-          {bulkMode && (
-            <div className="selection-bar" role="status">
-              <span className="selection-count">{selectionIds.size} selected</span>
-              <button className="icon-btn small" aria-label="Clear selection" onClick={clearSelection}>
-                <X size={13} aria-hidden />
-              </button>
-            </div>
-          )}
         </div>
         {showPanel && (
           <PanelSplitter
@@ -1473,107 +1677,152 @@ export function App() {
 
       <Toaster position="bottom-center" theme={app.theme} closeButton={false} duration={3200} />
 
-      <CommandPalette
-        open={paletteOpen}
-        onOpenChange={setPaletteOpen}
-        accounts={accounts}
-        tags={tags}
-        selectedId={selected?.id ?? null}
-        mod={mod}
-        onSelectAccount={select}
-        onAction={onPalette}
-      />
+      <DialogSlot>
+        {app.mcp.pending[0] && <McpApprovalDialog key={app.mcp.pending[0].id} request={app.mcp.pending[0]} lock={app.lock} more={app.mcp.pending.length - 1} />}
+      </DialogSlot>
 
-      <AppSheets
-        latch={sheetLatch}
-        app={app}
-        inboxOn={inboxOn}
-        onSheet={setSheet}
-        onView={setView}
-        onAddEmails={(emails) => void addEmails(emails)}
-        onCreateGroup={(name, ids) => void createGroup(name, ids)}
-        onSaveTag={(tag, ids, name, color) => void saveTag(tag, ids, name, color)}
-        onImport={confirmImport}
-      />
-      <ReviewChangesDialog open={reviewOpen} rows={reviewRows} onApply={() => void applyEdits()} onClose={() => setReviewOpen(false)} />
-      {nameLatch.value && (
-        <GroupNameDialog
-          key={nameLatch.n}
-          open={nameLatch.open}
-          initial={nameLatch.value.kind === 'rename-view' ? nameLatch.value.name : ''}
-          count={0}
-          title={nameLatch.value.kind === 'rename-view' ? 'Rename view' : 'Save view'}
-          submitLabel={nameLatch.value.kind === 'rename-view' ? 'Rename' : 'Save'}
-          onClose={() => setNameDialog(null)}
-          onSubmit={(name) => {
-            const d = nameLatch.value!
-            setNameDialog(null)
-            if (d.kind === 'save-view') saveViewAs(name)
-            else setView({ ...view, savedViews: view.savedViews.map((s) => (s.id === d.id ? { ...s, name } : s)) })
-          }}
-        />
-      )}
-      {tplLatch.value && (
-        <TemplateColumnDialog
-          key={tplLatch.n}
-          open={tplLatch.open}
-          column={tplLatch.value.column}
+      <DialogSlot>
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
           accounts={accounts}
-          custom={customFields}
-          onClose={() => setTplDialog(null)}
-          onSave={(v) => saveTemplateColumn(tplLatch.value!.column, v)}
-          onDelete={() => tplLatch.value!.column && deleteTemplateColumn(tplLatch.value!.column)}
+          tags={tags}
+          selectedId={selected?.id ?? null}
+          mac={mac}
+          inboxOn={inboxOn}
+          onSelectAccount={select}
+          onAction={onPalette}
         />
-      )}
-      {signOutLatch.value && (
-        <SignOutDialog
-          key={signOutLatch.n}
-          open={signOutLatch.open}
-          accounts={signOutLatch.value}
-          onCancel={() => setConfirmSignOut(null)}
-          onConfirm={async () => {
-            const list = signOutLatch.value!
-            if (list.length === 1) return remove(list[0], true)
-            // Many: close now and carry on in the background with a progress pill.
-            setConfirmSignOut(null)
-            void removeMany(list)
+      </DialogSlot>
+
+      <DialogSlot>
+        <AppSheets
+          latch={sheetLatch}
+          app={app}
+          inboxOn={inboxOn}
+          onSheet={setSheet}
+          onView={setView}
+          onAddEmails={(emails) => void addEmails(emails)}
+          onCreateGroup={(name, ids) => void createGroup(name, ids)}
+          onSaveTag={(tag, ids, name, color) => void saveTag(tag, ids, name, color)}
+          onImport={confirmImport}
+        />
+      </DialogSlot>
+      <DialogSlot>
+        <ReviewChangesDialog
+          open={reviewOpen}
+          rows={reviewRows}
+          onApply={() => void applyEdits()}
+          onClose={() => setReviewOpen(false)}
+          onCloseAutoFocus={(e) => {
+            // Not back to Apply, which goes away once the changes are in.
+            if (bulkMode || selected) return
+            e.preventDefault()
+            refocusGrid()
           }}
         />
-      )}
-      {slackLatch.value && (
-        <SlackLaunchDialog
-          key={slackLatch.n}
-          open={slackLatch.open}
-          account={slackLatch.value}
-          onClose={() => setSlackConfirm(null)}
-          onLaunch={(a) => void window.ham.accounts.launchSlack(a.id)}
-        />
-      )}
-      {slackBulkLatch.value && (
-        <SlackBulkDialog
-          key={slackBulkLatch.n}
-          open={slackBulkLatch.open}
-          accounts={slackBulkLatch.value}
-          onClose={() => setSlackBulkConfirm(null)}
-          onSignIn={(list) => void signInSlackMany(list)}
-        />
-      )}
-      {discardLatch.value && (
-        <DiscardDialog
-          key={discardLatch.n}
-          open={discardLatch.open}
-          onCancel={() => {
-            setDiscard(null)
-            // A cell range that would have replaced the forms goes back to the cursor.
-            setCollapse((n) => n + 1)
-          }}
-          onDiscard={() => {
-            const next = discardLatch.value!
-            setDiscard(null)
-            next.run()
-          }}
-        />
-      )}
+      </DialogSlot>
+      <DialogSlot>
+        {nameLatch.value && (
+          <GroupNameDialog
+            key={nameLatch.n}
+            open={nameLatch.open}
+            initial={nameLatch.value.kind === 'rename-view' ? nameLatch.value.name : ''}
+            count={0}
+            title={nameLatch.value.kind === 'rename-view' ? 'Rename view' : 'Save view'}
+            submitLabel={nameLatch.value.kind === 'rename-view' ? 'Rename' : 'Save'}
+            onClose={() => setNameDialog(null)}
+            onSubmit={(name) => {
+              const d = nameLatch.value!
+              setNameDialog(null)
+              if (d.kind === 'save-view') saveViewAs(name)
+              else setView({ ...view, savedViews: view.savedViews.map((s) => (s.id === d.id ? { ...s, name } : s)) })
+            }}
+          />
+        )}
+      </DialogSlot>
+      <DialogSlot>
+        {tplLatch.value && (
+          <TemplateColumnDialog
+            key={tplLatch.n}
+            open={tplLatch.open}
+            column={tplLatch.value.column}
+            accounts={accounts}
+            custom={customFields}
+            onClose={() => setTplDialog(null)}
+            onSave={(v) => saveTemplateColumn(tplLatch.value!.column, v)}
+            onDelete={() => tplLatch.value!.column && deleteTemplateColumn(tplLatch.value!.column)}
+          />
+        )}
+      </DialogSlot>
+      <DialogSlot>
+        {signOutLatch.value && (
+          <SignOutDialog
+            key={signOutLatch.n}
+            open={signOutLatch.open}
+            accounts={signOutLatch.value}
+            onCancel={() => setConfirmSignOut(null)}
+            onConfirm={async () => {
+              const list = signOutLatch.value!
+              if (list.length === 1) return remove(list[0], true)
+              // Many: close now and carry on in the background with a progress pill.
+              setConfirmSignOut(null)
+              void removeMany(list)
+            }}
+          />
+        )}
+      </DialogSlot>
+      <DialogSlot>
+        {slackLatch.value && (
+          <SlackLaunchDialog
+            key={slackLatch.n}
+            open={slackLatch.open}
+            account={slackLatch.value}
+            onClose={() => setSlackConfirm(null)}
+            onLaunch={(a) => void window.ham.accounts.launchSlack(a.id)}
+          />
+        )}
+      </DialogSlot>
+      <DialogSlot>
+        {slackBulkLatch.value && (
+          <SlackBulkDialog
+            key={slackBulkLatch.n}
+            open={slackBulkLatch.open}
+            accounts={slackBulkLatch.value}
+            onClose={() => setSlackBulkConfirm(null)}
+            onSignIn={(list) => void signInSlackMany(list)}
+          />
+        )}
+      </DialogSlot>
+      <DialogSlot>
+        {slackSignOutAllLatch.value && (
+          <SlackSignOutAllDialog
+            key={slackSignOutAllLatch.n}
+            open={slackSignOutAllLatch.open}
+            accounts={slackSignOutAllLatch.value}
+            onClose={() => setSlackSignOutAll(null)}
+            onSignOut={(list) => void signOutSlackMany(list)}
+          />
+        )}
+      </DialogSlot>
+      <DialogSlot>
+        {discardLatch.value && (
+          <DiscardDialog
+            key={discardLatch.n}
+            open={discardLatch.open}
+            onCancel={() => {
+              setDiscard(null)
+              // A cell range that would have replaced the forms goes back to the cursor.
+              setCollapse((n) => n + 1)
+            }}
+            onDiscard={() => {
+              const next = discardLatch.value!
+              setDiscard(null)
+              next.run()
+            }}
+          />
+        )}
+      </DialogSlot>
     </div>
   )
 }

@@ -34,10 +34,18 @@ type ConnState = Pick<InboxStatus, 'state' | 'error'>
 
 function friendly(err: unknown): string {
   const e = err as { authenticationFailed?: boolean; code?: string; message?: string; responseText?: string }
-  if (e?.authenticationFailed) return 'The email address or app password was rejected.'
-  if (e?.code === 'ENOTFOUND') return "Can't find that IMAP server."
-  if (e?.code === 'ECONNREFUSED' || e?.code === 'ETIMEDOUT') return "Can't connect to that IMAP server."
+  if (e?.authenticationFailed) return 'The email address or app password was rejected'
+  if (e?.code === 'ENOTFOUND') return "Can't find that IMAP server"
+  if (e?.code === 'ECONNREFUSED' || e?.code === 'ETIMEDOUT') return "Can't connect to that IMAP server"
   return e?.responseText || e?.message || 'Unknown IMAP error'
+}
+
+/** The link form's field an IMAP error points at, to mark it. */
+function fieldOf(err: unknown): 'password' | 'host' | undefined {
+  const e = err as { authenticationFailed?: boolean; code?: string }
+  if (e?.authenticationFailed) return 'password'
+  if (e?.code === 'ENOTFOUND' || e?.code === 'ECONNREFUSED' || e?.code === 'ETIMEDOUT') return 'host'
+  return undefined
 }
 
 function makeClient(host: string, port: number, user: string, pass: string): ImapFlow {
@@ -355,7 +363,7 @@ class InboxConnection {
   /** Add the addresses Hack Club Auth and Slack mail went to; a message if this inbox couldn't be searched. */
   async collect(found: FoundSet): Promise<string | null> {
     const client = this.client
-    if (!client) return this.state.error ?? 'The inbox isn’t connected right now.'
+    if (!client) return this.state.error ?? 'The inbox isn’t connected right now'
     try {
       for (const f of await this.folders(client)) {
         const lock = await client.getMailboxLock(f.path, { readOnly: true })
@@ -470,16 +478,16 @@ export class InboxService {
   }
 
   /** Link another inbox; the same address again replaces its password and server. */
-  async link(input: ImapLinkInput): Promise<{ ok: true; id: string } | { ok: false; message: string }> {
+  async link(input: ImapLinkInput): Promise<{ ok: true; id: string } | { ok: false; message: string; field?: 'password' | 'host' }> {
     const hp = parseHostPort(input.host)
-    if (!hp) return { ok: false, message: 'Enter a server like imap.example.com:993' }
+    if (!hp) return { ok: false, message: 'Enter a server like imap.example.com:993', field: 'host' }
     if (!this.mock && !safeStorage.isEncryptionAvailable()) {
-      return { ok: false, message: "This computer can't encrypt the password, so HAM won't store it." }
+      return { ok: false, message: "This computer can't encrypt the password, so HAM won't store it" }
     }
     const email = input.email.trim().toLowerCase()
     const resets = this.resets
     if (this.mock) {
-      if (input.password === 'wrong') return { ok: false, message: 'The email address or app password was rejected.' }
+      if (input.password === 'wrong') return { ok: false, message: 'The email address or app password was rejected', field: 'password' }
     } else {
       // Test the credentials before saving anything.
       const probe = makeClient(hp.host, hp.port, email, input.password)
@@ -490,11 +498,11 @@ export class InboxService {
         await probe.logout()
       } catch (err) {
         probe.close()
-        return { ok: false, message: friendly(err) }
+        return { ok: false, message: friendly(err), field: fieldOf(err) }
       }
     }
     // Everything was unlinked (a lock reset) while the password was being checked.
-    if (resets !== this.resets) return { ok: false, message: 'Linking was cancelled.' }
+    if (resets !== this.resets) return { ok: false, message: 'Linking was cancelled' }
     const before = this.store.inboxes.find((i) => i.email === email)
     const settings: InboxSettings = {
       id: before?.id ?? randomUUID(),
@@ -507,7 +515,7 @@ export class InboxService {
       folders: before && before.host === hp.host ? before.folders : []
     }
     await this.conns.get(settings.id)?.disconnect(true)
-    if (resets !== this.resets) return { ok: false, message: 'Linking was cancelled.' }
+    if (resets !== this.resets) return { ok: false, message: 'Linking was cancelled' }
     this.store.inboxes = before ? this.store.inboxes.map((i) => (i.id === before.id ? settings : i)) : [...this.store.inboxes, settings]
     await this.open(settings.id)
     return { ok: true, id: settings.id }
@@ -565,7 +573,7 @@ export class InboxService {
   async findAddresses(ids?: string[]): Promise<FindResult> {
     const linked = this.store.inboxes
     const chosen = ids ? linked.filter((i) => ids.includes(i.id)) : linked
-    if (chosen.length === 0) return { ok: false, message: linked.length ? 'Choose an inbox to search.' : 'Link an inbox first.' }
+    if (chosen.length === 0) return { ok: false, message: linked.length ? 'Choose an inbox to search' : 'Link an inbox first' }
     const found = new FoundSet()
     if (this.mock) {
       await new Promise((r) => setTimeout(r, 900))
@@ -575,7 +583,7 @@ export class InboxService {
     const results = await Promise.all(
       chosen.map(async (i) => {
         const conn = this.conns.get(i.id)
-        const message = conn ? await conn.collect(found) : 'The inbox isn’t connected right now.'
+        const message = conn ? await conn.collect(found) : 'The inbox isn’t connected right now'
         return { email: i.email, message }
       })
     )

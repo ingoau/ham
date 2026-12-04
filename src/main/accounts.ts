@@ -156,7 +156,7 @@ export class AccountService {
 
   async refresh(id: string): Promise<RefreshResult> {
     const a = this.store.find(id)
-    if (!a) return { ok: false, reason: 'unexpected', message: 'Account not found.' }
+    if (!a) return { ok: false, reason: 'unexpected', message: 'Account not found' }
     if (a.status !== 'signed-in') {
       // Slack's session outlives Hack Club's: its profile can still be read.
       if (a.slack.session) await this.refreshSlack(id)
@@ -175,7 +175,7 @@ export class AccountService {
     await this.refreshSlack(id)
     this.slack.autoSignIn([id])
     const next = this.store.find(id)
-    return next ? { ok: true, account: toPublic(next) } : { ok: false, reason: 'unexpected', message: 'Account not found.' }
+    return next ? { ok: true, account: toPublic(next) } : { ok: false, reason: 'unexpected', message: 'Account not found' }
   }
 
   /** Refresh every signed-in account, at most every five minutes unless forced. */
@@ -199,7 +199,7 @@ export class AccountService {
 
   async save(id: string, input: ProfileInput): Promise<SaveResult> {
     const a = this.store.find(id)
-    if (!a) return { ok: false, reason: 'unexpected', message: 'Account not found.' }
+    if (!a) return { ok: false, reason: 'unexpected', message: 'Account not found' }
     if (a.status !== 'signed-in') return { ok: false, reason: 'signed-out' }
     const messages: string[] = []
     if (!input.firstName.trim()) messages.push("First name can't be blank")
@@ -227,7 +227,8 @@ export class AccountService {
     const [cookie, slackId] = await Promise.all([backend.hasSlackSession(), backend.slackId()])
     const prev = this.store.find(id)?.slack ?? noSlack()
     if (slackId === undefined) return { ...prev, session: cookie, linked: cookie ? true : prev.linked }
-    return { ...prev, session: cookie, linked: slackId !== null || cookie, id: slackId ?? prev.id }
+    const linked = slackId !== null || cookie
+    return { ...prev, session: cookie, linked, id: slackId ?? (linked ? prev.id : undefined) }
   }
 
   /** Fold a Slack read into the account's latest Slack info (and the app's field list). */
@@ -268,13 +269,13 @@ export class AccountService {
     for (const key of Object.keys(changes)) {
       if ((STANDARD_KEYS as readonly string[]).includes(key) || ['tz', 'title', 'status_expiration'].includes(key)) continue
       const f = fields.get(key.split('.')[0])
-      if (!f || !f.editable || (f.kind === 'link') !== key.includes('.')) return 'That Slack field can’t be changed here.'
+      if (!f || !f.editable || (f.kind === 'link') !== key.includes('.')) return 'That Slack field can’t be changed here'
     }
-    if ('real_name' in changes && !changes.real_name.trim()) return "Full name can't be blank."
+    if ('real_name' in changes && !changes.real_name.trim()) return "Full name can't be blank"
     for (const f of fields.values()) {
       if (f.kind !== 'link' || !(`${f.id}.text` in changes || `${f.id}.url` in changes)) continue
       const value = (part: string) => (changes[`${f.id}.${part}`] ?? a.slack.profile[`${f.id}.${part}`] ?? '').trim()
-      if (value('text') && !value('url')) return `${f.label}: add a URL for the display text.`
+      if (value('text') && !value('url')) return `${f.label}: add a URL for the display text`
     }
     return null
   }
@@ -282,14 +283,14 @@ export class AccountService {
   saveSlack(id: string, changes: SlackProfile): Promise<SlackSaveResult> {
     return this.records.slackLocked(id, async (): Promise<SlackSaveResult> => {
       const a = this.store.find(id)
-      if (!a) return { ok: false, reason: 'rejected', message: 'Account not found.' }
+      if (!a) return { ok: false, reason: 'rejected', message: 'Account not found' }
       if (!a.slack.session) return { ok: false, reason: 'slack-signed-out' }
       const problem = this.slackChangeProblem(a, changes)
       if (problem) return { ok: false, reason: 'rejected', message: problem }
       if (Object.keys(changes).length === 0) return { ok: true, account: toPublic(a) }
       const result = await this.records.backend(a.partition).saveSlack(changes)
       const next = this.applySlackRead(id, result)
-      if (!next) return { ok: false, reason: 'rejected', message: 'Account not found.' }
+      if (!next) return { ok: false, reason: 'rejected', message: 'Account not found' }
       switch (result.kind) {
         case 'ok':
           return { ok: true, account: toPublic(next) }

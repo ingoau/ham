@@ -52,7 +52,7 @@ export class SlackApi {
       return await this.ses.fetch(url, { ...init, signal: AbortSignal.timeout(30_000), cache: 'no-store' } as RequestInit)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      throw new SlackNetworkError(/TimeoutError|aborted/i.test(msg) ? 'Slack took too long to respond.' : "Can't reach Slack. Check your internet connection.")
+      throw new SlackNetworkError(/TimeoutError|aborted/i.test(msg) ? 'Slack took too long to respond' : "Can't reach Slack. Check your internet connection.")
     }
   }
 

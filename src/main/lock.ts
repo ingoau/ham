@@ -23,7 +23,7 @@ const FIRST_WAIT = 30_000
 const LONGEST_WAIT = 15 * 60_000
 export const DEFAULT_IDLE_MINUTES = 15
 
-export type BiometryReason = 'unlock' | 'turn-on'
+export type BiometryReason = 'unlock' | 'turn-on' | 'approve-tokens'
 
 export interface Biometrics {
   kind: BiometryKind
@@ -154,12 +154,12 @@ export class LockService {
 
   private async verifyNow(password: string, andUnlock: boolean): Promise<LockResult> {
     const saved = this.store.lock
-    if (!saved) return { ok: false, message: 'There’s no app lock password.' }
+    if (!saved) return { ok: false, message: 'There’s no app lock password' }
     if (saved.retryAt > this.now()) return { ok: false, message: 'Too many tries. Wait, then try again.', retryAt: saved.retryAt }
     const right = await checkPassword(password, saved)
     // The settings may have changed while scrypt ran (another check, a reset).
     const current = this.store.lock
-    if (!current) return { ok: false, message: 'There’s no app lock password.' }
+    if (!current) return { ok: false, message: 'There’s no app lock password' }
     if (right) {
       if (current.failures || current.retryAt) this.store.lock = { ...current, failures: 0, retryAt: 0 }
       if (andUnlock && this.locked) this.open()
@@ -172,7 +172,7 @@ export class LockService {
     // Written now, so quitting straight after a wrong try doesn't lose it.
     this.store.flush()
     this.hooks.onChange()
-    return { ok: false, message: wait ? 'Wrong password. Too many tries: wait, then try again.' : 'Wrong password.', retryAt: retryAt || null }
+    return { ok: false, message: wait ? 'Wrong password. Too many tries: wait, then try again.' : 'Wrong password', retryAt: retryAt || null }
   }
 
   unlock(password: string): Promise<LockResult> {
@@ -181,33 +181,50 @@ export class LockService {
 
   async unlockWithBiometrics(): Promise<LockResult> {
     if (!this.locked) return { ok: true }
-    if (!this.status().biometrics || !this.biometrics) return { ok: false, message: 'Unlock with your password.' }
+    if (!this.status().biometrics || !this.biometrics) return { ok: false, message: 'Unlock with your password' }
     const passed = await this.biometrics.verify('unlock').catch(() => false)
     if (!passed) return { ok: false, message: '' }
     if (this.locked && this.enabled) this.open()
     return { ok: true }
   }
 
+  /**
+   * Check it's the person before something sensitive (handing Slack tokens to an agent), without
+   * unlocking anything. Wrong passwords count towards the wait, like unlocking. Always passes with no lock.
+   */
+  confirm(password: string): Promise<LockResult> {
+    if (!this.enabled) return Promise.resolve({ ok: true })
+    return this.verify(password, false)
+  }
+
+  /** Like confirm, with Touch ID or Windows Hello. A cancel comes back with an empty message. */
+  async confirmWithBiometrics(): Promise<LockResult> {
+    if (!this.enabled) return { ok: true }
+    if (!this.status().biometrics || !this.biometrics) return { ok: false, message: 'Enter your password' }
+    const passed = await this.biometrics.verify('approve-tokens').catch(() => false)
+    return passed ? { ok: true } : { ok: false, message: '' }
+  }
+
   /** Turn the lock on with a new password. HAM stays unlocked until it next locks. */
   async enable(password: string, idleMinutes: number): Promise<LockResult> {
-    if (this.enabled) return { ok: false, message: 'The app lock is already on.' }
-    if (password.length < MIN_LOCK_PASSWORD) return { ok: false, message: `Use at least ${MIN_LOCK_PASSWORD} characters.` }
+    if (this.enabled) return { ok: false, message: 'The app lock is already on' }
+    if (password.length < MIN_LOCK_PASSWORD) return { ok: false, message: `Use at least ${MIN_LOCK_PASSWORD} characters` }
     // It wouldn't be saved, so HAM wouldn't be locked next time.
-    if (this.store.problem?.kind === 'read-only') return { ok: false, message: 'HAM can’t save its settings, so it can’t keep a password.' }
+    if (this.store.problem?.kind === 'read-only') return { ok: false, message: 'HAM can’t save its settings, so it can’t keep a password' }
     const hashed = await hashPassword(password, this.options.kdf)
-    if (this.enabled) return { ok: false, message: 'The app lock is already on.' }
+    if (this.enabled) return { ok: false, message: 'The app lock is already on' }
     this.store.lock = { ...hashed, idleMinutes: validIdle(idleMinutes) ? idleMinutes : DEFAULT_IDLE_MINUTES, biometrics: false, failures: 0, retryAt: 0 }
     this.hooks.onChange()
     return { ok: true }
   }
 
   async changePassword(current: string, next: string): Promise<LockResult> {
-    if (next.length < MIN_LOCK_PASSWORD) return { ok: false, message: `Use at least ${MIN_LOCK_PASSWORD} characters.` }
+    if (next.length < MIN_LOCK_PASSWORD) return { ok: false, message: `Use at least ${MIN_LOCK_PASSWORD} characters` }
     const checked = await this.verify(current, false)
     if (!checked.ok) return checked
     const hashed = await hashPassword(next, this.options.kdf)
     const saved = this.store.lock
-    if (!saved) return { ok: false, message: 'There’s no app lock password.' }
+    if (!saved) return { ok: false, message: 'There’s no app lock password' }
     this.store.lock = { ...saved, ...hashed, failures: 0, retryAt: 0 }
     this.hooks.onChange()
     return { ok: true }
@@ -232,14 +249,14 @@ export class LockService {
   /** Turning it on asks for Touch ID or Windows Hello once, so it's known to work. */
   async setBiometrics(on: boolean): Promise<LockResult> {
     const saved = this.store.lock
-    if (!saved) return { ok: false, message: 'Set a password first.' }
+    if (!saved) return { ok: false, message: 'Set a password first' }
     if (on) {
       await this.refreshBiometry()
-      if (!this.biometrics || !this.biometryAvailable) return { ok: false, message: 'This computer can’t unlock HAM that way.' }
+      if (!this.biometrics || !this.biometryAvailable) return { ok: false, message: 'This computer can’t unlock HAM that way' }
       if (!(await this.biometrics.verify('turn-on').catch(() => false))) return { ok: false, message: '' }
     }
     const current = this.store.lock
-    if (!current) return { ok: false, message: 'Set a password first.' }
+    if (!current) return { ok: false, message: 'Set a password first' }
     this.store.lock = { ...current, biometrics: on }
     this.hooks.onChange()
     return { ok: true }

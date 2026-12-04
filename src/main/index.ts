@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, Menu, nativeImage, nativeTheme, net, powerM
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { IPC } from '@shared/ipc'
-import type { AppState, HamEvent, MenuCommand, Theme, UpdateInfo } from '@shared/types'
+import { MCP_TOKEN_FILE_MINUTES, type AppState, type HamEvent, type MenuCommand, type Theme, type UpdateInfo } from '@shared/types'
 import { AccountService } from './accounts'
 import { AuthClient } from './auth/client'
 import { systemBiometrics } from './biometrics'
@@ -12,6 +12,9 @@ import { InboxService } from './inbox'
 import { registerIpc } from './ipc'
 import { LockService } from './lock'
 import { isSafeExternalUrl } from './lockdown'
+import { McpService } from './mcp/server'
+import { TemplateWindow } from './mcp/template-window'
+import { TokenFiles } from './mcp/token-files'
 import { buildMenu } from './menu'
 import { RemoteService } from './remote/service'
 import { cancelHiddenSlack, closeAllSlack, signInSlackHidden } from './slack'
@@ -66,6 +69,12 @@ let lock: LockService
 let remote: RemoteService
 let dashboard: DashboardManager | null = null
 let update: UpdateInfo | null = null
+let mcp: McpService | null = null
+const tokenFiles = new TokenFiles(MCP_TOKEN_FILE_MINUTES * 60_000)
+// The template sandbox page, for the MCP server's templates (see mcp/template-window.ts).
+const templates = new TemplateWindow(() =>
+  !app.isPackaged && process.env.ELECTRON_RENDERER_URL ? `${process.env.ELECTRON_RENDERER_URL}/sandbox/index.html` : 'app://ham/sandbox/index.html'
+)
 let quitting = false
 let tray: Tray | null = null
 
@@ -80,6 +89,7 @@ function closeAccountWindows() {
   dashboard?.closeAll()
   closeAllSlack()
   cancelSlackTokenRuns()
+  mcp?.approvals.cancelAll()
   for (const w of BrowserWindow.getAllWindows()) {
     // Hidden Slack sign-ins carry on: nobody can see them, and they're never shown.
     if (w !== mainWindow && !w.isDestroyed() && !isBackgroundWindow(w)) w.destroy()
@@ -103,6 +113,7 @@ function state(): AppState {
     inboxes: inbox.list(),
     autoSlack: store.autoSlack,
     lock: lock.status(),
+    mcp: mcp ? mcp.status() : { enabled: false, port: store.mcp.port, key: '', approveTokens: true, state: 'off', error: null, url: '', pending: [], recent: [] },
     remote: remote.status()
   }
 }
@@ -278,6 +289,7 @@ function createWindow() {
   win.on('closed', () => {
     mainWindow = null
     cancelSlackTokenRuns()
+    templates.close()
     // Popped-out dashboards belong to this window's manager: don't leave them orphaned.
     dashboard?.closeAll()
     dashboard = null
@@ -285,6 +297,27 @@ function createWindow() {
     accounts.cancelSlackSignIns()
     cancelHiddenSlack()
   })
+}
+
+/** Bring HAM's window forward, opening it if it was closed (macOS keeps running without it). */
+function showMainWindow(): BrowserWindow {
+  if (!mainWindow) createWindow()
+  const win = mainWindow!
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+  if (process.platform === 'darwin') app.focus({ steal: true })
+  return win
+}
+
+/** Open an account in the panel, once the window can hear about it. */
+function showAccount(id: string) {
+  const fresh = !mainWindow
+  const win = showMainWindow()
+  const go = () => send({ type: 'menu', command: { type: 'show-account', id } })
+  // A new window has to load and subscribe first.
+  if (fresh || win.webContents.isLoading()) win.webContents.once('did-finish-load', () => setTimeout(go, 500))
+  else go()
 }
 
 /** Say once if the saved accounts couldn't be used as they were. */
@@ -398,12 +431,15 @@ function start() {
     powerMonitor.on('suspend', () => lock.lock())
     setInterval(() => lock.idleCheck(powerMonitor.getSystemIdleTime()), IDLE_CHECK_MS).unref()
 
-    registerIpc({
+    const actions = registerIpc({
       mock: MOCK,
       store,
       accounts,
       inbox,
       lock,
+      get mcp() {
+        return mcp!
+      },
       remote,
       mainWindow: () => mainWindow,
       dashboard: () => dashboard,
@@ -414,6 +450,25 @@ function start() {
       update: () => update,
       setUpdate: (u) => (update = u)
     })
+    mcp = new McpService({
+      version: app.getVersion(),
+      settings: () => store.mcp,
+      saveSettings: (s) => (store.mcp = s),
+      onChange: broadcastState,
+      onApprovalRequest: () => void showMainWindow(),
+      deps: {
+        accounts,
+        slackFields: () => store.slackFields,
+        view: () => store.view,
+        isLocked: () => lock.isLocked(),
+        render: (jobs) => templates.render(jobs),
+        tokenFiles,
+        showAccount,
+        ...actions
+      }
+    })
+    tokenFiles.sweep()
+    void mcp.sync()
     buildMenu(
       (command: MenuCommand) => send({ type: 'menu', command }),
       () => mainWindow,
@@ -448,6 +503,9 @@ function start() {
   app.on('before-quit', () => {
     quitting = true
     void remote?.close()
+    void mcp?.stop()
+    tokenFiles.removeAll()
+    templates.close()
     accounts?.stop()
     void inbox?.stop()
     store?.flush()

@@ -11,15 +11,15 @@ const pronouns = field('pronouns')
 describe('skipReason', () => {
   it('needs a Hack Club session for Hack Club fields', () => {
     expect(skipReason(acct(), first)).toBeNull()
-    expect(skipReason(acct({ status: 'signed-out' }), first)).toBe('Not signed in')
-    expect(skipReason(acct({ status: 'waiting' }), first)).toBe('Not signed in')
+    expect(skipReason(acct({ status: 'signed-out' }), first)).toBe('Signed out')
+    expect(skipReason(acct({ status: 'waiting' }), first)).toBe('Needs code')
   })
   it('lets local fields through whatever the status', () => {
     expect(skipReason(acct({ status: 'signed-out' }), local)).toBeNull()
   })
   it('needs a read Slack session for Slack fields', () => {
     expect(skipReason(acct({ slack: { linked: false, session: false, profile: {} } }), pronouns)).toBe('Not on Slack')
-    expect(skipReason(acct({ slack: { linked: true, session: false, profile: {} } }), pronouns)).toBe('Open Slack first')
+    expect(skipReason(acct({ slack: { linked: true, session: false, profile: {} } }), pronouns)).toBe('Slack signed out')
     expect(skipReason(acct({ slack: { linked: true, session: true, profile: {} } }), pronouns)).toBe('Refresh first')
     expect(skipReason(acct({ slack: { linked: true, session: true, profile: {}, fetchedAt: '2026-11-01T00:00:00Z' } }), pronouns)).toBeNull()
   })
@@ -61,7 +61,7 @@ describe('planBulk', () => {
       ['change', 'ANN'],
       ['same', 'No change'],
       ['invalid', "Can't be blank"],
-      ['skip', 'Not signed in']
+      ['skip', 'Signed out']
     ])
     expect(plan.changes).toEqual([{ account: change, prev: 'Ann', next: 'ANN' }])
     expect(plan.invalid).toBe(1)
@@ -87,6 +87,22 @@ describe('planBulk', () => {
   it('allows an empty local name (clears it)', () => {
     const a = acct({ localName: 'Old' })
     const plan = planBulk([a], local, [a], [{ ok: true, value: '' }])
-    expect(plan.rows[0]).toMatchObject({ kind: 'change', after: 'Empty' })
+    expect(plan.rows[0]).toMatchObject({ kind: 'change', after: '—' })
+  })
+  it('starts from staged edits: their value is current, and staging it again is no change', () => {
+    const a = acct({ id: 'a', firstName: 'Ann' })
+    const b = acct({ id: 'b', firstName: 'Bo' })
+    const staged = (id: string, fid: string) => (id === 'a' && fid === 'first' ? 'Annie' : undefined)
+    const { jobs } = bulkJobs([a, b], first, '{{ current }}', [], staged)
+    expect(jobs.map((j) => j.ctx.current)).toEqual(['Annie', 'Bo'])
+    const plan = planBulk([a, b], first, [a, b], [
+      { ok: true, value: 'Annie' },
+      { ok: true, value: 'Ann' }
+    ], staged)
+    expect(plan.rows.map((r) => [r.now, r.kind])).toEqual([
+      ['Annie', 'same'],
+      ['Bo', 'change']
+    ])
+    expect(plan.changes).toEqual([{ account: b, prev: 'Bo', next: 'Ann' }])
   })
 })

@@ -29,20 +29,22 @@ function loadHello(): HelloAddon | null {
   }
 }
 
+/** macOS words it as "HAM is trying to <reason>." */
+const TOUCH_ID_REASONS: Record<BiometryReason, string> = { unlock: 'unlock', 'turn-on': 'turn on Touch ID for HAM', 'approve-tokens': 'give an agent Slack tokens' }
+
 function touchId(): Biometrics {
   return {
     kind: 'touch-id',
     available: async () => systemPreferences.canPromptTouchID(),
-    // macOS words it as "HAM is trying to <reason>."
     verify: (reason) =>
-      systemPreferences.promptTouchID(reason === 'unlock' ? 'unlock' : 'turn on Touch ID for HAM').then(
+      systemPreferences.promptTouchID(TOUCH_ID_REASONS[reason]).then(
         () => true,
         () => false
       )
   }
 }
 
-const HELLO_MESSAGES: Record<BiometryReason, string> = { unlock: 'Unlock HAM', 'turn-on': 'Turn on Windows Hello for HAM' }
+const HELLO_MESSAGES: Record<BiometryReason, string> = { unlock: 'Unlock HAM', 'turn-on': 'Turn on Windows Hello for HAM', 'approve-tokens': 'Give an agent Slack tokens' }
 
 function windowsHello(window: () => BrowserWindow | null): Biometrics | null {
   const hello = loadHello()
