@@ -5,6 +5,16 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// The app's version follows the desktop's (package.json), or -PhamVersion=1.2.3.
+val hamVersion: String = (findProperty("hamVersion") as String?)
+    ?: Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(rootProject.file("../package.json").readText())!!.groupValues[1]
+val hamVersionCode: Int = Regex("""^(\d+)\.(\d+)\.(\d+)$""").matchEntire(hamVersion)
+    ?.destructured?.let { (major, minor, patch) -> major.toInt() * 1_000_000 + minor.toInt() * 1_000 + patch.toInt() }
+    ?: error("hamVersion must look like 1.2.3, not $hamVersion")
+
+// Release signing, from the environment (see android/README.md). Without it, release builds are unsigned.
+val signingStore: String? = System.getenv("HAM_SIGNING_STORE_FILE")?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "com.ingoau.ham"
     compileSdk = 37
@@ -14,12 +24,24 @@ android {
         applicationId = "com.ingoau.ham"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = hamVersionCode
+        versionName = hamVersion
+    }
+
+    signingConfigs {
+        if (signingStore != null) {
+            create("release") {
+                storeFile = file(signingStore)
+                storePassword = System.getenv("HAM_SIGNING_STORE_PASSWORD")
+                keyAlias = System.getenv("HAM_SIGNING_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "ham"
+                keyPassword = System.getenv("HAM_SIGNING_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: storePassword
+            }
+        }
     }
 
     buildTypes {
         release {
+            if (signingStore != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

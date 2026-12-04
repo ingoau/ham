@@ -98,6 +98,7 @@ class DesktopClient(
                 http.newCall(req).execute()
             } catch (e: IOException) {
                 // Wrong network, desktop off, or not the pinned certificate: try the next host.
+                android.util.Log.w("HamDesktop", "No answer from $host", e)
                 lastError = e
                 continue
             }
