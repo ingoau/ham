@@ -8,7 +8,8 @@ plugins {
 // The app's version follows the desktop's (package.json), or -PhamVersion=1.2.3.
 val hamVersion: String = (findProperty("hamVersion") as String?)
     ?: Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(rootProject.file("../package.json").readText())!!.groupValues[1]
-val hamVersionCode: Int = Regex("""^(\d+)\.(\d+)\.(\d+)$""").matchEntire(hamVersion)
+// A pre-release (1.2.3-beta.1) gets the same code as its release.
+val hamVersionCode: Int = Regex("""^(\d+)\.(\d+)\.(\d+)$""").matchEntire(hamVersion.substringBefore('-'))
     ?.destructured?.let { (major, minor, patch) -> major.toInt() * 1_000_000 + minor.toInt() * 1_000 + patch.toInt() }
     ?: error("hamVersion must look like 1.2.3, not $hamVersion")
 
