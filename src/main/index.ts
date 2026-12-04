@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, nativeTheme, net, powerMonitor, protocol, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { IPC } from '@shared/ipc'
@@ -16,6 +16,7 @@ import { McpService } from './mcp/server'
 import { TemplateWindow } from './mcp/template-window'
 import { TokenFiles } from './mcp/token-files'
 import { buildMenu } from './menu'
+import { RemoteService } from './remote/service'
 import { cancelHiddenSlack, closeAllSlack, signInSlackHidden } from './slack'
 import { isBackgroundWindow } from './windows'
 import { cancelSlackTokenRuns } from './slack-tokens'
@@ -65,6 +66,7 @@ let store: Store
 let accounts: AccountService
 let inbox: InboxService
 let lock: LockService
+let remote: RemoteService
 let dashboard: DashboardManager | null = null
 let update: UpdateInfo | null = null
 let mcp: McpService | null = null
@@ -73,6 +75,8 @@ const tokenFiles = new TokenFiles(MCP_TOKEN_FILE_MINUTES * 60_000)
 const templates = new TemplateWindow(() =>
   !app.isPackaged && process.env.ELECTRON_RENDERER_URL ? `${process.env.ELECTRON_RENDERER_URL}/sandbox/index.html` : 'app://ham/sandbox/index.html'
 )
+let quitting = false
+let tray: Tray | null = null
 
 function send(event: HamEvent) {
   // While locked, the window learns nothing about the accounts.
@@ -109,7 +113,8 @@ function state(): AppState {
     inboxes: inbox.list(),
     autoSlack: store.autoSlack,
     lock: lock.status(),
-    mcp: mcp ? mcp.status() : { enabled: false, port: store.mcp.port, key: '', approveTokens: true, state: 'off', error: null, url: '', pending: [], recent: [] }
+    mcp: mcp ? mcp.status() : { enabled: false, port: store.mcp.port, key: '', approveTokens: true, state: 'off', error: null, url: '', pending: [], recent: [] },
+    remote: remote.status()
   }
 }
 
@@ -123,6 +128,57 @@ function broadcastState() {
     dashboard?.prune(new Set(accounts.list().map((a) => a.id)))
     send({ type: 'state', state: state() })
   })
+}
+
+/**
+ * Windows and Linux quit when the last window closes. With a phone paired and
+ * Keep running on, closing the window leaves HAM running so the phone can sync:
+ * in the tray on Windows, minimised on Linux (where a tray often doesn't show).
+ */
+function keepsRunning(): boolean {
+  if (process.platform === 'darwin' || quitting) return false
+  const r = remote?.status()
+  return !!r && r.enabled && r.keepRunning && r.devices.length > 0
+}
+
+function showTray() {
+  if (tray || process.platform !== 'win32') return
+  tray = new Tray(nativeImage.createFromPath(join(RENDERER_DIR, 'tray.png')))
+  tray.setToolTip('HAM')
+  const open = () => {
+    if (!mainWindow) createWindow()
+    else mainWindow.show()
+    mainWindow?.focus()
+  }
+  tray.on('click', open)
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Open HAM', click: open },
+      { type: 'separator' },
+      { label: 'Quit HAM', click: () => app.quit() }
+    ])
+  )
+}
+
+/** Mock mode has no real sessions: stand-ins, so the phone has something to sync. */
+function mockCookies(partition: string) {
+  const expires = Math.floor(Date.now() / 1000) + 30 * 86_400
+  return [
+    { name: 'session_token', value: `mock-${partition}`, domain: 'auth.hackclub.com', hostOnly: true, path: '/', secure: true, httpOnly: true, expirationDate: expires, sameSite: 'lax' as const }
+  ]
+}
+
+/**
+ * Where the phone server keeps its key: safeStorage, or plain base64 in demo
+ * mode and in dev builds run with HAM_INSECURE_STORAGE=1 (for machines without
+ * a keyring; packaged builds ignore it). Null: Phone can't be turned on.
+ */
+function remoteCrypto() {
+  if (MOCK || (!app.isPackaged && process.env.HAM_INSECURE_STORAGE === '1')) {
+    return { encrypt: (t: string) => Buffer.from(t).toString('base64'), decrypt: (d: string) => Buffer.from(d, 'base64').toString() }
+  }
+  if (!safeStorage.isEncryptionAvailable()) return null
+  return { encrypt: (t: string) => safeStorage.encryptString(t).toString('base64'), decrypt: (d: string) => safeStorage.decryptString(Buffer.from(d, 'base64')) }
 }
 
 function applyTheme(theme: Theme) {
@@ -202,7 +258,15 @@ function createWindow() {
     const b = win.getNormalBounds()
     store.window = { x: b.x, y: b.y, width: b.width, height: b.height, maximized: win.isMaximized() }
   }
-  win.on('close', saveBounds)
+  win.on('close', (event) => {
+    saveBounds()
+    if (!keepsRunning()) return
+    event.preventDefault()
+    if (process.platform === 'win32') {
+      showTray()
+      win.hide()
+    } else win.minimize()
+  })
   // Windows shutdown or logoff: before-quit and will-quit never come, so write now.
   win.on('session-end', () => {
     saveBounds()
@@ -271,8 +335,12 @@ function reportStoreProblem(win: BrowserWindow) {
 
 function start() {
   app.on('second-instance', () => {
-    if (!mainWindow) return
+    if (!mainWindow) {
+      if (app.isReady()) createWindow()
+      return
+    }
     if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
     mainWindow.focus()
   })
 
@@ -316,14 +384,44 @@ function start() {
     )
     accounts.markExpired()
 
+    remote = new RemoteService({
+      load: () => store.remote,
+      save: (settings) => (store.remote = settings),
+      readOnly: () => store.readOnly,
+      crypto: remoteCrypto(),
+      accounts: {
+        find: (id) => store.find(id),
+        get groups() {
+          return accounts.groups
+        },
+        get tags() {
+          return accounts.tags
+        },
+        setLocalName: (id, name) => accounts.setLocalName(id, name),
+        setGroup: (ids, groupId) => accounts.setGroup(ids, groupId),
+        setPinned: (ids, pinned) => accounts.setPinned(ids, pinned),
+        setTag: (ids, tagId, on) => accounts.setTag(ids, tagId, on),
+        all: () => store.accounts,
+        refresh: (id) => accounts.refresh(id),
+        cookies: async (partition) => (MOCK ? mockCookies(partition) : session.fromPartition(partition).cookies.get({}))
+      },
+      isLocked: () => lock.isLocked(),
+      onChange: broadcastState
+    })
+    remote.setSlackFields(() => store.slackFields)
+
     lock = new LockService(store, systemBiometrics(() => mainWindow), {
-      onLock: closeAccountWindows,
+      onLock: () => {
+        closeAccountWindows()
+        remote.onLock()
+      },
       onChange: () => {
         send({ type: 'lock', status: lock.status() })
         broadcastState()
       },
       // The inboxes first, so no code fills in while accounts sign out.
       forget: async () => {
+        remote.forgetDevices()
         await inbox.unlinkAll()
         await accounts.signOutAll()
       }
@@ -342,6 +440,7 @@ function start() {
       get mcp() {
         return mcp!
       },
+      remote,
       mainWindow: () => mainWindow,
       dashboard: () => dashboard,
       state,
@@ -384,6 +483,7 @@ function start() {
     first?.once('ready-to-show', () => reportStoreProblem(first))
 
     void inbox.start()
+    void remote.start().then(broadcastState)
     void accounts.resume()
     void accounts.refreshAll(true)
     if (!MOCK) {
@@ -401,6 +501,8 @@ function start() {
   })
 
   app.on('before-quit', () => {
+    quitting = true
+    void remote?.close()
     void mcp?.stop()
     tokenFiles.removeAll()
     templates.close()

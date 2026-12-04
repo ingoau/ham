@@ -10,6 +10,7 @@ import type {
   ImportResult,
   LockResult,
   LockStatus,
+  RemoteNetworks,
   ProfileInput,
   RefreshResult,
   SaveResult,
@@ -140,6 +141,22 @@ export interface HamApi {
     /** Approve with Touch ID or Windows Hello. A cancel comes back with an empty message. */
     approveBiometric(id: string): Promise<LockResult>
   }
+  /** HAM for Android (Settings › Phone). */
+  remote: {
+    setEnabled(on: boolean): Promise<void>
+    setNetworks(networks: RemoteNetworks): Promise<void>
+    setPort(port: number): Promise<void>
+    setWorksWhileLocked(on: boolean): Promise<void>
+    setKeepRunning(on: boolean): Promise<void>
+    /** Open pairing: the link for the QR code. */
+    pairStart(): Promise<{ ok: true; link: string } | { ok: false; message: string }>
+    pairCancel(): Promise<void>
+    /** The answer to "Pair <device>?". */
+    pairDecide(accept: boolean): Promise<void>
+    removeDevice(id: string): Promise<void>
+    /** Remove every paired phone. */
+    removeAll(): Promise<void>
+  }
 
   openExternal(url: string): Promise<void>
   dismissUpdate(): Promise<void>
@@ -211,5 +228,15 @@ export type InvokeMethod =
   | 'mcp.setApproveTokens'
   | 'mcp.answer'
   | 'mcp.approveBiometric'
+  | 'remote.setEnabled'
+  | 'remote.setNetworks'
+  | 'remote.setPort'
+  | 'remote.setWorksWhileLocked'
+  | 'remote.setKeepRunning'
+  | 'remote.pairStart'
+  | 'remote.pairCancel'
+  | 'remote.pairDecide'
+  | 'remote.removeDevice'
+  | 'remote.removeAll'
   | 'openExternal'
   | 'dismissUpdate'

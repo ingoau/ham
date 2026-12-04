@@ -82,6 +82,18 @@ const api: HamApi = {
     answer: (id, approve, password) => call('mcp.answer', id, approve, password),
     approveBiometric: (id) => call('mcp.approveBiometric', id)
   },
+  remote: {
+    setEnabled: (on) => call('remote.setEnabled', on),
+    setNetworks: (networks) => call('remote.setNetworks', networks),
+    setPort: (port) => call('remote.setPort', port),
+    setWorksWhileLocked: (on) => call('remote.setWorksWhileLocked', on),
+    setKeepRunning: (on) => call('remote.setKeepRunning', on),
+    pairStart: () => call('remote.pairStart'),
+    pairCancel: () => call('remote.pairCancel'),
+    pairDecide: (accept) => call('remote.pairDecide', accept),
+    removeDevice: (id) => call('remote.removeDevice', id),
+    removeAll: () => call('remote.removeAll')
+  },
   openExternal: (url) => call('openExternal', url),
   dismissUpdate: () => call('dismissUpdate'),
   onEvent: (listener) => {

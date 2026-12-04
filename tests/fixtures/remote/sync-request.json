@@ -1,0 +1,9 @@
+{
+  "outbox": [
+    { "id": "e1", "accountId": "a1", "kind": "field", "field": "localName", "base": "", "value": "Club leads" },
+    { "id": "e2", "accountId": "a1", "kind": "field", "field": "groupId", "base": null, "value": "g1" },
+    { "id": "e3", "accountId": "a1", "kind": "field", "field": "pinned", "base": false, "value": true },
+    { "id": "e4", "accountId": "a2", "kind": "tag", "tagId": "t1", "on": true }
+  ],
+  "touched": ["a2"]
+}

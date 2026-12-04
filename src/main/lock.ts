@@ -6,6 +6,10 @@
 // computer from using them through HAM. While locked, the main process answers
 // only the lock's own IPC calls and sends the window nothing but lock events,
 // and every window showing an account is closed (see index.ts).
+//
+// One exception, which the user turns on: Sync while HAM is locked (Settings ›
+// Phone) lets paired phones get account data and send their edits while locked.
+// Sessions never go to a phone while HAM is locked (remote/service.ts).
 import { randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto'
 import { IDLE_MINUTES, MIN_LOCK_PASSWORD, type BiometryKind, type LockResult, type LockStatus } from '@shared/types'
 import type { LockSettings, Store } from './store'

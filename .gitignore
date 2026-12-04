@@ -10,3 +10,5 @@ dist/
 # the Windows Hello add-on's build output (scripts/build-native.mjs)
 native/hello/target/
 native/hello/dist/
+# the phone server test client (scripts/remote-client.mjs)
+.remote-client*.json

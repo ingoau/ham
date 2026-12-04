@@ -11,6 +11,7 @@ import { migrateTemplate } from '@shared/fields'
 import { COLUMN_WIDTH, DEFAULT_COLUMNS, DEFAULT_VIEW, PANEL_SIZE, GROUP_BYS, LINE_KINDS, NO_TAGS, STATUS_FILTERS, isSortBy, TAG_COLORS, type Account, type AccountGroup, type AccountTag, type InboxProvider, type SlackFieldDef, type Theme, type ViewSettings } from '@shared/types'
 import { INBOX_PROVIDERS, MCP_DEFAULT_PORT } from '@shared/types'
 import { providerForHost } from './inbox-match'
+import type { RemoteSettings, StoredDevice } from './remote/service'
 
 export interface StoredAccount extends Account {
   /** Electron session partition holding this account's cookies. */
@@ -108,6 +109,8 @@ interface StoreFile {
   autoSlack: boolean
   lock: LockSettings | null
   mcp: McpSettings
+  /** HAM for Android (remote/service.ts). Null until Settings › Phone is first used. */
+  remote: RemoteSettings | null
   /** Timestamps of recent POST /login and code checks, for the rate limits. */
   loginLog: number[]
   checkLog: number[]
@@ -171,8 +174,29 @@ function migrate(raw: Record<string, unknown>): StoreFile {
     autoSlack: raw.autoSlack === true,
     lock: lockFrom(raw.lock),
     mcp: mcpFrom(raw.mcp),
+    remote: remoteFrom(raw.remote),
     loginLog: (raw.loginLog as number[]) ?? [],
     checkLog: (raw.checkLog as number[]) ?? []
+  }
+}
+
+/** Saved phone settings, or null if there are none (or they're unusable: then Phone starts over). */
+function remoteFrom(raw: unknown): RemoteSettings | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Partial<RemoteSettings>
+  const text = (v: unknown) => (typeof v === 'string' ? v : '')
+  const devices = (Array.isArray(r.devices) ? r.devices : []).filter(
+    (d): d is StoredDevice => !!d && typeof d.id === 'string' && typeof d.tokenHash === 'string' && !!d.tokenHash
+  )
+  return {
+    enabled: r.enabled === true,
+    networks: r.networks === 'lan' ? 'lan' : 'tailscale',
+    port: typeof r.port === 'number' && Number.isInteger(r.port) && r.port >= 1024 && r.port <= 65535 ? r.port : 47173,
+    worksWhileLocked: r.worksWhileLocked === true,
+    keepRunning: r.keepRunning !== false,
+    certPem: text(r.certPem),
+    keyEnc: text(r.keyEnc),
+    devices: devices.map((d) => ({ id: d.id, name: text(d.name) || 'Phone', tokenHash: d.tokenHash, pairedAt: text(d.pairedAt), lastSeenAt: text(d.lastSeenAt) }))
   }
 }
 
@@ -406,6 +430,11 @@ export class Store {
     return this.loadProblem
   }
 
+  /** Nothing is written this session (see StoreProblem). */
+  get readOnly(): boolean {
+    return !this.writable
+  }
+
   private load(): StoreFile {
     const main = readRaw(this.file)
     if (main.kind === 'ok') return this.open(main.raw)
@@ -614,6 +643,14 @@ export class Store {
   }
   set lock(lock: LockSettings | null) {
     this.data.lock = lock
+    this.save()
+  }
+
+  get remote(): RemoteSettings | null {
+    return this.data.remote
+  }
+  set remote(remote: RemoteSettings | null) {
+    this.data.remote = remote
     this.save()
   }
 

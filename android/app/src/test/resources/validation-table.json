@@ -1,0 +1,27 @@
+{
+  "comment": "Inputs and the messages HAM gives for them, from src/main/accounts.ts (save, slackChangeProblem). Shared shape for the desktop and Android tests.",
+  "slackFields": [
+    { "id": "PeWEB", "section": "PsABOUT", "sectionLabel": "About me", "label": "Website", "hint": "", "kind": "link", "editable": true, "key": "website" },
+    { "id": "PeSCHOOL", "section": "PsABOUT", "sectionLabel": "About me", "label": "School", "hint": "", "kind": "text", "editable": true, "key": "school" },
+    { "id": "PeGOLD", "section": "PsABOUT", "sectionLabel": "About me", "label": "Hack Club Gold since", "hint": "", "kind": "text", "editable": false, "key": "hack_club_gold_since" }
+  ],
+  "hca": [
+    { "firstName": "Fiona", "lastName": "O'Hackworth", "messages": [] },
+    { "firstName": "", "lastName": "O'Hackworth", "messages": ["First name can't be blank"] },
+    { "firstName": "Fiona", "lastName": "   ", "messages": ["Last name can't be blank"] },
+    { "firstName": " ", "lastName": "", "messages": ["First name can't be blank", "Last name can't be blank"] }
+  ],
+  "slack": [
+    { "profile": {}, "changes": { "display_name": "fi", "pronouns": "she/her", "tz": "Europe/London", "title": "Lead", "status_expiration": "" }, "problem": null },
+    { "profile": {}, "changes": { "real_name": "  " }, "problem": "Full name can't be blank." },
+    { "profile": {}, "changes": { "PeSCHOOL": "Hackworth High" }, "problem": null },
+    { "profile": {}, "changes": { "PeGOLD": "2020" }, "problem": "That Slack field can’t be changed here." },
+    { "profile": {}, "changes": { "PeNOPE": "x" }, "problem": "That Slack field can’t be changed here." },
+    { "profile": {}, "changes": { "PeWEB": "x" }, "problem": "That Slack field can’t be changed here." },
+    { "profile": {}, "changes": { "PeSCHOOL.text": "x" }, "problem": "That Slack field can’t be changed here." },
+    { "profile": {}, "changes": { "PeWEB.text": "my site" }, "problem": "Website: add a URL for the display text." },
+    { "profile": { "PeWEB.url": "https://fiona.dev" }, "changes": { "PeWEB.text": "my site" }, "problem": null },
+    { "profile": { "PeWEB.text": "fiona.dev", "PeWEB.url": "https://fiona.dev" }, "changes": { "PeWEB.url": "" }, "problem": "Website: add a URL for the display text." },
+    { "profile": { "PeWEB.text": "fiona.dev", "PeWEB.url": "https://fiona.dev" }, "changes": { "PeWEB.url": "", "PeWEB.text": "" }, "problem": null }
+  ]
+}

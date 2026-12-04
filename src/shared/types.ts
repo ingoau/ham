@@ -307,6 +307,8 @@ export interface AppState {
   autoSlack: boolean
   lock: LockStatus
   mcp: McpStatus
+  /** HAM for Android: pairing and sync (Settings › Phone). */
+  remote: RemoteState
 }
 
 /** The port the MCP server listens on until it's changed. */
@@ -352,6 +354,52 @@ export interface McpStatus {
   pending: McpApproval[]
   /** The latest tool calls, newest first. */
   recent: McpLogEntry[]
+}
+
+
+/** Which networks paired phones may connect on. */
+export type RemoteNetworks = 'tailscale' | 'lan'
+
+export interface RemoteDevice {
+  id: string
+  name: string
+  pairedAt: string
+  lastSeenAt: string
+}
+
+export interface RemoteState {
+  enabled: boolean
+  networks: RemoteNetworks
+  port: number
+  /** Phones get account data (never sessions) while HAM is locked. */
+  worksWhileLocked: boolean
+  /** Windows and Linux: closing the window leaves HAM running so phones can sync. */
+  keepRunning: boolean
+  listening: boolean
+  /** Why it isn't listening (port in use, no secure storage). */
+  error: string | null
+  /** This computer has a Tailscale address. */
+  tailscale: boolean
+  /** Where phones can reach this desktop now. */
+  addresses: string[]
+  devices: RemoteDevice[]
+  /** Pairing open: the QR code's link, and the phone waiting for Pair, if any. */
+  pairing: { link: string; expiresAt: string; confirming: string | null } | null
+}
+
+/** Phone off, nothing paired: the state before Settings › Phone is used. */
+export const REMOTE_OFF: RemoteState = {
+  enabled: false,
+  networks: 'tailscale',
+  port: 47173,
+  worksWhileLocked: false,
+  keepRunning: true,
+  listening: false,
+  error: null,
+  tailscale: false,
+  addresses: [],
+  devices: [],
+  pairing: null
 }
 
 /** The system's own unlock that HAM can use: Touch ID on macOS, Windows Hello on Windows. */
