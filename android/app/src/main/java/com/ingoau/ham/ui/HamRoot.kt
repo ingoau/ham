@@ -8,13 +8,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +26,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -44,6 +49,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ingoau.ham.data.HamRepository
@@ -119,9 +125,20 @@ private fun decode(s: String): Route = when {
 
 private sealed interface NavTransition {
     data object Idle : NavTransition
-    data class Standard(val from: String, val to: String, val forward: Boolean) : NavTransition
-    data class PredictiveDrag(val from: String, val to: String, val swipeEdge: Int, val verticalDeltaPx: Float) : NavTransition
-    data class PredictiveCommit(val from: String, val to: String, val swipeEdge: Int, val fromFrame: PredictiveBackFrame) : NavTransition
+    data class Standard(
+        val from: String,
+        val to: String,
+        val forward: Boolean,
+        val progress: Animatable<Float, AnimationVector1D> = Animatable(0f),
+    ) : NavTransition
+    data class PredictiveDrag(val from: String, val to: String) : NavTransition
+    data class PredictiveCommit(
+        val from: String,
+        val to: String,
+        val swipeEdge: Int,
+        val fromFrame: PredictiveBackFrame,
+        val progress: Animatable<Float, AnimationVector1D> = Animatable(0f),
+    ) : NavTransition
 }
 
 private fun Modifier.blockInteraction(): Modifier =
@@ -138,42 +155,55 @@ private fun MainNav(repository: HamRepository, startAccount: String?) {
     var stack by rememberSaveable {
         mutableStateOf(listOfNotNull("accounts", startAccount?.let { "account:$it" }))
     }
+    // Routes popped off the stack whose saved state should be cleared once no longer rendered
+    // (saved across configuration changes so rotating mid-transition cannot leak stale state).
+    var pendingRemoved by rememberSaveable { mutableStateOf(emptyList<String>()) }
     // Each route keeps its saved state (search, filters, scroll) while it's on the stack.
     val saved = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val layoutDir = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
-    val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val settleSpec = remember { spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow) }
+    val cancelSpec = remember { spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium) }
     val commitSpec = remember { tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing) }
 
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var transition by remember { mutableStateOf<NavTransition>(NavTransition.Idle) }
     var animJob by remember { mutableStateOf<Job?>(null) }
-    val transitionProgress = remember { Animatable(0f) }
     val dragProgress = remember { Animatable(0f) }
+    val dragSwipeEdge = remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    val dragVerticalDeltaPx = remember { mutableFloatStateOf(0f) }
 
-    fun cleanupAbandonedTransition() {
+    LaunchedEffect(transition, stack, pendingRemoved) {
+        if (transition is NavTransition.Idle && pendingRemoved.isNotEmpty()) {
+            pendingRemoved.forEach { key -> if (key !in stack) saved.removeState(key) }
+            pendingRemoved = emptyList()
+        }
+    }
+
+    fun cancelActiveTransition() {
         animJob?.cancel()
         animJob = null
-        val removed = when (val t = transition) {
-            is NavTransition.PredictiveCommit -> t.from
-            is NavTransition.Standard -> if (!t.forward) t.from else null
-            else -> null
-        }
-        if (removed != null && removed !in stack) saved.removeState(removed)
         transition = NavTransition.Idle
+        if (pendingRemoved.isNotEmpty()) {
+            pendingRemoved.forEach { key -> if (key !in stack) saved.removeState(key) }
+            pendingRemoved = emptyList()
+        }
     }
 
     val push: (Route) -> Unit = { r ->
         val encoded = r.encode()
-        if (stack.lastOrNull() != encoded) {
-            cleanupAbandonedTransition()
+        if (transition is NavTransition.Idle && stack.lastOrNull() != encoded) {
+            if (encoded in pendingRemoved) {
+                saved.removeState(encoded)
+                pendingRemoved = pendingRemoved - encoded
+            }
             val from = stack.last()
+            val next = NavTransition.Standard(from = from, to = encoded, forward = true)
             stack = stack + encoded
-            transition = NavTransition.Standard(from = from, to = encoded, forward = true)
+            transition = next
             animJob = scope.launch {
-                transitionProgress.snapTo(0f)
-                transitionProgress.animateTo(1f, spatialSpec)
+                next.progress.animateTo(1f, settleSpec)
                 transition = NavTransition.Idle
             }
         }
@@ -181,16 +211,16 @@ private fun MainNav(repository: HamRepository, startAccount: String?) {
 
     val pop: () -> Unit = {
         if (stack.size > 1) {
-            cleanupAbandonedTransition()
+            cancelActiveTransition()
             val from = stack.last()
             val to = stack[stack.lastIndex - 1]
+            val next = NavTransition.Standard(from = from, to = to, forward = false)
             stack = stack.dropLast(1)
-            transition = NavTransition.Standard(from = from, to = to, forward = false)
+            if (from !in pendingRemoved) pendingRemoved = pendingRemoved + from
+            transition = next
             animJob = scope.launch {
-                transitionProgress.snapTo(0f)
-                transitionProgress.animateTo(1f, spatialSpec)
+                next.progress.animateTo(1f, settleSpec)
                 transition = NavTransition.Idle
-                if (from !in stack) saved.removeState(from)
             }
         }
     }
@@ -199,12 +229,10 @@ private fun MainNav(repository: HamRepository, startAccount: String?) {
         if (stack.size <= 1) return@PredictiveBackHandler
         val from = stack.last()
         val to = stack[stack.lastIndex - 1]
-        cleanupAbandonedTransition()
+        cancelActiveTransition()
 
         var sawEvent = false
         var initialTouchY: Float? = null
-        var lastEdge = BackEventCompat.EDGE_LEFT
-        var lastVerticalDelta = 0f
 
         try {
             progressFlow.collect { event ->
@@ -212,56 +240,52 @@ private fun MainNav(repository: HamRepository, startAccount: String?) {
                     sawEvent = true
                     initialTouchY = event.touchY
                 }
-                lastEdge = event.swipeEdge
-                lastVerticalDelta = event.touchY - (initialTouchY ?: event.touchY)
-                transition = NavTransition.PredictiveDrag(
-                    from = from,
-                    to = to,
-                    swipeEdge = lastEdge,
-                    verticalDeltaPx = lastVerticalDelta,
-                )
+                dragSwipeEdge.intValue = event.swipeEdge
+                dragVerticalDeltaPx.floatValue = event.touchY - (initialTouchY ?: event.touchY)
                 dragProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                if (transition !is NavTransition.PredictiveDrag) {
+                    transition = NavTransition.PredictiveDrag(from = from, to = to)
+                }
             }
 
-            if (sawEvent && dragProgress.value > 0f) {
-                val snapshot = computePredictiveBackDrag(
-                    progress = dragProgress.value,
-                    swipeEdge = lastEdge,
-                    verticalDeltaPx = lastVerticalDelta,
-                    widthPx = containerSize.width.toFloat(),
-                    heightPx = containerSize.height.toFloat(),
-                    density = density.density,
-                )
-                stack = stack.dropLast(1)
-                transition = NavTransition.PredictiveCommit(
-                    from = from,
-                    to = to,
-                    swipeEdge = lastEdge,
-                    fromFrame = snapshot,
-                )
-                animJob = scope.launch {
-                    transitionProgress.snapTo(0f)
-                    transitionProgress.animateTo(1f, commitSpec)
-                    transition = NavTransition.Idle
-                    if (from !in stack) saved.removeState(from)
+            if (transition is NavTransition.PredictiveDrag && stack.size > 1 && stack.last() == from) {
+                if (sawEvent && dragProgress.value > 0f) {
+                    val edge = dragSwipeEdge.intValue
+                    val snapshot = computePredictiveBackDrag(
+                        progress = dragProgress.value,
+                        swipeEdge = edge,
+                        verticalDeltaPx = dragVerticalDeltaPx.floatValue,
+                        widthPx = containerSize.width.toFloat(),
+                        heightPx = containerSize.height.toFloat(),
+                        density = density.density,
+                    )
+                    val commit = NavTransition.PredictiveCommit(
+                        from = from,
+                        to = to,
+                        swipeEdge = edge,
+                        fromFrame = snapshot,
+                    )
+                    stack = stack.dropLast(1)
+                    if (from !in pendingRemoved) pendingRemoved = pendingRemoved + from
+                    transition = commit
+                    animJob = scope.launch {
+                        commit.progress.animateTo(1f, commitSpec)
+                        transition = NavTransition.Idle
+                    }
+                } else {
+                    pop()
                 }
-            } else {
+            } else if (!sawEvent) {
                 pop()
             }
         } catch (e: CancellationException) {
             if (sawEvent && transition is NavTransition.PredictiveDrag) {
-                val edge = lastEdge
-                val startDelta = lastVerticalDelta
+                val startDelta = dragVerticalDeltaPx.floatValue
                 val startProgress = dragProgress.value
                 animJob = scope.launch {
-                    dragProgress.animateTo(0f, spatialSpec) {
+                    dragProgress.animateTo(0f, cancelSpec) {
                         val ratio = if (startProgress > 0f) (value / startProgress).coerceIn(0f, 1f) else 0f
-                        transition = NavTransition.PredictiveDrag(
-                            from = from,
-                            to = to,
-                            swipeEdge = edge,
-                            verticalDeltaPx = startDelta * ratio,
-                        )
+                        dragVerticalDeltaPx.floatValue = startDelta * ratio
                     }
                     transition = NavTransition.Idle
                 }
@@ -271,7 +295,8 @@ private fun MainNav(repository: HamRepository, startAccount: String?) {
     }
 
     val currentTransition = transition
-    // Render bottom-to-top, keeping each route in a stable key() slot so transitions never flicker.
+    // Render each visible route in a stable key() slot with zIndex layering so transitions never
+    // move a route across composition slots and the scrim stays full-bleed over the scaled underlay.
     val visibleEntries: List<String> = when (currentTransition) {
         NavTransition.Idle -> listOf(stack.last())
         is NavTransition.Standard -> if (currentTransition.forward) {
@@ -285,23 +310,6 @@ private fun MainNav(repository: HamRepository, startAccount: String?) {
 
     val widthPx = containerSize.width.toFloat()
     val heightPx = containerSize.height.toFloat()
-    val predictiveFrame: PredictiveBackFrame? = when (currentTransition) {
-        is NavTransition.PredictiveDrag -> computePredictiveBackDrag(
-            progress = dragProgress.value,
-            swipeEdge = currentTransition.swipeEdge,
-            verticalDeltaPx = currentTransition.verticalDeltaPx,
-            widthPx = widthPx,
-            heightPx = heightPx,
-            density = density.density,
-        )
-        is NavTransition.PredictiveCommit -> computePredictiveBackCommit(
-            from = currentTransition.fromFrame,
-            commitFraction = transitionProgress.value,
-            swipeEdge = currentTransition.swipeEdge,
-            widthPx = widthPx,
-        )
-        else -> null
-    }
 
     Box(
         Modifier
@@ -317,19 +325,11 @@ private fun MainNav(repository: HamRepository, startAccount: String?) {
                     is NavTransition.PredictiveDrag -> false
                     is NavTransition.PredictiveCommit -> false
                 }
-                val scrimAlpha = when (currentTransition) {
-                    NavTransition.Idle -> 0f
-                    is NavTransition.Standard -> if (isForeground) 0f else {
-                        val p = transitionProgress.value.coerceIn(0f, 1f)
-                        if (currentTransition.forward) 0.12f * p else 0.12f * (1f - p)
-                    }
-                    is NavTransition.PredictiveDrag,
-                    is NavTransition.PredictiveCommit -> if (isForeground) 0f else predictiveFrame?.backgroundScrimAlpha ?: 0f
-                }.coerceIn(0f, 1f)
 
                 Box(
                     Modifier
                         .fillMaxSize()
+                        .zIndex(if (isForeground) 2f else 0f)
                         .graphicsLayer {
                             when (currentTransition) {
                                 NavTransition.Idle -> {
@@ -343,7 +343,7 @@ private fun MainNav(repository: HamRepository, startAccount: String?) {
                                     shadowElevation = 0f
                                 }
                                 is NavTransition.Standard -> {
-                                    val p = transitionProgress.value
+                                    val p = currentTransition.progress.value.coerceIn(0f, 1f)
                                     shape = RectangleShape
                                     clip = false
                                     shadowElevation = 0f
@@ -368,35 +368,72 @@ private fun MainNav(repository: HamRepository, startAccount: String?) {
                                         }
                                     }
                                 }
-                                is NavTransition.PredictiveDrag,
-                                is NavTransition.PredictiveCommit -> {
-                                    val frame = predictiveFrame
-                                    if (frame != null) {
-                                        if (isForeground) {
-                                            scaleX = frame.foregroundScale
-                                            scaleY = frame.foregroundScale
-                                            translationX = frame.foregroundTranslationX
-                                            translationY = frame.foregroundTranslationY
-                                            alpha = frame.foregroundAlpha.coerceIn(0f, 1f)
-                                            val radius = frame.foregroundCornerRadiusDp.coerceAtLeast(0f)
-                                            if (radius > 0f) {
-                                                shape = RoundedCornerShape(radius.dp)
-                                                clip = true
-                                            } else {
-                                                shape = RectangleShape
-                                                clip = false
-                                            }
-                                            shadowElevation = frame.foregroundShadowDp.coerceAtLeast(0f).dp.toPx()
+                                is NavTransition.PredictiveDrag -> {
+                                    val frame = computePredictiveBackDrag(
+                                        progress = dragProgress.value,
+                                        swipeEdge = dragSwipeEdge.intValue,
+                                        verticalDeltaPx = dragVerticalDeltaPx.floatValue,
+                                        widthPx = widthPx,
+                                        heightPx = heightPx,
+                                        density = density.density,
+                                    )
+                                    if (isForeground) {
+                                        scaleX = frame.foregroundScale
+                                        scaleY = frame.foregroundScale
+                                        translationX = frame.foregroundTranslationX
+                                        translationY = frame.foregroundTranslationY
+                                        alpha = frame.foregroundAlpha.coerceIn(0f, 1f)
+                                        val radius = frame.foregroundCornerRadiusDp.coerceAtLeast(0f)
+                                        if (radius > 0f) {
+                                            shape = RoundedCornerShape(radius.dp)
+                                            clip = true
                                         } else {
-                                            scaleX = frame.backgroundScale
-                                            scaleY = frame.backgroundScale
-                                            translationX = 0f
-                                            translationY = 0f
-                                            alpha = 1f
                                             shape = RectangleShape
                                             clip = false
-                                            shadowElevation = 0f
                                         }
+                                        shadowElevation = frame.foregroundShadowDp.coerceAtLeast(0f).dp.toPx()
+                                    } else {
+                                        scaleX = frame.backgroundScale
+                                        scaleY = frame.backgroundScale
+                                        translationX = 0f
+                                        translationY = 0f
+                                        alpha = 1f
+                                        shape = RectangleShape
+                                        clip = false
+                                        shadowElevation = 0f
+                                    }
+                                }
+                                is NavTransition.PredictiveCommit -> {
+                                    val frame = computePredictiveBackCommit(
+                                        from = currentTransition.fromFrame,
+                                        commitFraction = currentTransition.progress.value,
+                                        swipeEdge = currentTransition.swipeEdge,
+                                        widthPx = widthPx,
+                                    )
+                                    if (isForeground) {
+                                        scaleX = frame.foregroundScale
+                                        scaleY = frame.foregroundScale
+                                        translationX = frame.foregroundTranslationX
+                                        translationY = frame.foregroundTranslationY
+                                        alpha = frame.foregroundAlpha.coerceIn(0f, 1f)
+                                        val radius = frame.foregroundCornerRadiusDp.coerceAtLeast(0f)
+                                        if (radius > 0f) {
+                                            shape = RoundedCornerShape(radius.dp)
+                                            clip = true
+                                        } else {
+                                            shape = RectangleShape
+                                            clip = false
+                                        }
+                                        shadowElevation = frame.foregroundShadowDp.coerceAtLeast(0f).dp.toPx()
+                                    } else {
+                                        scaleX = frame.backgroundScale
+                                        scaleY = frame.backgroundScale
+                                        translationX = 0f
+                                        translationY = 0f
+                                        alpha = 1f
+                                        shape = RectangleShape
+                                        clip = false
+                                        shadowElevation = 0f
                                     }
                                 }
                             }
@@ -412,11 +449,40 @@ private fun MainNav(repository: HamRepository, startAccount: String?) {
                             }
                         }
                     }
-                    if (scrimAlpha > 0f) {
-                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrimAlpha)))
-                    }
                 }
             }
+        }
+
+        if (visibleEntries.size > 1) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .zIndex(1f)
+                    .drawBehind {
+                        val scrimAlpha = when (currentTransition) {
+                            NavTransition.Idle -> 0f
+                            is NavTransition.Standard -> {
+                                val p = currentTransition.progress.value.coerceIn(0f, 1f)
+                                if (currentTransition.forward) 0.12f * p else 0.12f * (1f - p)
+                            }
+                            is NavTransition.PredictiveDrag -> computePredictiveBackDrag(
+                                progress = dragProgress.value,
+                                swipeEdge = dragSwipeEdge.intValue,
+                                verticalDeltaPx = dragVerticalDeltaPx.floatValue,
+                                widthPx = widthPx,
+                                heightPx = heightPx,
+                                density = density.density,
+                            ).backgroundScrimAlpha
+                            is NavTransition.PredictiveCommit -> computePredictiveBackCommit(
+                                from = currentTransition.fromFrame,
+                                commitFraction = currentTransition.progress.value,
+                                swipeEdge = currentTransition.swipeEdge,
+                                widthPx = widthPx,
+                            ).backgroundScrimAlpha
+                        }.coerceIn(0f, 1f)
+                        if (scrimAlpha > 0f) drawRect(Color.Black.copy(alpha = scrimAlpha))
+                    },
+            )
         }
     }
 }

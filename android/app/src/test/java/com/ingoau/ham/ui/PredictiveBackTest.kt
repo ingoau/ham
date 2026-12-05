@@ -129,4 +129,43 @@ class PredictiveBackTest {
         assertEquals(0f, predictiveBackEase(0f), 0.0001f)
         assertEquals(1f, predictiveBackEase(1f), 0.0001f)
     }
+
+    @Test
+    fun dragHandlesZeroSizeAndNarrowContainersSafely() {
+        val zero = computePredictiveBackDrag(0.5f, BackEventCompat.EDGE_LEFT, 100f, widthPx = 0f, heightPx = 0f, density = 3f)
+        assertTrue(zero.foregroundScale.isFinite())
+        assertTrue(zero.foregroundTranslationX.isFinite())
+        assertTrue(zero.foregroundTranslationY.isFinite())
+        assertEquals(0f, zero.foregroundTranslationX, 0.0001f)
+        assertEquals(0f, zero.foregroundTranslationY, 0.0001f)
+
+        // Width where half-shrink (width * 0.06 = 12px) < 8dp * 3 = 24px -> translationX clamps to 0.
+        val narrow = computePredictiveBackDrag(1f, BackEventCompat.EDGE_RIGHT, 100f, widthPx = 200f, heightPx = 200f, density = 3f)
+        assertEquals(0f, narrow.foregroundTranslationX, 0.0001f)
+        assertEquals(0f, narrow.foregroundTranslationY, 0.0001f)
+    }
+
+    @Test
+    fun commitRightEdgeExitsLeftwardAndClampsFraction() {
+        val widthPx = 1080f
+        val drag = computePredictiveBackDrag(0.5f, BackEventCompat.EDGE_RIGHT, 0f, widthPx, 2400f, 2.625f)
+        val under = computePredictiveBackCommit(drag, commitFraction = -0.3f, swipeEdge = BackEventCompat.EDGE_RIGHT, widthPx = widthPx)
+        assertEquals(drag, under)
+
+        val end = computePredictiveBackCommit(drag, commitFraction = 1f, swipeEdge = BackEventCompat.EDGE_RIGHT, widthPx = widthPx)
+        val over = computePredictiveBackCommit(drag, commitFraction = 1.5f, swipeEdge = BackEventCompat.EDGE_RIGHT, widthPx = widthPx)
+        assertEquals(end, over)
+        assertTrue("Right edge commit should continue sliding left", end.foregroundTranslationX < drag.foregroundTranslationX)
+        assertEquals(0f, end.foregroundAlpha, 0.0001f)
+    }
+
+    @Test
+    fun dragIsContinuousNearZero() {
+        val atZero = computePredictiveBackDrag(0f, BackEventCompat.EDGE_LEFT, 0f, 1080f, 2400f, 2.625f)
+        val tiny = computePredictiveBackDrag(0.0001f, BackEventCompat.EDGE_LEFT, 0f, 1080f, 2400f, 2.625f)
+        assertEquals(atZero.foregroundScale, tiny.foregroundScale, 0.005f)
+        assertEquals(atZero.foregroundTranslationX, tiny.foregroundTranslationX, 2f)
+        assertEquals(atZero.backgroundScale, tiny.backgroundScale, 0.005f)
+        assertEquals(atZero.backgroundScrimAlpha, tiny.backgroundScrimAlpha, 0.01f)
+    }
 }
