@@ -622,7 +622,9 @@ private fun TimezoneField(value: String, onChange: (String) -> Unit) {
         val q = typed.trim().lowercase().replace(' ', '_')
         if (q.isEmpty()) ZONES.take(40) else ZONES.filter { it.lowercase().contains(q) }.take(40)
     }
-    ExposedDropdownMenuBox(expanded = expanded && matches.isNotEmpty(), onExpandedChange = { expanded = it }) {
+    val menuOpen = expanded && matches.isNotEmpty()
+    androidx.activity.compose.BackHandler(enabled = menuOpen) { expanded = false }
+    ExposedDropdownMenuBox(expanded = menuOpen, onExpandedChange = { expanded = it }) {
         OutlinedTextField(
             value = typed,
             onValueChange = {

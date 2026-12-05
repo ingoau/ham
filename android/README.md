@@ -39,7 +39,7 @@ Without `HAM_SIGNING_STORE_FILE`, release builds are unsigned (CI builds one tha
 
 ## Demo mode
 
-Debug builds only. Seeds eight fake accounts and fakes the desktop, Hack Club Auth and Slack, so every screen works without a network. Screenshots are allowed in demo mode (`FLAG_SECURE` is off).
+Debug builds only. Seeds eight fake accounts and fakes the desktop, Hack Club Auth and Slack, so every screen works without a network.
 
 ```sh
 adb install -r app/build/outputs/apk/debug/app-debug.apk
