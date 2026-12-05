@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,10 +25,8 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Keep account data out of screenshots and the recents list. Demo mode allows screenshots.
         val demo = demoOptions()
         if (demo != null) app.startDemo(demo)
-        if (app.demo == null) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {

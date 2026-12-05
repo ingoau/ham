@@ -74,7 +74,7 @@ The phone **never signs out**. When it sees a session has ended, it shows the ac
 - Accounts, sessions and the outbox live in one file in app-private storage, encrypted with AES-GCM.
 - The key is in the Android Keystore with `setUserAuthenticationRequired`, and BiometricPrompt (fingerprint or screen lock) unlocks it.
 - The store is decrypted once into memory at each unlock, so a key whose validity runs out can't fail in the middle of a sync. It's dropped from memory when the app locks, after 1 minute in the background.
-- `android:allowBackup="false"`, with data-extraction rules that exclude everything, so cloud backup and device transfer never copy it. `FLAG_SECURE` keeps it out of screenshots and the recents list.
+- `android:allowBackup="false"`, with data-extraction rules that exclude everything, so cloud backup and device transfer never copy it.
 - Unpairing wipes the file.
 
 ## What syncs
