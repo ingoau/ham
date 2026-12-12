@@ -628,6 +628,20 @@ button.error-chip:active { background: color-mix(in srgb, var(--danger) 26%, var
 .mcp-approval-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; }
 .mcp-approval-facts dt { color: var(--muted); }
 .mcp-approval-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+/* Deny (and the switch between Touch ID and the password) on the left, the way to approve on the right. */
+.mcp-approval-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; margin-top: 4px; }
+.mcp-approval-footer-start, .mcp-approval-footer-end { display: flex; align-items: center; gap: 12px; }
+.mcp-approval-footer-end { gap: 8px; margin-left: auto; }
+/* Inline Touch ID: the system draws the fingerprint (32pt) over the slot while it's asking. */
+.mcp-touchid { display: flex; align-items: center; gap: 10px; margin-left: auto; font-size: 13.5px; color: var(--muted); }
+.mcp-touchid strong { color: var(--text); font-weight: 600; }
+.mcp-touchid-slot { width: 32px; height: 32px; flex: none; display: flex; align-items: center; justify-content: center; }
+.mcp-touchid-retry { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); display: flex; align-items: center; justify-content: center; cursor: default; }
+.mcp-touchid-retry:hover { background: var(--hover); color: var(--text); }
+/* The approval window: the dialog is the whole window, which has no title bar, so it drags from anywhere but its controls. */
+.approval-window { background: var(--pop); -webkit-app-region: drag; user-select: none; }
+.approval-window :is(button, input, a, label) { -webkit-app-region: no-drag; }
+.sheet.sheet-standalone { position: static; transform: none; width: auto; max-width: none; max-height: none; overflow: visible; border: 0; border-radius: 0; box-shadow: none; animation: none; }
 .mcp-error { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--danger); }
 .signout-list { margin: 0; padding: 4px 0; list-style: none; max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
 .signout-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 5px 12px; font-size: 13px; }

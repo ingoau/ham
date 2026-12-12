@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/outfit'
 import { App } from './App'
+import { ApprovalWindow } from './components/ApprovalWindow'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { LockGate } from './components/LockScreen'
 import { trackInputModality } from './modality'
@@ -14,12 +15,19 @@ window.addEventListener('unhandledrejection', (event) => {
 
 trackInputModality()
 
+// An agent's request when HAM wasn't in front opens this page in a window of its own, showing only that.
+const approvalOnly = location.hash === '#approval'
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <LockGate>
-        <App />
-      </LockGate>
+      {approvalOnly ? (
+        <ApprovalWindow />
+      ) : (
+        <LockGate>
+          <App />
+        </LockGate>
+      )}
     </ErrorBoundary>
   </StrictMode>
 )

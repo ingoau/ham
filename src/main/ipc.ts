@@ -4,9 +4,9 @@ import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { app, clipboard, dialog, ipcMain, Menu, shell, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
+import { app, clipboard, dialog, ipcMain, Menu, shell, type BrowserWindow, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { IPC, type InvokeMethod } from '@shared/ipc'
-import { INBOX_PROVIDERS, type AppState, type ContextMenuItem, type ExportResult, type FindResult, type HamEvent, type ImportPreview, type ImportResult, type LockResult, type SlackProfile, type SlackTokensResult, type TagColor, type Theme, type UpdateInfo } from '@shared/types'
+import { INBOX_PROVIDERS, type AppState, type ApprovalWindowState, type ContextMenuItem, type ExportResult, type FindResult, type HamEvent, type ImportPreview, type ImportResult, type LockResult, type SlackProfile, type SlackTokensResult, type TagColor, type Theme, type UpdateInfo } from '@shared/types'
 import { MAX_EXPORT_BYTES, buildExport, exportFileName, parseExport, planImport, viewFromImport, type ImportPlan } from './account-export'
 import type { AccountService } from './accounts'
 import { hcaAccountExists, mockAccountExists } from './auth/check'
@@ -14,7 +14,7 @@ import { MockBackend, mockSlackTokens } from './auth/mock'
 import type { DashboardManager } from './dashboard'
 import type { InboxService } from './inbox'
 import { checkAccounts } from './inbox-match'
-import { bool, handlerFor, num, str, strArr } from './ipc-input'
+import { bool, bounds, handlerFor, num, str, strArr } from './ipc-input'
 import type { LockService } from './lock'
 import type { McpService } from './mcp/server'
 import type { RemoteService } from './remote/service'
@@ -33,6 +33,9 @@ export interface IpcContext {
   mcp: McpService
   remote: RemoteService
   mainWindow(): BrowserWindow | null
+  /** The window an agent's request opens when HAM isn't in front. */
+  approvalWindow: { owns(contents: WebContents): boolean; fit(height: number): void }
+  approvalState(): ApprovalWindowState
   dashboard(): DashboardManager | null
   state(): AppState
   send(event: HamEvent): void
@@ -43,6 +46,9 @@ export interface IpcContext {
 }
 
 type Handler = (...args: never[]) => unknown
+
+/** All the approval window may call: what answers a request. */
+export const APPROVAL_WINDOW = new Set<InvokeMethod>(['mcp.answer', 'mcp.approveBiometric', 'mcp.placeBiometric', 'mcp.cancelBiometric', 'approval.state', 'approval.fit'])
 
 /** All the window may call while HAM is locked: the lock's own calls. */
 export const WHILE_LOCKED = new Set<InvokeMethod>(['lock.status', 'lock.unlock', 'lock.unlockBiometric', 'lock.reset'])
@@ -308,13 +314,23 @@ export function registerIpc(ctx: IpcContext) {
       if (checked.ok && !approvals.settle(id, 'approved')) return { ok: false, message: 'This request has ended' }
       return checked
     },
-    'mcp.approveBiometric': async (raw: unknown): Promise<LockResult> => {
+    'mcp.approveBiometric': async (raw: unknown, rawSpot: unknown): Promise<LockResult> => {
       const id = str(raw)
       const { approvals } = ctx.mcp
       if (!approvals.has(id)) return { ok: false, message: 'This request has ended' }
-      const checked = await lock.confirmWithBiometrics()
+      const checked = await lock.confirmWithBiometrics(bounds(rawSpot) ?? undefined)
       if (checked.ok && !approvals.settle(id, 'approved')) return { ok: false, message: 'This request has ended' }
       return checked
+    },
+    'mcp.placeBiometric': (rawSpot: unknown) => {
+      const spot = bounds(rawSpot)
+      if (spot) lock.placeBiometrics(spot)
+    },
+    'mcp.cancelBiometric': () => lock.cancelBiometrics(),
+    'approval.state': () => ctx.approvalState(),
+    'approval.fit': (height: unknown) => {
+      const h = num(height)
+      if (h !== null) ctx.approvalWindow.fit(h)
     },
     'remote.setEnabled': (on: unknown) => ctx.remote.setEnabled(bool(on)),
     'remote.setNetworks': (networks: unknown) => ctx.remote.setNetworks(networks === 'lan' ? 'lan' : 'tailscale'),
@@ -354,9 +370,11 @@ export function registerIpc(ctx: IpcContext) {
   }
 
   ipcMain.handle(IPC.invoke, (event, method: unknown, ...args: unknown[]) => {
-    // Only the app's own window may call in.
+    // Only the app's own window may call in, and the approval window to answer a request.
     const win = ctx.mainWindow()
-    if (!win || event.sender !== win.webContents) throw new Error('Unauthorized caller')
+    const fromMain = !!win && event.sender === win.webContents
+    const fromApproval = !fromMain && APPROVAL_WINDOW.has(method as InvokeMethod) && !!ctx.approvalWindow?.owns(event.sender)
+    if (!fromMain && !fromApproval) throw new Error('Unauthorized caller')
     const handler = handlerFor<Handler>(handlers, method)
     if (!handler) throw new Error(`Unknown method ${String(method)}`)
     const gated = !WHILE_LOCKED.has(method as InvokeMethod)

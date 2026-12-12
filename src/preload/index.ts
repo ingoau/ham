@@ -80,7 +80,13 @@ const api: HamApi = {
     resetKey: () => call('mcp.resetKey'),
     setApproveTokens: (on) => call('mcp.setApproveTokens', on),
     answer: (id, approve, password) => call('mcp.answer', id, approve, password),
-    approveBiometric: (id) => call('mcp.approveBiometric', id)
+    approveBiometric: (id, spot) => call('mcp.approveBiometric', id, spot),
+    placeBiometric: (spot) => call('mcp.placeBiometric', spot),
+    cancelBiometric: () => call('mcp.cancelBiometric')
+  },
+  approval: {
+    state: () => call('approval.state'),
+    fit: (height) => call('approval.fit', height)
   },
   remote: {
     setEnabled: (on) => call('remote.setEnabled', on),

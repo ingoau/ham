@@ -354,6 +354,14 @@ export interface McpStatus {
   pending: McpApproval[]
   /** The latest tool calls, newest first. */
   recent: McpLogEntry[]
+  /** The waiting requests are being answered in their own window (HAM wasn't in front when they came), so the main window doesn't ask too. */
+  approvalWindow?: boolean
+}
+
+/** What the approval window shows: the waiting requests and how approving works. */
+export interface ApprovalWindowState {
+  pending: McpApproval[]
+  lock: LockStatus
 }
 
 
@@ -419,6 +427,8 @@ export interface LockStatus {
   biometry: BiometryKind | null
   /** Unlocking with `biometry` is on (and it's available). */
   biometrics: boolean
+  /** `biometry` can ask inside HAM's own window (Touch ID's fingerprint in the dialog) rather than the system's prompt. */
+  biometryInline: boolean
   idleMinutes: number
   /** After too many wrong passwords: when the next try is allowed (ms since epoch). */
   retryAt: number | null
@@ -551,3 +561,5 @@ export type HamEvent =
   | { type: 'toast'; text: string; kind: 'success' | 'error' | 'info' }
   /** The app lock changed: while locked, this is the only event the window gets. */
   | { type: 'lock'; status: LockStatus }
+  /** For the approval window only: what it shows changed. */
+  | { type: 'approvals'; state: ApprovalWindowState }

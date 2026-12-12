@@ -69,6 +69,9 @@ describe('input helpers', () => {
 describe('registerIpc', () => {
   function setup() {
     const wc = {}
+    const approvalWc = {}
+    const approvalWindow = { owns: (contents: unknown) => contents === approvalWc, fit: vi.fn() }
+    const mcp = { approvals: { has: () => false } }
     const accounts = new Proxy({} as Record<string, ReturnType<typeof vi.fn>>, {
       get: (target, key: string) => (target[key] ??= vi.fn())
     })
@@ -80,7 +83,10 @@ describe('registerIpc', () => {
       accounts,
       inbox: {},
       lock,
+      mcp,
       mainWindow: () => ({ webContents: wc }),
+      approvalWindow,
+      approvalState: () => ({ pending: [], lock: { locked: false } }),
       dashboard: () => dashboard,
       state: () => ({ ok: true }),
       send: vi.fn(),
@@ -92,7 +98,8 @@ describe('registerIpc', () => {
     registerIpc(ctx)
     const handle = electron.handlers.get(IPC.invoke)!
     const call = (method: unknown, ...args: unknown[]) => handle({ sender: wc }, method, ...args)
-    return { call, handle, accounts, dashboard, lock }
+    const fromApproval = (method: unknown, ...args: unknown[]) => handle({ sender: approvalWc }, method, ...args)
+    return { call, handle, fromApproval, approvalWindow, accounts, dashboard, lock }
   }
 
   it('answers only the lock’s own calls while HAM is locked', async () => {
@@ -132,6 +139,18 @@ describe('registerIpc', () => {
   it('only answers the main window', () => {
     const { handle } = setup()
     expect(() => handle({ sender: {} }, 'getState')).toThrow('Unauthorized caller')
+  })
+
+  it('lets the approval window only answer a request', async () => {
+    const { fromApproval, approvalWindow, accounts } = setup()
+    expect(fromApproval('approval.state')).toEqual({ pending: [], lock: { locked: false } })
+    fromApproval('approval.fit', 300)
+    expect(approvalWindow.fit).toHaveBeenCalledWith(300)
+    expect(await fromApproval('mcp.answer', 'r1', true, 'pw')).toEqual({ ok: false, message: 'This request has ended' })
+    for (const m of ['getState', 'accounts.slackTokens', 'copyText', 'lock.disable', 'mcp.setApproveTokens', 'mcp.resetKey']) {
+      expect(() => fromApproval(m, 'x')).toThrow('Unauthorized caller')
+    }
+    expect(accounts.slackTokens).not.toHaveBeenCalled()
   })
 
   it('rejects unknown and inherited method names', () => {

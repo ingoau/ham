@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, Menu, nativeImage, nativeTheme, net, powerM
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { IPC } from '@shared/ipc'
-import { MCP_TOKEN_FILE_MINUTES, type AppState, type HamEvent, type MenuCommand, type Theme, type UpdateInfo } from '@shared/types'
+import { MCP_TOKEN_FILE_MINUTES, type AppState, type ApprovalWindowState, type HamEvent, type MenuCommand, type Theme, type UpdateInfo } from '@shared/types'
 import { AccountService } from './accounts'
 import { AuthClient } from './auth/client'
 import { systemBiometrics } from './biometrics'
@@ -12,6 +12,7 @@ import { InboxService } from './inbox'
 import { registerIpc } from './ipc'
 import { LockService } from './lock'
 import { isSafeExternalUrl } from './lockdown'
+import { ApprovalWindow } from './mcp/approval-window'
 import { McpService } from './mcp/server'
 import { TemplateWindow } from './mcp/template-window'
 import { TokenFiles } from './mcp/token-files'
@@ -78,6 +79,30 @@ const templates = new TemplateWindow(() =>
 let quitting = false
 let tray: Tray | null = null
 
+const rendererUrl = (hash = '') =>
+  (!app.isPackaged && process.env.ELECTRON_RENDERER_URL ? process.env.ELECTRON_RENDERER_URL : 'app://ham/index.html') + hash
+// An agent's request when HAM isn't in front gets a window of its own (mcp/approval-window.ts).
+// Closing it says no to what it was asking.
+const approvalWindow = new ApprovalWindow(
+  () => rendererUrl('#approval'),
+  (dismissed) => {
+    if (dismissed) for (const request of mcp?.approvals.list() ?? []) mcp?.approvals.settle(request.id, 'denied')
+    broadcastState()
+  }
+)
+
+function approvalState(): ApprovalWindowState {
+  return { pending: mcp ? mcp.approvals.list() : [], lock: lock.status() }
+}
+
+/** An agent is asking: in the main window if HAM's in front (or already showing it there), else in a window of its own. */
+function showApproval() {
+  if (approvalWindow.isOpen() || !BrowserWindow.getFocusedWindow()) {
+    approvalWindow.open()
+    broadcastState()
+  } else void showMainWindow()
+}
+
 function send(event: HamEvent) {
   // While locked, the window learns nothing about the accounts.
   if (lock?.isLocked() && event.type !== 'lock') return
@@ -113,7 +138,10 @@ function state(): AppState {
     inboxes: inbox.list(),
     autoSlack: store.autoSlack,
     lock: lock.status(),
-    mcp: mcp ? mcp.status() : { enabled: false, port: store.mcp.port, key: '', approveTokens: true, state: 'off', error: null, url: '', pending: [], recent: [] },
+    mcp: {
+      ...(mcp ? mcp.status() : { enabled: false, port: store.mcp.port, key: '', approveTokens: true, state: 'off', error: null, url: '', pending: [], recent: [] }),
+      approvalWindow: approvalWindow.isOpen()
+    },
     remote: remote.status()
   }
 }
@@ -126,6 +154,9 @@ function broadcastState() {
   setImmediate(() => {
     broadcastQueued = false
     dashboard?.prune(new Set(accounts.list().map((a) => a.id)))
+    // The approval window closes once nothing's waiting; the main window hears it's gone.
+    if (approvalWindow.isOpen() && !mcp?.approvals.list().length) approvalWindow.close()
+    else approvalWindow.send({ type: 'approvals', state: approvalState() })
     send({ type: 'state', state: state() })
   })
 }
@@ -280,11 +311,7 @@ function createWindow() {
     return { action: 'deny' }
   })
 
-  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
-    void win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  } else {
-    void win.loadURL('app://ham/index.html')
-  }
+  void win.loadURL(rendererUrl())
 
   win.on('closed', () => {
     mainWindow = null
@@ -410,7 +437,8 @@ function start() {
     })
     remote.setSlackFields(() => store.slackFields)
 
-    lock = new LockService(store, systemBiometrics(() => mainWindow), {
+    // Touch ID's fingerprint and Windows Hello's prompt go in the window that's asking.
+    lock = new LockService(store, systemBiometrics(() => approvalWindow.window ?? mainWindow), {
       onLock: () => {
         closeAccountWindows()
         remote.onLock()
@@ -442,6 +470,8 @@ function start() {
       },
       remote,
       mainWindow: () => mainWindow,
+      approvalWindow,
+      approvalState,
       dashboard: () => dashboard,
       state,
       send,
@@ -455,7 +485,7 @@ function start() {
       settings: () => store.mcp,
       saveSettings: (s) => (store.mcp = s),
       onChange: broadcastState,
-      onApprovalRequest: () => void showMainWindow(),
+      onApprovalRequest: showApproval,
       deps: {
         accounts,
         slackFields: () => store.slackFields,

@@ -11,7 +11,7 @@
 // Phone) lets paired phones get account data and send their edits while locked.
 // Sessions never go to a phone while HAM is locked (remote/service.ts).
 import { randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto'
-import { IDLE_MINUTES, MIN_LOCK_PASSWORD, type BiometryKind, type LockResult, type LockStatus } from '@shared/types'
+import { IDLE_MINUTES, MIN_LOCK_PASSWORD, type BiometryKind, type LockResult, type LockStatus, type Bounds } from '@shared/types'
 import type { LockSettings, Store } from './store'
 
 /** scrypt's cost: 64 MB and about a tenth of a second per check. */
@@ -31,6 +31,29 @@ export interface Biometrics {
   available(): Promise<boolean>
   /** Ask the system to check it's the person (to unlock, or to turn this on); true once they pass. */
   verify(reason: BiometryReason): Promise<boolean>
+  /** Asking inside HAM's own window instead of the system's prompt, where the platform can (Touch ID). */
+  inline?: InlineBiometrics
+}
+
+/**
+ * How an inline check went: "verified", "canceled" (by the person, HAM or the system),
+ * "failed" (too many wrong tries), "lockout", "unavailable", or why it couldn't check.
+ */
+export type InlineOutcome = 'verified' | 'canceled' | 'failed' | 'lockout' | 'unavailable' | (string & {})
+
+export interface InlineBiometrics {
+  /** Show the fingerprint at `spot` and ask. One at a time: a new ask cancels the one before. */
+  verify(reason: BiometryReason, spot: Bounds): Promise<InlineOutcome>
+  /** Move the fingerprint (the window resized). */
+  place(spot: Bounds): void
+  /** Stop asking and take the fingerprint away; verify resolves "canceled". */
+  cancel(): void
+}
+
+const INLINE_MESSAGES: Record<string, string> = {
+  failed: 'Touch ID didn’t recognize you. Try again, or use your password.',
+  lockout: 'Touch ID is locked after too many tries. Use your password.',
+  unavailable: 'Touch ID isn’t available right now. Use your password.'
 }
 
 export interface LockHooks {
@@ -120,6 +143,7 @@ export class LockService {
       locked: this.locked,
       biometry,
       biometrics: !!saved?.biometrics && biometry !== null,
+      biometryInline: biometry !== null && !!this.biometrics?.inline,
       idleMinutes: saved?.idleMinutes ?? DEFAULT_IDLE_MINUTES,
       retryAt: saved && saved.retryAt > this.now() ? saved.retryAt : null
     }
@@ -129,6 +153,7 @@ export class LockService {
   lock(): boolean {
     if (!this.enabled || this.locked) return false
     this.locked = true
+    this.biometrics?.inline?.cancel()
     this.hooks.onLock()
     this.hooks.onChange()
     return true
@@ -197,12 +222,31 @@ export class LockService {
     return this.verify(password, false)
   }
 
-  /** Like confirm, with Touch ID or Windows Hello. A cancel comes back with an empty message. */
-  async confirmWithBiometrics(): Promise<LockResult> {
+  /**
+   * Like confirm, with Touch ID or Windows Hello. A cancel comes back with an empty message.
+   * With `spot`, and where it can, Touch ID asks inside HAM's window with its fingerprint there.
+   */
+  async confirmWithBiometrics(spot?: Bounds): Promise<LockResult> {
     if (!this.enabled) return { ok: true }
     if (!this.status().biometrics || !this.biometrics) return { ok: false, message: 'Enter your password' }
+    const inline = spot && this.biometrics.inline
+    if (inline) {
+      const outcome = await inline.verify('approve-tokens', spot).catch((err: Error) => err.message || 'Touch ID didn’t work')
+      if (outcome === 'verified') return { ok: true }
+      return { ok: false, message: outcome === 'canceled' ? '' : (INLINE_MESSAGES[outcome] ?? outcome) }
+    }
     const passed = await this.biometrics.verify('approve-tokens').catch(() => false)
     return passed ? { ok: true } : { ok: false, message: '' }
+  }
+
+  /** Move the fingerprint of an inline check (HAM's window resized). */
+  placeBiometrics(spot: Bounds) {
+    this.biometrics?.inline?.place(spot)
+  }
+
+  /** Stop an inline check (the dialog asking closed, or the person chose their password). */
+  cancelBiometrics() {
+    this.biometrics?.inline?.cancel()
   }
 
   /** Turn the lock on with a new password. HAM stays unlocked until it next locks. */

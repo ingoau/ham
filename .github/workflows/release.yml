@@ -59,8 +59,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm build
-      - name: Build the Windows Hello add-on
-        if: runner.os == 'Windows'
+      - name: Build the Windows Hello or Touch ID add-on
+        if: runner.os != 'Linux'
         run: pnpm native
       - name: Package and upload to the draft release
         run: pnpm exec electron-builder --publish always

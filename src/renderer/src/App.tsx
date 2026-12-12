@@ -1678,7 +1678,7 @@ export function App() {
       <Toaster position="bottom-center" theme={app.theme} closeButton={false} duration={3200} />
 
       <DialogSlot>
-        {app.mcp.pending[0] && <McpApprovalDialog key={app.mcp.pending[0].id} request={app.mcp.pending[0]} lock={app.lock} more={app.mcp.pending.length - 1} />}
+        {app.mcp.pending[0] && !app.mcp.approvalWindow && <McpApprovalDialog key={app.mcp.pending[0].id} request={app.mcp.pending[0]} lock={app.lock} more={app.mcp.pending.length - 1} />}
       </DialogSlot>
 
       <DialogSlot>

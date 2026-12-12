@@ -10,6 +10,7 @@ const status = (patch: Partial<LockStatus> = {}): LockStatus => ({
   locked: true,
   biometry: null,
   biometrics: false,
+  biometryInline: false,
   idleMinutes: 15,
   retryAt: null,
   ...patch
