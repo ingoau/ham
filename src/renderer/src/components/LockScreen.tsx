@@ -192,7 +192,13 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
   const bio = status.biometrics && status.biometry ? biometryName(status.biometry) : null
   // Touch ID inside the card asks by itself whenever the lock screen is up, alongside the password.
   const inline = !!bio && status.biometryInline
-  const touchId = useInlineTouchId(inline, (spot) => window.ham.lock.unlockBiometric(spot), setError)
+  // Not while "Forgot password?" is asking, which takes the card (and the fingerprint's slot) away.
+  const touchId = useInlineTouchId(
+    inline && !forgot,
+    (spot) => window.ham.lock.unlockBiometric(spot),
+    setError,
+    () => setError(null)
+  )
 
   const unlockBiometric = async () => {
     setError(null)

@@ -109,6 +109,7 @@ export class ApprovalWindow {
     const win = this.window
     if (!win) return
     this.done = true
-    win.close()
+    // At once (close() waits for the page): a request coming in meanwhile then opens a new window, not this one.
+    win.destroy()
   }
 }

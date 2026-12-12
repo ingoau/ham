@@ -111,8 +111,23 @@ describe('the lock gate', () => {
     expect(screen.getByRole('alert').textContent).toContain('didn’t recognize you')
     unlockBiometric.mockResolvedValueOnce({ ok: true } as never)
     fireEvent.click(screen.getByRole('button', { name: 'Try Touch ID again' }))
+    // Asking again clears what went wrong last time.
+    expect(screen.queryByRole('alert')).toBeNull()
     await act(async () => void vi.advanceTimersByTime(300))
     expect(unlockBiometric).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops Touch ID while “Forgot password?” is asking', async () => {
+    vi.useFakeTimers()
+    const unlockBiometric = vi.fn(() => new Promise<never>(() => {}))
+    const cancelBiometric = vi.fn(async () => {})
+    await mount(status({ biometry: 'touch-id', biometrics: true, biometryInline: true }), { unlockBiometric, placeBiometric: vi.fn(async () => {}), cancelBiometric })
+    await act(async () => void vi.advanceTimersByTime(300))
+    expect(unlockBiometric).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }))
+    expect(cancelBiometric).toHaveBeenCalled()
+    await act(async () => void vi.advanceTimersByTime(300))
+    expect(unlockBiometric).toHaveBeenCalledTimes(1)
   })
 
   it('offers Touch ID only when it’s on', async () => {

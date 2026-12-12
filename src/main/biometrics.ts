@@ -75,15 +75,25 @@ function inlineTouchId(window: () => BrowserWindow | null): InlineBiometrics | n
     const zoom = win.webContents.getZoomFactor()
     return [spot.x * zoom, spot.y * zoom, spot.width * zoom, spot.height * zoom]
   }
+  // The window the fingerprint is in: it stays there, and goes when that window does.
+  let host: BrowserWindow | null = null
   return {
     verify: async (reason, spot) => {
       const win = window()
       if (!win || win.isDestroyed()) return 'canceled'
-      return addon.begin(win.getNativeWindowHandle(), ...points(win, spot), TOUCH_ID_REASONS[reason])
+      // Its page can't stop the check once the window's gone, so stop it here (a touch then would unlock HAM unseen).
+      const end = () => addon.end()
+      win.once('closed', end)
+      host = win
+      try {
+        return await addon.begin(win.getNativeWindowHandle(), ...points(win, spot), TOUCH_ID_REASONS[reason])
+      } finally {
+        if (!win.isDestroyed()) win.removeListener('closed', end)
+        if (host === win) host = null
+      }
     },
     place: (spot) => {
-      const win = window()
-      if (win && !win.isDestroyed()) addon.place(...points(win, spot))
+      if (host && !host.isDestroyed()) addon.place(...points(host, spot))
     },
     cancel: () => addon.end()
   }

@@ -62,13 +62,15 @@ export function McpApprovalDialog({ request, account, lock, more, standalone }: 
   }
   const deny = () => void finish(() => window.ham.mcp.answer(request.id, false))
 
+  // Not before the buttons arm, so a touch meant for the request before can't answer this one.
   const touchId = useInlineTouchId(
-    touch,
+    touch && armed,
     (spot) => window.ham.mcp.approveBiometric(request.id, spot),
     (message) => {
       setError(message)
       setUsePassword(true)
-    }
+    },
+    () => setError(null)
   )
   const switchTo = (password: boolean) => {
     setError(null)
@@ -93,11 +95,11 @@ export function McpApprovalDialog({ request, account, lock, more, standalone }: 
             <div className="mcp-approval-head">
               <AgentIcon agent={agent} size={40} />
               <div className="mcp-approval-heading">
-                {/* The name the client gave is kept on hover: the friendly name is only HAM's guess from it. */}
-                <AlertDialog.Title className="mcp-approval-title" title={agent.name === request.client ? undefined : request.client}>
+                <AlertDialog.Title className="mcp-approval-title">
                   {agent.name} wants Slack tokens
                 </AlertDialog.Title>
-                <span className="mcp-approval-via">via HAM’s MCP server</span>
+                {/* The friendly name is only HAM's guess from the name the client gave: show that too. */}
+                <span className="mcp-approval-via">{agent.name === request.client ? 'via HAM’s MCP server' : `${request.client} · via HAM’s MCP server`}</span>
               </div>
             </div>
             <dl className="mcp-approval-facts">

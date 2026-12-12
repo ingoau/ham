@@ -187,7 +187,12 @@ static napi_value js_begin(napi_env env, napi_callback_info info) {
                       Answer *answer = malloc(sizeof(Answer));
                       answer->result = strdup(success ? "verified" : describe(failure));
                       answer->view = viewRef;
-                      napi_call_threadsafe_function(tsfn, answer, napi_tsfn_blocking);
+                      // Refused when HAM is quitting (Node has gone): nothing will settle it, so let it go here.
+                      if (napi_call_threadsafe_function(tsfn, answer, napi_tsfn_blocking) != napi_ok) {
+                        free(answer->result);
+                        free(answer);
+                        CFRelease(viewRef);
+                      }
                       napi_release_threadsafe_function(tsfn, napi_tsfn_release);
                     }];
   return promise;
@@ -207,7 +212,13 @@ static napi_value js_end(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+// HAM quitting mid-check: stop it, so it doesn't answer into a Node that's gone.
+static void cleanup(void *unused) {
+  end();
+}
+
 NAPI_MODULE_INIT() {
+  napi_add_env_cleanup_hook(env, cleanup, NULL);
   napi_property_descriptor props[] = {
     {"available", NULL, js_available, NULL, NULL, NULL, napi_default, NULL},
     {"begin", NULL, js_begin, NULL, NULL, NULL, napi_default, NULL},

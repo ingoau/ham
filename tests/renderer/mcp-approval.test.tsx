@@ -25,9 +25,9 @@ describe('Slack tokens approval', () => {
   it('names the agent and account, and ignores clicks until it has been up a moment', async () => {
     vi.useFakeTimers()
     const answer = mount()
-    // claude-code is shown as Claude Code, with the name it gave on hover.
+    // claude-code is shown as Claude Code, with the name it gave under it.
     expect(screen.getByRole('alertdialog', { name: 'Claude Code wants Slack tokens' })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Claude Code wants Slack tokens' }).getAttribute('title')).toBe('claude-code')
+    expect(screen.getByText('claude-code · via HAM’s MCP server')).toBeTruthy()
     expect(screen.getByText('a@example.com')).toBeTruthy()
     const give = screen.getByRole('button', { name: 'Give tokens' }) as HTMLButtonElement
     expect(give.disabled).toBe(true)
@@ -61,6 +61,10 @@ describe('Slack tokens approval', () => {
     expect(screen.getByText('Touch ID')).toBeTruthy()
     expect(screen.queryByLabelText('App lock password')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Give tokens' })).toBeNull()
+    // Not before the dialog arms, so a touch meant for something else can't answer it.
+    await act(async () => void vi.advanceTimersByTime(500))
+    expect(approveBiometric).not.toHaveBeenCalled()
+    await act(async () => void vi.advanceTimersByTime(100))
     await act(async () => void vi.advanceTimersByTime(300))
     expect(approveBiometric).toHaveBeenCalledWith('r1', expect.objectContaining({ width: expect.any(Number), height: expect.any(Number) }))
     // The system called it off: it waits to be asked again.
