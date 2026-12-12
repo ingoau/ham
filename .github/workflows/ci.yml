@@ -82,9 +82,25 @@ jobs:
       - name: Load it and call it
         run: node scripts/check-hello.mjs
 
+  touchid:
+    name: Touch ID add-on
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build (arm64 and x64 in one file)
+        run: pnpm native
+      - name: Load it and call it
+        run: node scripts/check-touchid.mjs
+
   package:
     name: Package (${{ matrix.os }})
-    needs: [check, hello]
+    needs: [check, hello, touchid]
     if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
@@ -100,8 +116,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Build the Windows Hello add-on
-        if: runner.os == 'Windows'
+      - name: Build the Windows Hello or Touch ID add-on
+        if: runner.os != 'Linux'
         run: pnpm native
       - run: pnpm exec electron-builder --publish never
       - uses: actions/upload-artifact@v4

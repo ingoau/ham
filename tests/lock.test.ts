@@ -222,6 +222,54 @@ describe('Touch ID and Windows Hello', () => {
     expect(lock.isLocked()).toBe(true)
   })
 
+  it('asks inside HAM’s window when it can, to approve Slack tokens', async () => {
+    const inline = { verify: vi.fn(async (): Promise<string> => 'verified'), place: vi.fn(), cancel: vi.fn() }
+    const bio = { ...fakeBiometrics(), inline }
+    const { lock } = setup({ biometrics: bio })
+    await lock.refreshBiometry()
+    await lock.enable('abcd', 15)
+    await lock.setBiometrics(true)
+    expect(lock.status()).toMatchObject({ biometrics: true, biometryInline: true })
+    const spot = { x: 10, y: 20, width: 32, height: 32 }
+    expect(await lock.confirmWithBiometrics(spot)).toEqual({ ok: true })
+    expect(inline.verify).toHaveBeenLastCalledWith('approve-tokens', spot)
+    inline.verify.mockResolvedValueOnce('canceled')
+    expect(await lock.confirmWithBiometrics(spot)).toEqual({ ok: false, message: '' })
+    inline.verify.mockResolvedValueOnce('failed')
+    expect(await lock.confirmWithBiometrics(spot)).toEqual({ ok: false, message: expect.stringContaining('didn’t recognize you') })
+    inline.verify.mockRejectedValueOnce(new Error('Not a place for the fingerprint'))
+    expect(await lock.confirmWithBiometrics(spot)).toEqual({ ok: false, message: 'Not a place for the fingerprint' })
+    // Without a spot it's the system's prompt, as before.
+    bio.verify.mockClear()
+    expect(await lock.confirmWithBiometrics()).toEqual({ ok: true })
+    expect(bio.verify).toHaveBeenCalledWith('approve-tokens')
+    lock.placeBiometrics(spot)
+    expect(inline.place).toHaveBeenCalledWith(spot)
+    // Locking stops a check that's asking.
+    lock.lock()
+    expect(inline.cancel).toHaveBeenCalled()
+  })
+
+  it('unlocks inside HAM’s window too, and says why it locked', async () => {
+    const inline = { verify: vi.fn(async (): Promise<string> => 'verified'), place: vi.fn(), cancel: vi.fn() }
+    const { lock, store } = setup({ biometrics: { ...fakeBiometrics(), inline } })
+    await lock.refreshBiometry()
+    await lock.enable('abcd', 15)
+    await lock.setBiometrics(true)
+    expect(lock.status().reason).toBeNull()
+    lock.idleCheck(store.lock!.idleMinutes * 60)
+    expect(lock.status()).toMatchObject({ locked: true, reason: 'idle' })
+    const spot = { x: 1, y: 2, width: 32, height: 32 }
+    inline.verify.mockResolvedValueOnce('lockout')
+    expect(await lock.unlockWithBiometrics(spot)).toEqual({ ok: false, message: expect.stringContaining('locked after too many tries') })
+    expect(lock.isLocked()).toBe(true)
+    expect(await lock.unlockWithBiometrics(spot)).toEqual({ ok: true })
+    expect(inline.verify).toHaveBeenLastCalledWith('unlock', spot)
+    expect(lock.isLocked()).toBe(false)
+    lock.lock('screen')
+    expect(lock.status().reason).toBe('screen')
+  })
+
   it('is never offered without a system unlock', async () => {
     const { lock } = setup()
     await lock.refreshBiometry()

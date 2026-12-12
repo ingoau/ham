@@ -354,6 +354,16 @@ export interface McpStatus {
   pending: McpApproval[]
   /** The latest tool calls, newest first. */
   recent: McpLogEntry[]
+  /** The waiting requests are being answered in their own window (HAM wasn't in front when they came), so the main window doesn't ask too. */
+  approvalWindow?: boolean
+}
+
+/** What the approval window shows: the waiting requests and how approving works. */
+export interface ApprovalWindowState {
+  pending: McpApproval[]
+  /** The accounts the waiting requests are for (for their pictures), and no others. */
+  accounts: Account[]
+  lock: LockStatus
 }
 
 
@@ -405,6 +415,12 @@ export const REMOTE_OFF: RemoteState = {
 /** The system's own unlock that HAM can use: Touch ID on macOS, Windows Hello on Windows. */
 export type BiometryKind = 'touch-id' | 'windows-hello'
 
+/**
+ * Why HAM is locked: it opened locked (`start`), the computer was idle (`idle`), the person locked it (`manual`),
+ * the screen locked (`screen`) or the computer went to sleep (`sleep`).
+ */
+export type LockReason = 'start' | 'idle' | 'manual' | 'screen' | 'sleep'
+
 /** Minutes without input before HAM locks itself; 0 is never. */
 export const IDLE_MINUTES = [1, 5, 15, 30, 60, 0] as const
 
@@ -415,10 +431,14 @@ export interface LockStatus {
   /** A password is set, so HAM locks. */
   enabled: boolean
   locked: boolean
+  /** Why it's locked, while it is. */
+  reason: LockReason | null
   /** The system unlock this computer offers, or null if none is set up. */
   biometry: BiometryKind | null
   /** Unlocking with `biometry` is on (and it's available). */
   biometrics: boolean
+  /** `biometry` can ask inside HAM's own window (Touch ID's fingerprint in the dialog) rather than the system's prompt. */
+  biometryInline: boolean
   idleMinutes: number
   /** After too many wrong passwords: when the next try is allowed (ms since epoch). */
   retryAt: number | null
@@ -551,3 +571,5 @@ export type HamEvent =
   | { type: 'toast'; text: string; kind: 'success' | 'error' | 'info' }
   /** The app lock changed: while locked, this is the only event the window gets. */
   | { type: 'lock'; status: LockStatus }
+  /** For the approval window only: what it shows changed. */
+  | { type: 'approvals'; state: ApprovalWindowState }

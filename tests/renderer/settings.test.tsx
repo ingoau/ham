@@ -6,7 +6,7 @@ import { DEFAULT_VIEW, REMOTE_OFF, type AppState, type LinkedInbox, type LockSta
 import { SettingsDialog, type SettingsSection } from '../../src/renderer/src/components/SettingsDialog'
 import { QuickSettings } from '../../src/renderer/src/components/QuickSettings'
 
-const lockOff: LockStatus = { enabled: false, locked: false, biometry: null, biometrics: false, idleMinutes: 15, retryAt: null }
+const lockOff: LockStatus = { enabled: false, locked: false, reason: null, biometry: null, biometrics: false, biometryInline: false, idleMinutes: 15, retryAt: null }
 
 function state(patch: Partial<AppState> = {}, platform = 'linux'): AppState {
   return {

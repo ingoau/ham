@@ -15,7 +15,7 @@
     "icons": "node scripts/make-icon.mjs",
     "native": "node scripts/build-native.mjs",
     "dist": "pnpm build && pnpm native && electron-builder --publish never",
-    "dist:mac": "pnpm build && electron-builder --mac --publish never",
+    "dist:mac": "pnpm build && pnpm native && electron-builder --mac --publish never",
     "dist:win": "pnpm build && pnpm native && electron-builder --win --publish never",
     "dist:linux": "pnpm build && electron-builder --linux --publish never",
     "postinstall": "node node_modules/electron/install.js"
@@ -60,6 +60,7 @@
     "happy-dom": "^21.0.4",
     "input-otp": "^1.5.0",
     "lucide-react": "1.77.0",
+    "node-api-headers": "1.8.0",
     "node-html-parser": "^9.0.7",
     "nunjucks": "^3.2.4",
     "playwright-core": "^1.65.1",

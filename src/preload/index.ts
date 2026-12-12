@@ -65,7 +65,9 @@ const api: HamApi = {
   lock: {
     status: () => call('lock.status'),
     unlock: (password) => call('lock.unlock', password),
-    unlockBiometric: () => call('lock.unlockBiometric'),
+    unlockBiometric: (spot) => call('lock.unlockBiometric', spot),
+    placeBiometric: (spot) => call('lock.placeBiometric', spot),
+    cancelBiometric: () => call('lock.cancelBiometric'),
     reset: () => call('lock.reset'),
     lock: () => call('lock.lock'),
     enable: (password, idleMinutes) => call('lock.enable', password, idleMinutes),
@@ -80,7 +82,11 @@ const api: HamApi = {
     resetKey: () => call('mcp.resetKey'),
     setApproveTokens: (on) => call('mcp.setApproveTokens', on),
     answer: (id, approve, password) => call('mcp.answer', id, approve, password),
-    approveBiometric: (id) => call('mcp.approveBiometric', id)
+    approveBiometric: (id, spot) => call('mcp.approveBiometric', id, spot)
+  },
+  approval: {
+    state: () => call('approval.state'),
+    fit: (height) => call('approval.fit', height)
   },
   remote: {
     setEnabled: (on) => call('remote.setEnabled', on),

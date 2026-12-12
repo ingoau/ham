@@ -30,6 +30,11 @@ mac:
   # No Developer ID yet: ad-hoc sign so the Apple Silicon build still launches.
   identity: '-'
   hardenedRuntime: false
+  # Touch ID inside HAM's window (one file for arm64 and x64), built by scripts/build-native.mjs.
+  extraResources:
+    - from: native/touchid/dist
+      to: touchid
+      filter: ['touchid-darwin.node']
   target:
     - target: dmg
       arch: [arm64, x64]

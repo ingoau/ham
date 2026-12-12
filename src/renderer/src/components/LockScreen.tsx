@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
-import { ArrowRight, Fingerprint, LoaderCircle, LockKeyhole } from 'lucide-react'
+import { ArrowRight, Fingerprint, LoaderCircle } from 'lucide-react'
 import type { BiometryKind, LockStatus } from '@shared/types'
 import { forgetAvatars } from './Avatar'
+import { InlineTouchId, useInlineTouchId } from './InlineTouchId'
 import '../lock.css'
 
 export const biometryName = (kind: BiometryKind) => (kind === 'touch-id' ? 'Touch ID' : 'Windows Hello')
@@ -20,6 +21,22 @@ function useNow(until: number | null): number {
     return () => clearInterval(t)
   }, [until])
   return now
+}
+
+/** Under "HAM is locked": why. */
+function lockedWhy(status: LockStatus): string {
+  switch (status.reason) {
+    case 'idle':
+      return `Locked after ${status.idleMinutes} ${status.idleMinutes === 1 ? 'minute' : 'minutes'} idle`
+    case 'manual':
+      return 'You locked it'
+    case 'screen':
+      return 'Locked with your screen'
+    case 'sleep':
+      return 'Locked when your computer slept'
+    default:
+      return 'Unlock to see your accounts'
+  }
 }
 
 const clock = (ms: number) => {
@@ -173,6 +190,15 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
   const now = useNow(status.retryAt)
   const wait = status.retryAt !== null && status.retryAt > now ? status.retryAt - now : 0
   const bio = status.biometrics && status.biometry ? biometryName(status.biometry) : null
+  // Touch ID inside the card asks by itself whenever the lock screen is up, alongside the password.
+  const inline = !!bio && status.biometryInline
+  // Not while "Forgot password?" is asking, which takes the card (and the fingerprint's slot) away.
+  const touchId = useInlineTouchId(
+    inline && !forgot,
+    (spot) => window.ham.lock.unlockBiometric(spot),
+    setError,
+    () => setError(null)
+  )
 
   const unlockBiometric = async () => {
     setError(null)
@@ -187,11 +213,11 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
     }
   }
 
-  // When HAM opens locked, ask once by itself, as soon as the system unlock is
-  // known to be on (that check is async) and the window has focus.
+  // The system's prompt: when HAM opens locked, ask once by itself, as soon as
+  // the system unlock is known to be on (that check is async) and the window has focus.
   const prompted = useRef(false)
   useEffect(() => {
-    if (!autoPrompt || !bio || prompted.current) return
+    if (!autoPrompt || !bio || inline || prompted.current) return
     const ask = () => {
       if (prompted.current) return
       prompted.current = true
@@ -200,7 +226,7 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
     if (document.hasFocus()) return ask()
     window.addEventListener('focus', ask, { once: true })
     return () => window.removeEventListener('focus', ask)
-  }, [autoPrompt, bio])
+  }, [autoPrompt, bio, inline])
 
   // The field is disabled while waiting out too many tries and while Touch ID
   // or Windows Hello is asking: give it focus back when that ends.
@@ -272,16 +298,16 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
             </div>
           </div>
         ) : (
-          <form className="lf-card" onSubmit={submit}>
-            <div className="lf-glyph" aria-hidden="true">
-              <LockKeyhole size={20} />
-            </div>
-            <h1 className="lf-title">
-              <span className="lf-wordmark" aria-hidden="true">
+          <form className="lf-card lf-unlock" onSubmit={submit}>
+            <div className="lf-head">
+              <span className="lf-tile" aria-hidden="true">
                 HAM
               </span>
-              <span className="lf-sr">Locked</span>
-            </h1>
+              <div className="lf-heading">
+                <h1 className="lf-title">HAM is locked</h1>
+                <p className="lf-why">{lockedWhy(status)}</p>
+              </div>
+            </div>
             <div className="lf-field">
               <label htmlFor="lock-password">Password</label>
               <div className="lf-input">
@@ -320,21 +346,27 @@ export function LockScreen({ status, autoPrompt = false }: { status: LockStatus;
                 )
               )}
             </div>
-            {bio && (
-              <button
-                type="button"
-                className="lf-btn lf-bio"
-                disabled={asking}
-                aria-busy={asking || undefined}
-                onClick={() => void unlockBiometric()}
-              >
-                {asking ? <LoaderCircle size={15} className="lf-spin" aria-hidden /> : <Fingerprint size={15} aria-hidden />}
-                Unlock with {bio}
+            <div className="lf-foot">
+              <button type="button" className="text-action" onClick={() => setForgot(true)}>
+                Forgot password?
               </button>
-            )}
-            <button type="button" className="text-action" onClick={() => setForgot(true)}>
-              Forgot password?
-            </button>
+              {inline ? (
+                <InlineTouchId verb="Unlock" state={touchId} />
+              ) : (
+                bio && (
+                  <button
+                    type="button"
+                    className="lf-btn lf-bio"
+                    disabled={asking}
+                    aria-busy={asking || undefined}
+                    onClick={() => void unlockBiometric()}
+                  >
+                    {asking ? <LoaderCircle size={15} className="lf-spin" aria-hidden /> : <Fingerprint size={15} aria-hidden />}
+                    Unlock with {bio}
+                  </button>
+                )
+              )}
+            </div>
           </form>
         )}
       </div>
