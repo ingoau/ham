@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LockResult, LockStatus, McpApproval } from '../../src/shared/types'
 import { McpApprovalDialog } from '../../src/renderer/src/components/McpApprovalDialog'
 
-const lockOff: LockStatus = { enabled: false, locked: false, biometry: null, biometrics: false, biometryInline: false, idleMinutes: 15, retryAt: null }
-const request: McpApproval = { id: 'r1', client: 'Claude Code', accountId: 'a', email: 'a@example.com', expiresAt: Date.now() + 120_000 }
+const lockOff: LockStatus = { enabled: false, locked: false, reason: null, biometry: null, biometrics: false, biometryInline: false, idleMinutes: 15, retryAt: null }
+const request: McpApproval = { id: 'r1', client: 'claude-code', accountId: 'a', email: 'a@example.com', expiresAt: Date.now() + 120_000 }
 
 function mount(lock: LockStatus = lockOff, answer = vi.fn(async (): Promise<LockResult> => ({ ok: true })), standalone = false) {
   ;(window as unknown as { ham: unknown }).ham = { mcp: { answer, approveBiometric: vi.fn(async () => ({ ok: true })) } }
@@ -25,7 +25,9 @@ describe('Slack tokens approval', () => {
   it('names the agent and account, and ignores clicks until it has been up a moment', async () => {
     vi.useFakeTimers()
     const answer = mount()
-    expect(screen.getByRole('alertdialog', { name: 'Give Slack tokens to Claude Code?' })).toBeTruthy()
+    // claude-code is shown as Claude Code, with the name it gave on hover.
+    expect(screen.getByRole('alertdialog', { name: 'Claude Code wants Slack tokens' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Claude Code wants Slack tokens' }).getAttribute('title')).toBe('claude-code')
     expect(screen.getByText('a@example.com')).toBeTruthy()
     const give = screen.getByRole('button', { name: 'Give tokens' }) as HTMLButtonElement
     expect(give.disabled).toBe(true)
@@ -54,7 +56,7 @@ describe('Slack tokens approval', () => {
     vi.useFakeTimers()
     const approveBiometric = vi.fn(async (): Promise<LockResult> => ({ ok: false, message: '' }))
     const cancelBiometric = vi.fn(async () => {})
-    ;(window as unknown as { ham: unknown }).ham = { mcp: { answer: vi.fn(), approveBiometric, placeBiometric: vi.fn(async () => {}), cancelBiometric } }
+    ;(window as unknown as { ham: unknown }).ham = { mcp: { answer: vi.fn(), approveBiometric }, lock: { placeBiometric: vi.fn(async () => {}), cancelBiometric } }
     const view = render(<McpApprovalDialog request={request} lock={touchIdInline} more={0} />)
     expect(screen.getByText('Touch ID')).toBeTruthy()
     expect(screen.queryByLabelText('App lock password')).toBeNull()
@@ -77,6 +79,13 @@ describe('Slack tokens approval', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use password' }))
     expect(screen.getByLabelText('App lock password')).toBeTruthy()
     view.unmount()
+  })
+
+  it('names an agent HAM doesn’t know as it gave its name', () => {
+    ;(window as unknown as { ham: unknown }).ham = { mcp: { answer: vi.fn() } }
+    render(<McpApprovalDialog request={{ ...request, client: 'my-script' }} lock={lockOff} more={2} />)
+    expect(screen.getByRole('alertdialog', { name: 'my-script wants Slack tokens' })).toBeTruthy()
+    expect(screen.getByText('2 more')).toBeTruthy()
   })
 
   it('fills its own window when it has one, with no overlay', () => {

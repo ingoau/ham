@@ -48,10 +48,10 @@ export interface IpcContext {
 type Handler = (...args: never[]) => unknown
 
 /** All the approval window may call: what answers a request. */
-export const APPROVAL_WINDOW = new Set<InvokeMethod>(['mcp.answer', 'mcp.approveBiometric', 'mcp.placeBiometric', 'mcp.cancelBiometric', 'approval.state', 'approval.fit'])
+export const APPROVAL_WINDOW = new Set<InvokeMethod>(['mcp.answer', 'mcp.approveBiometric', 'lock.placeBiometric', 'lock.cancelBiometric', 'approval.state', 'approval.fit'])
 
-/** All the window may call while HAM is locked: the lock's own calls. */
-export const WHILE_LOCKED = new Set<InvokeMethod>(['lock.status', 'lock.unlock', 'lock.unlockBiometric', 'lock.reset'])
+/** All the window may call while HAM is locked: the lock's own calls (and its inline Touch ID's). */
+export const WHILE_LOCKED = new Set<InvokeMethod>(['lock.status', 'lock.unlock', 'lock.unlockBiometric', 'lock.placeBiometric', 'lock.cancelBiometric', 'lock.reset'])
 
 /**
  * A picked import file's text. Only regular files: a FIFO or device could block a read
@@ -289,7 +289,12 @@ export function registerIpc(ctx: IpcContext) {
     },
     'lock.status': () => lock.status(),
     'lock.unlock': (password: unknown) => lock.unlock(str(password)),
-    'lock.unlockBiometric': () => lock.unlockWithBiometrics(),
+    'lock.unlockBiometric': (spot: unknown) => lock.unlockWithBiometrics(bounds(spot) ?? undefined),
+    'lock.placeBiometric': (rawSpot: unknown) => {
+      const spot = bounds(rawSpot)
+      if (spot) lock.placeBiometrics(spot)
+    },
+    'lock.cancelBiometric': () => lock.cancelBiometrics(),
     'lock.reset': () => lock.reset(),
     'lock.lock': () => void lock.lock(),
     'lock.enable': (password: unknown, idleMinutes: unknown) => lock.enable(str(password), num(idleMinutes) ?? -1),
@@ -322,11 +327,6 @@ export function registerIpc(ctx: IpcContext) {
       if (checked.ok && !approvals.settle(id, 'approved')) return { ok: false, message: 'This request has ended' }
       return checked
     },
-    'mcp.placeBiometric': (rawSpot: unknown) => {
-      const spot = bounds(rawSpot)
-      if (spot) lock.placeBiometrics(spot)
-    },
-    'mcp.cancelBiometric': () => lock.cancelBiometrics(),
     'approval.state': () => ctx.approvalState(),
     'approval.fit': (height: unknown) => {
       const h = num(height)

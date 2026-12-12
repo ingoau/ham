@@ -250,6 +250,26 @@ describe('Touch ID and Windows Hello', () => {
     expect(inline.cancel).toHaveBeenCalled()
   })
 
+  it('unlocks inside HAM’s window too, and says why it locked', async () => {
+    const inline = { verify: vi.fn(async (): Promise<string> => 'verified'), place: vi.fn(), cancel: vi.fn() }
+    const { lock, store } = setup({ biometrics: { ...fakeBiometrics(), inline } })
+    await lock.refreshBiometry()
+    await lock.enable('abcd', 15)
+    await lock.setBiometrics(true)
+    expect(lock.status().reason).toBeNull()
+    lock.idleCheck(store.lock!.idleMinutes * 60)
+    expect(lock.status()).toMatchObject({ locked: true, reason: 'idle' })
+    const spot = { x: 1, y: 2, width: 32, height: 32 }
+    inline.verify.mockResolvedValueOnce('lockout')
+    expect(await lock.unlockWithBiometrics(spot)).toEqual({ ok: false, message: expect.stringContaining('locked after too many tries') })
+    expect(lock.isLocked()).toBe(true)
+    expect(await lock.unlockWithBiometrics(spot)).toEqual({ ok: true })
+    expect(inline.verify).toHaveBeenLastCalledWith('unlock', spot)
+    expect(lock.isLocked()).toBe(false)
+    lock.lock('screen')
+    expect(lock.status().reason).toBe('screen')
+  })
+
   it('is never offered without a system unlock', async () => {
     const { lock } = setup()
     await lock.refreshBiometry()

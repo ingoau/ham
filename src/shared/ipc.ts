@@ -119,8 +119,15 @@ export interface HamApi {
   lock: {
     status(): Promise<LockStatus>
     unlock(password: string): Promise<LockResult>
-    /** Ask for Touch ID or Windows Hello. A cancel comes back with an empty message. */
-    unlockBiometric(): Promise<LockResult>
+    /**
+     * Ask for Touch ID or Windows Hello. A cancel comes back with an empty message. With `spot` (and
+     * `LockStatus.biometryInline`), Touch ID asks inside HAM's window, its fingerprint drawn there.
+     */
+    unlockBiometric(spot?: Bounds): Promise<LockResult>
+    /** Move the fingerprint of an inline Touch ID check (unlocking, or approving an agent's request). */
+    placeBiometric(spot: Bounds): Promise<void>
+    /** Stop an inline Touch ID check: its promise resolves as a cancel. */
+    cancelBiometric(): Promise<void>
     /** Forgot the password: sign every account out, unlink every inbox and turn the lock off. */
     reset(): Promise<void>
     lock(): Promise<void>
@@ -145,10 +152,6 @@ export interface HamApi {
      * (and `LockStatus.biometryInline`), Touch ID asks inside HAM's window, its fingerprint drawn there.
      */
     approveBiometric(id: string, spot?: Bounds): Promise<LockResult>
-    /** Move the fingerprint of an inline Touch ID check. */
-    placeBiometric(spot: Bounds): Promise<void>
-    /** Stop an inline Touch ID check (its promise from approveBiometric resolves as a cancel). */
-    cancelBiometric(): Promise<void>
   }
   /** The window an agent's request opens when HAM isn't in front (main/mcp/approval-window.ts). */
   approval: {
@@ -230,6 +233,8 @@ export type InvokeMethod =
   | 'lock.status'
   | 'lock.unlock'
   | 'lock.unlockBiometric'
+  | 'lock.placeBiometric'
+  | 'lock.cancelBiometric'
   | 'lock.reset'
   | 'lock.lock'
   | 'lock.enable'
@@ -243,8 +248,6 @@ export type InvokeMethod =
   | 'mcp.setApproveTokens'
   | 'mcp.answer'
   | 'mcp.approveBiometric'
-  | 'mcp.placeBiometric'
-  | 'mcp.cancelBiometric'
   | 'approval.state'
   | 'approval.fit'
   | 'remote.setEnabled'

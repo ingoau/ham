@@ -8,6 +8,7 @@ import { LockGate } from '../../src/renderer/src/components/LockScreen'
 const status = (patch: Partial<LockStatus> = {}): LockStatus => ({
   enabled: true,
   locked: true,
+  reason: 'start',
   biometry: null,
   biometrics: false,
   biometryInline: false,
@@ -64,7 +65,7 @@ describe('the lock gate', () => {
     expect(screen.getByText('accounts')).toBeTruthy()
     act(() => emit({ type: 'lock', status: status() }))
     expect(screen.queryByText('accounts')).toBeNull()
-    expect(screen.getByRole('heading', { name: 'Locked' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'HAM is locked' })).toBeTruthy()
     act(() => emit({ type: 'lock', status: status({ locked: false }) }))
     expect(screen.getByText('accounts')).toBeTruthy()
   })
@@ -87,6 +88,31 @@ describe('the lock gate', () => {
     expect(screen.getByRole('alert').textContent).toBe('Too many tries.')
     expect(screen.getByRole('timer').textContent).toMatch(/^1:0[45]$/)
     expect((screen.getByLabelText('Password') as HTMLInputElement).disabled).toBe(true)
+  })
+
+  it('says why HAM locked', async () => {
+    await mount(status({ reason: 'idle', idleMinutes: 15 }))
+    expect(screen.getByRole('heading', { name: 'HAM is locked' })).toBeTruthy()
+    expect(screen.getByText('Locked after 15 minutes idle')).toBeTruthy()
+    act(() => emit({ type: 'lock', status: status({ reason: 'manual' }) }))
+    expect(screen.getByText('You locked it')).toBeTruthy()
+  })
+
+  it('asks for Touch ID by itself inside the card when it can, alongside the password', async () => {
+    vi.useFakeTimers()
+    const unlockBiometric = vi.fn(async () => ({ ok: false, message: 'Touch ID didn’t recognize you. Try again, or use your password.' }))
+    const cancelBiometric = vi.fn(async () => {})
+    await mount(status({ biometry: 'touch-id', biometrics: true, biometryInline: true }), { unlockBiometric, placeBiometric: vi.fn(async () => {}), cancelBiometric })
+    // No button for the system's prompt: the fingerprint goes in the footer.
+    expect(screen.queryByRole('button', { name: 'Unlock with Touch ID' })).toBeNull()
+    expect(screen.getByLabelText('Password')).toBeTruthy()
+    await act(async () => void vi.advanceTimersByTime(300))
+    expect(unlockBiometric).toHaveBeenCalledWith(expect.objectContaining({ width: expect.any(Number) }))
+    expect(screen.getByRole('alert').textContent).toContain('didn’t recognize you')
+    unlockBiometric.mockResolvedValueOnce({ ok: true } as never)
+    fireEvent.click(screen.getByRole('button', { name: 'Try Touch ID again' }))
+    await act(async () => void vi.advanceTimersByTime(300))
+    expect(unlockBiometric).toHaveBeenCalledTimes(2)
   })
 
   it('offers Touch ID only when it’s on', async () => {

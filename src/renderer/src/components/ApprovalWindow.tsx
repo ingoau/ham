@@ -30,7 +30,16 @@ export function ApprovalWindow() {
   const request = state?.pending[0]
   return (
     <div ref={root} className="approval-window">
-      {request && state && <McpApprovalDialog key={request.id} request={request} lock={state.lock} more={state.pending.length - 1} standalone />}
+      {request && state && (
+        <McpApprovalDialog
+          key={request.id}
+          request={request}
+          account={state.accounts.find((a) => a.id === request.accountId)}
+          lock={state.lock}
+          more={state.pending.length - 1}
+          standalone
+        />
+      )}
     </div>
   )
 }

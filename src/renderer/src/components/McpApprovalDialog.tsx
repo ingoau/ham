@@ -1,11 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
-import { Fingerprint } from 'lucide-react'
-import type { Bounds, LockResult, LockStatus, McpApproval } from '@shared/types'
+import { agentFor } from '@shared/agents'
+import type { Account, LockResult, LockStatus, McpApproval } from '@shared/types'
+import { AgentIcon } from './AgentIcon'
+import { Avatar } from './Avatar'
+import { InlineTouchId, useInlineTouchId } from './InlineTouchId'
 import { biometryName } from './LockScreen'
 
 interface Props {
   request: McpApproval
+  /** The account asked for, if HAM still has it (for its picture). */
+  account?: Account
   lock: LockStatus
   /** More requests waiting after this one. */
   more: number
@@ -15,22 +20,14 @@ interface Props {
 
 /** How long a new request's buttons wait, so a click meant for the one before can't answer it. */
 const ARM_MS = 600
-/** When inline Touch ID starts: once the sheet has risen into place, so the fingerprint lands where it stays. */
-const TOUCH_START_MS = 220
-
-/** Where an element is, in CSS pixels from the window's top left. */
-function spotOf(el: HTMLElement): Bounds {
-  const r = el.getBoundingClientRect()
-  return { x: r.left, y: r.top, width: r.width, height: r.height }
-}
 
 /**
  * An agent asked for an account's Slack tokens through the MCP server. With the app lock on, approving takes its
  * password, or Touch ID or Windows Hello. On macOS Touch ID asks right in the dialog, without the system's sheet: it
- * starts by itself and the system draws its fingerprint over a slot in the footer. The password is then a click away,
- * and shows by itself if Touch ID gives up.
+ * starts by itself and the system draws its fingerprint in the footer. The password is then a click away, and shows by
+ * itself if Touch ID gives up.
  */
-export function McpApprovalDialog({ request, lock, more, standalone }: Props) {
+export function McpApprovalDialog({ request, account, lock, more, standalone }: Props) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -45,8 +42,9 @@ export function McpApprovalDialog({ request, lock, more, standalone }: Props) {
   const inline = !!bio && lock.biometryInline
   const [usePassword, setUsePassword] = useState(!inline)
   const touch = inline && !usePassword
+  const agent = agentFor(request.client)
 
-  const finish = async (run: () => Promise<{ ok: true } | { ok: false; message: string }>) => {
+  const finish = async (run: () => Promise<LockResult>) => {
     setBusy(true)
     setError(null)
     try {
@@ -64,57 +62,18 @@ export function McpApprovalDialog({ request, lock, more, standalone }: Props) {
   }
   const deny = () => void finish(() => window.ham.mcp.answer(request.id, false))
 
-  // Inline Touch ID asks until it's stopped: if the system called it off, it waits to be asked again; if it gave up
-  // (a wrong finger too often, locked out), the password takes over.
-  const slot = useRef<HTMLSpanElement>(null)
-  const [stopped, setStopped] = useState(false)
-  const [tries, setTries] = useState(0)
-  const retry = useCallback(() => {
-    setError(null)
-    setStopped(false)
-    setTries((n) => n + 1)
-  }, [])
+  const touchId = useInlineTouchId(
+    touch,
+    (spot) => window.ham.mcp.approveBiometric(request.id, spot),
+    (message) => {
+      setError(message)
+      setUsePassword(true)
+    }
+  )
   const switchTo = (password: boolean) => {
     setError(null)
-    setStopped(false)
     setUsePassword(password)
   }
-  useEffect(() => {
-    if (!touch) return
-    let live = true
-    let ended = false
-    const start = setTimeout(() => {
-      if (!slot.current) return
-      window.ham.mcp
-        .approveBiometric(request.id, spotOf(slot.current))
-        .catch((err: Error): LockResult => ({ ok: false, message: err.message || 'Touch ID didn’t work' }))
-        .then((r) => {
-          ended = true
-          if (!live || r.ok) return
-          setStopped(true)
-          if (r.message) {
-            setError(r.message)
-            setUsePassword(true)
-          }
-        })
-    }, TOUCH_START_MS)
-    const place = () => {
-      if (!ended && slot.current) void window.ham.mcp.placeBiometric(spotOf(slot.current))
-    }
-    window.addEventListener('resize', place)
-    return () => {
-      live = false
-      clearTimeout(start)
-      window.removeEventListener('resize', place)
-      void window.ham.mcp.cancelBiometric()
-    }
-  }, [touch, request.id, tries])
-  // macOS calls Touch ID off when HAM loses focus: ask again once it's back.
-  useEffect(() => {
-    if (!touch || !stopped) return
-    window.addEventListener('focus', retry)
-    return () => window.removeEventListener('focus', retry)
-  }, [touch, stopped, retry])
 
   const portal = (children: ReactNode) =>
     standalone ? (
@@ -131,14 +90,22 @@ export function McpApprovalDialog({ request, lock, more, standalone }: Props) {
       {portal(
         <AlertDialog.Content className={standalone ? 'sheet sheet-standalone' : 'sheet'} aria-describedby={undefined}>
           <form className="mcp-approval" onSubmit={approve}>
-            <div className="sheet-head">
-              <AlertDialog.Title className="mcp-approval-title">Give Slack tokens to {request.client}?</AlertDialog.Title>
+            <div className="mcp-approval-head">
+              <AgentIcon agent={agent} size={40} />
+              <div className="mcp-approval-heading">
+                {/* The name the client gave is kept on hover: the friendly name is only HAM's guess from it. */}
+                <AlertDialog.Title className="mcp-approval-title" title={agent.name === request.client ? undefined : request.client}>
+                  {agent.name} wants Slack tokens
+                </AlertDialog.Title>
+                <span className="mcp-approval-via">via HAM’s MCP server</span>
+              </div>
             </div>
             <dl className="mcp-approval-facts">
               <dt>Account</dt>
-              <dd>{request.email}</dd>
-              <dt>Agent</dt>
-              <dd>{request.client}</dd>
+              <dd>
+                {account && <Avatar account={account} size={18} />}
+                <span className="mcp-approval-email">{request.email}</span>
+              </dd>
               {more > 0 && (
                 <>
                   <dt>Waiting</dt>
@@ -177,19 +144,7 @@ export function McpApprovalDialog({ request, lock, more, standalone }: Props) {
                 )}
               </div>
               {touch ? (
-                <div className="mcp-touchid">
-                  <span>
-                    Authorize with <strong>Touch ID</strong>
-                  </span>
-                  {/* The system draws the fingerprint over this while it's asking. */}
-                  <span ref={slot} className="mcp-touchid-slot">
-                    {stopped && (
-                      <button type="button" className="mcp-touchid-retry" aria-label="Try Touch ID again" title="Try Touch ID again" onClick={retry}>
-                        <Fingerprint size={24} strokeWidth={1.75} />
-                      </button>
-                    )}
-                  </span>
-                </div>
+                <InlineTouchId verb="Authorize" state={touchId} />
               ) : (
                 <div className="mcp-approval-footer-end">
                   {bio && !inline && (

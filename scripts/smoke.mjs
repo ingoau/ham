@@ -441,7 +441,7 @@ try {
     const find = (items) => items.flatMap((i) => [i, ...(i.submenu ? find(i.submenu.items) : [])])
     find(Menu.getApplicationMenu().items).find((i) => i.label === 'Lock HAM').click()
   })
-  await page.getByRole('heading', { name: 'Locked' }).waitFor({ timeout: 5_000 })
+  await page.getByRole('heading', { name: 'HAM is locked' }).waitFor({ timeout: 5_000 })
   const shown = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible()).length)
   if (shown !== 1) throw new Error('the dashboard window is still showing while locked')
   if ((await page.locator('.grid-row').count()) !== 0) throw new Error('the grid is still rendered while locked')

@@ -92,7 +92,9 @@ const approvalWindow = new ApprovalWindow(
 )
 
 function approvalState(): ApprovalWindowState {
-  return { pending: mcp ? mcp.approvals.list() : [], lock: lock.status() }
+  const pending = mcp ? mcp.approvals.list() : []
+  const asked = new Set(pending.map((p) => p.accountId))
+  return { pending, accounts: accounts.list().filter((a) => asked.has(a.id)), lock: lock.status() }
 }
 
 /** An agent is asking: in the main window if HAM's in front (or already showing it there), else in a window of its own. */
@@ -455,8 +457,8 @@ function start() {
       }
     })
     void lock.refreshBiometry()
-    powerMonitor.on('lock-screen', () => lock.lock())
-    powerMonitor.on('suspend', () => lock.lock())
+    powerMonitor.on('lock-screen', () => lock.lock('screen'))
+    powerMonitor.on('suspend', () => lock.lock('sleep'))
     setInterval(() => lock.idleCheck(powerMonitor.getSystemIdleTime()), IDLE_CHECK_MS).unref()
 
     const actions = registerIpc({
