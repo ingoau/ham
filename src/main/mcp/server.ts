@@ -11,7 +11,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js'
 import { MCP_APPROVAL_SECONDS, type McpLogEntry, type McpStatus } from '@shared/types'
 import { validPort, type McpSettings } from '../store'
-import { Approvals, type ApprovalAnswer } from './approvals'
+import { Approvals } from './approvals'
 import { registerTools, type ToolCall, type ToolDeps } from './tools'
 
 const MAX_BODY = 4 * 1024 * 1024
@@ -230,9 +230,9 @@ export class McpService {
     this.host.onChange()
   }
 
-  private approve(client: string, account: { id: string; email: string }, signal?: AbortSignal): Promise<ApprovalAnswer | 'skipped'> {
+  private readonly approve: ToolDeps['approve'] = (client, account, signal, reason) => {
     if (!this.host.settings().approveTokens) return Promise.resolve('skipped')
-    return this.approvals.request(client, account, signal)
+    return this.approvals.request(client, account, signal, reason)
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse) {
@@ -296,7 +296,7 @@ export class McpService {
     }
     registerTools(
       server,
-      { ...this.host.deps, approve: (client, account, signal) => this.approve(client, account, signal) },
+      { ...this.host.deps, approve: this.approve },
       () => clientName(server),
       (call) => this.record(clientName(server), call)
     )

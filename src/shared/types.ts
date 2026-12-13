@@ -323,6 +323,8 @@ export interface McpApproval {
   id: string
   /** The name the agent's MCP client gave (it can say anything). */
   client: string
+  /** The agent's explanation for this request, shown in the approval dialog. */
+  reason?: string
   accountId: string
   email: string
   /** When it's refused if nobody answers (ms since the epoch). */

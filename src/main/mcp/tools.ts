@@ -25,7 +25,7 @@ export interface ToolDeps {
   isLocked(): boolean
   render(jobs: TemplateJob[]): Promise<TemplateResult[]>
   /** Ask in HAM (or 'skipped' with approval turned off). `signal`: the agent gave up. */
-  approve(client: string, account: Account, signal?: AbortSignal): Promise<ApprovalAnswer | 'skipped'>
+  approve(client: string, account: Account, signal?: AbortSignal, reason?: string): Promise<ApprovalAnswer | 'skipped'>
   slackTokens(id: string): Promise<SlackTokensResult>
   tokenFiles: TokenFiles
   /** Open HAM's window on an account. */
@@ -626,9 +626,12 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
         envFormat,
         dontRead
       ].join('\n\n'),
-      input: { account: accountRef }
+      input: {
+        account: accountRef,
+        reason: z.string().trim().max(500).optional().describe('Briefly explain why you need Slack tokens. HAM shows this to the person deciding whether to approve the request.')
+      }
     },
-    async ({ account }, extra) => {
+    async ({ account, reason }, extra) => {
       const a = find(account)
       if (a.status !== 'signed-in') throw new ToolError(`${a.email} is signed out of Hack Club. Sign it in first (sign_in_again).`)
       if (a.slack.linked === false && !a.slack.session) throw new ToolError(`${a.email} isn’t on Slack yet. Open Slack for it (open_slack) to join.`)
@@ -644,7 +647,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
             }, 10_000)
       let answer: Awaited<ReturnType<ToolDeps['approve']>>
       try {
-        answer = await deps.approve(client(), a, extra.signal)
+        answer = await deps.approve(client(), a, extra.signal, reason || undefined)
       } finally {
         if (heartbeat) clearInterval(heartbeat)
       }

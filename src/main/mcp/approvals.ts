@@ -29,10 +29,10 @@ export class Approvals {
   }
 
   /** `signal`: the agent gave up (its request was cancelled or its session closed), so stop asking. */
-  request(client: string, account: { id: string; email: string }, signal?: AbortSignal): Promise<ApprovalAnswer> {
+  request(client: string, account: { id: string; email: string }, signal?: AbortSignal, reason?: string): Promise<ApprovalAnswer> {
     if (signal?.aborted) return Promise.resolve('cancelled')
     const id = randomUUID()
-    const info: McpApproval = { id, client, accountId: account.id, email: account.email, expiresAt: this.now() + this.timeoutMs }
+    const info: McpApproval = { id, client, reason, accountId: account.id, email: account.email, expiresAt: this.now() + this.timeoutMs }
     return new Promise<ApprovalAnswer>((resolve) => {
       const timer = setTimeout(() => this.settle(id, 'timeout'), this.timeoutMs)
       timer.unref?.()
