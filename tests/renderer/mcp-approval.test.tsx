@@ -29,6 +29,7 @@ describe('Slack tokens approval', () => {
     expect(screen.getByRole('alertdialog', { name: 'Claude Code wants Slack tokens' })).toBeTruthy()
     expect(screen.getByText('claude-code · via HAM’s MCP server')).toBeTruthy()
     expect(screen.getByText('a@example.com')).toBeTruthy()
+    expect(screen.queryByText('Reason')).toBeNull()
     const give = screen.getByRole('button', { name: 'Give tokens' }) as HTMLButtonElement
     expect(give.disabled).toBe(true)
     fireEvent.click(give)
@@ -37,6 +38,13 @@ describe('Slack tokens approval', () => {
     expect(give.disabled).toBe(false)
     fireEvent.click(give)
     expect(answer).toHaveBeenCalledWith('r1', true, '')
+  })
+
+  it.each([false, true])('shows the agent’s reason as plain text (standalone %s)', (standalone) => {
+    const reason = 'Summarize <b>project updates</b> for the weekly report.'
+    render(<McpApprovalDialog request={{ ...request, reason }} lock={lockOff} more={1} standalone={standalone} />)
+    expect(screen.getByText('Reason').nextElementSibling?.textContent).toBe(reason)
+    expect(screen.getByText('1 more')).toBeTruthy()
   })
 
   it('asks for the app lock password and shows a wrong one', async () => {

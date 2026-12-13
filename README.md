@@ -71,7 +71,7 @@ Other clients take the same URL and header (**Copy JSON** gives the usual `mcpSe
 | `slack_sign_in`, `sign_out_slack`, `remove_accounts` | Slack sessions, and signing out and removing accounts |
 | `export_accounts` | The account list as an import file |
 | `open_account`, `open_slack`, `open_dashboard` | Show something in HAM for you |
-| `get_slack_tokens` | A fresh Slack sign-in's tokens, written to a temp `.env` file (`SLACK_XOXD`, `SLACK_TEAM_XOXC`, `SLACK_ENTERPRISE_XOXC`) that's deleted after 10 minutes. Asks in HAM first, unless you turn that off |
+| `get_slack_tokens` | A fresh Slack sign-in's tokens, written to a temp `.env` file (`SLACK_XOXD`, `SLACK_TEAM_XOXC`, `SLACK_ENTERPRISE_XOXC`) that's deleted after 10 minutes. HAM asks first unless you turn that off. Agents can include a `reason` to show in the approval dialog. |
 
 The server listens on `127.0.0.1` only, needs the key on every request (reset it in Settings to cut agents off), and refuses requests from web pages. Templates run in the same sandbox as the app's own, never in the main process. Writing the tokens to a file keeps them out of the agent's context and logs, but an agent with a shell can still read the file: approving in HAM is the real check.
 

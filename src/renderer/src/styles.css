@@ -632,6 +632,8 @@ button.error-chip:active { background: color-mix(in srgb, var(--danger) 26%, var
 .mcp-approval-facts dt { color: var(--muted); }
 .mcp-approval-facts dd { min-width: 0; margin: 0; display: flex; align-items: center; gap: 7px; }
 .mcp-approval-email { min-width: 0; overflow-wrap: anywhere; }
+.mcp-approval-reason-label { align-self: start; line-height: 1.45; }
+.mcp-approval-facts .mcp-approval-reason { display: block; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; max-height: 6lh; overflow-y: auto; -webkit-app-region: no-drag; }
 /* Deny (and the switch between Touch ID and the password) on the left, the way to approve on the right. */
 .mcp-approval-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
 .mcp-approval-footer-start, .mcp-approval-footer-end { display: flex; align-items: center; gap: 12px; }

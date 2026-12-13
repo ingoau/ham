@@ -108,6 +108,12 @@ export function McpApprovalDialog({ request, account, lock, more, standalone }: 
                 {account && <Avatar account={account} size={18} />}
                 <span className="mcp-approval-email">{request.email}</span>
               </dd>
+              {request.reason && (
+                <>
+                  <dt className="mcp-approval-reason-label">Reason</dt>
+                  <dd className="mcp-approval-reason">{request.reason}</dd>
+                </>
+              )}
               {more > 0 && (
                 <>
                   <dt>Waiting</dt>

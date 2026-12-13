@@ -399,6 +399,7 @@ describe('MCP server', () => {
     await vi.waitFor(() => expect(service.approvals.list()).toHaveLength(1))
     const [req] = service.approvals.list()
     expect(req).toMatchObject({ client: 'Claude Code', email: 'a@example.com' })
+    expect(req.reason).toBeUndefined()
     service.approvals.settle(req.id, 'approved')
     const r = await call
     const body = textOf(r)
@@ -409,6 +410,20 @@ describe('MCP server', () => {
     const path = (r.structuredContent as { path: string }).path
     expect(path.startsWith(root)).toBe(true)
     expect(readFileSync(path, 'utf8')).toContain('SLACK_TEAM_XOXC="xoxc-team"')
+  })
+
+  it.each([
+    ['  Summarize the project channel.  ', 'Summarize the project channel.'],
+    ['  \n ', undefined]
+  ])('shows the agent’s reason only on the pending request (%j)', async (reason, expected) => {
+    const client = await connect()
+    const call = client.callTool({ name: 'get_slack_tokens', arguments: { account: 'a', reason } })
+    await vi.waitFor(() => expect(service.approvals.list()).toHaveLength(1))
+    const [req] = service.approvals.list()
+    expect(req.reason).toBe(expected)
+    service.approvals.settle(req.id, 'denied')
+    await call
+    expect(service.status().recent[0].detail).toBe('The person said no in HAM.')
   })
 
   it('reports a denied request, and skips asking when that’s turned off', async () => {
