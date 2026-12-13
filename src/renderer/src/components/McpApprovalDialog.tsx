@@ -111,7 +111,7 @@ export function McpApprovalDialog({ request, account, lock, more, standalone }: 
               {request.reason && (
                 <>
                   <dt className="mcp-approval-reason-label">Reason</dt>
-                  <dd className="mcp-approval-reason">{request.reason}</dd>
+                  <dd className="mcp-approval-reason" tabIndex={0}>{request.reason}</dd>
                 </>
               )}
               {more > 0 && (

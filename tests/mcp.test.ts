@@ -426,6 +426,14 @@ describe('MCP server', () => {
     expect(service.status().recent[0].detail).toBe('The person said no in HAM.')
   })
 
+  it('rejects reasons over 500 characters before prompting', async () => {
+    const client = await connect()
+    const result = await client.callTool({ name: 'get_slack_tokens', arguments: { account: 'a', reason: 'a'.repeat(501) } })
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('500')
+    expect(service.approvals.list()).toEqual([])
+  })
+
   it('reports a denied request, and skips asking when that’s turned off', async () => {
     const client = await connect()
     const call = client.callTool({ name: 'get_slack_tokens', arguments: { account: 'a' } })

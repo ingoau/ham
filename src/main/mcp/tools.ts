@@ -628,7 +628,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
       ].join('\n\n'),
       input: {
         account: accountRef,
-        reason: z.string().trim().optional().describe('Briefly explain why you need Slack tokens. HAM shows this to the person deciding whether to approve the request.')
+        reason: z.string().trim().max(500).optional().describe('Briefly explain why you need Slack tokens. HAM shows this to the person deciding whether to approve the request.')
       }
     },
     async ({ account, reason }, extra) => {

@@ -43,7 +43,9 @@ describe('Slack tokens approval', () => {
   it.each([false, true])('shows the agent’s reason as plain text (standalone %s)', (standalone) => {
     const reason = 'Summarize <b>project updates</b> for the weekly report.'
     render(<McpApprovalDialog request={{ ...request, reason }} lock={lockOff} more={1} standalone={standalone} />)
-    expect(screen.getByText('Reason').nextElementSibling?.textContent).toBe(reason)
+    const explanation = screen.getByText('Reason').nextElementSibling as HTMLElement
+    expect(explanation.textContent).toBe(reason)
+    expect(explanation.tabIndex).toBe(0)
     expect(screen.getByText('1 more')).toBeTruthy()
   })
 
