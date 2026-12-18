@@ -5,6 +5,7 @@ import { GroupNameDialog } from './GroupNameDialog'
 import { ImportDialog, type ImportSummary } from './ImportDialog'
 import { SettingsDialog, type SettingsSection } from './SettingsDialog'
 import { SlackTokensDialog } from './SlackTokensDialog'
+import { BulkSlackTokensDialog } from './BulkSlackTokensDialog'
 import { TagDialog } from './TagDialog'
 
 export type { SettingsSection }
@@ -18,6 +19,7 @@ export type Sheet =
   | { kind: 'rename-group'; group: AccountGroup }
   | { kind: 'local-name'; account: Account }
   | { kind: 'slack-tokens'; account: Account }
+  | { kind: 'bulk-slack-tokens'; accounts: Account[] }
   | { kind: 'tag'; tag: AccountTag | null; ids: string[]; fromFilter?: boolean }
   | { kind: 'import'; summary: ImportSummary }
 
@@ -104,6 +106,8 @@ export function AppSheets({ latch, app, inboxOn, onSheet, onAddEmails, onCreateG
       return <ImportDialog key={latch.n} open={latch.open} summary={sheet.summary} onClose={close} onImport={(applyView) => onImport(sheet.summary, applyView)} />
     case 'slack-tokens':
       return <SlackTokensDialog key={latch.n} open={latch.open} account={sheet.account} onClose={close} />
+    case 'bulk-slack-tokens':
+      return <BulkSlackTokensDialog key={latch.n} open={latch.open} accounts={sheet.accounts} onClose={close} />
     case 'tag':
       return (
         <TagDialog

@@ -28,3 +28,40 @@ export const toEnv = (rows: TokenRow[]) => rows.map((r) => `${r.key}=${envValue(
 
 /** The first five and last four characters: enough to tell tokens apart. */
 export const maskToken = (v: string) => (v.length > 12 ? `${v.slice(0, 5)}…${v.slice(-4)}` : '…')
+
+/** A column of the bulk export: one value per account. */
+export type TokenColumn = 'team' | 'enterprise' | 'xoxd' | 'user'
+
+export const TOKEN_COLUMNS: { id: TokenColumn; label: string }[] = [
+  { id: 'team', label: 'Workspace xoxc' },
+  { id: 'enterprise', label: 'Enterprise xoxc' },
+  { id: 'xoxd', label: 'xoxd' },
+  { id: 'user', label: 'User ID' }
+]
+
+export const DEFAULT_TOKEN_COLUMNS: TokenColumn[] = ['team', 'xoxd']
+
+/** One account's value for a column; empty when Slack didn't give that token. */
+export function tokenCell(t: SlackTokens, column: TokenColumn): string {
+  switch (column) {
+    case 'team':
+      return t.team?.token ?? ''
+    case 'enterprise':
+      return t.enterprise?.token ?? ''
+    case 'xoxd':
+      return t.xoxd
+    case 'user':
+      return t.userId
+  }
+}
+
+/** One line per account, its columns joined by commas. `cell` can reword each value (to mask it, say). */
+export const toTokenLines = (list: SlackTokens[], columns: TokenColumn[], cell: (value: string, column: TokenColumn) => string = (v) => v) =>
+  list.map((t) => columns.map((c) => cell(tokenCell(t, c), c)).join(',')).join('\n')
+
+/** Saved columns, or null if they aren't a usable list. */
+export function parseTokenColumns(raw: unknown): TokenColumn[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null
+  const ids = new Set<string>(TOKEN_COLUMNS.map((c) => c.id))
+  return raw.every((c) => typeof c === 'string' && ids.has(c)) ? (raw as TokenColumn[]) : null
+}

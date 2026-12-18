@@ -9,6 +9,11 @@ export const slackTargets = (list: Account[]) => list.filter((a) => a.status ===
 /** Whether the account is on Hack Club Slack, so a sign-in won't create a Slack account. */
 export const onSlack = (account: Account) => account.slack.linked === true || account.slack.session
 
+/** Accounts Get Slack Tokens can sign in afresh: signed in to Hack Club and on Slack. */
+export const tokenTargets = (list: Account[]) => list.filter((a) => a.status === 'signed-in' && onSlack(a))
+
+const tokensLabel = (n: number) => `Get Slack Tokens for ${n} ${n === 1 ? 'Account' : 'Accounts'}…`
+
 /** The "Move to Group" items shared by account menus and the bulk pane. Ids: `group:<id>`, `group:new`, `group:none`. */
 export const groupItems = (groups: AccountGroup[], list: Account[]): ContextMenuItem[] => [
   ...groups.map((g) => ({ id: `group:${g.id}`, label: g.name, checked: list.every((a) => a.groupId === g.id) })),
@@ -62,6 +67,7 @@ export function accountMenu({ account, list, many, picked, groups, tags, draggab
   ]
   if (many) {
     const slackCount = slackTargets(list).length
+    const tokenCount = tokenTargets(list).length
     const slackIdCount = list.filter((a) => slackIdOf(a)).length
     const live = list.filter((a) => a.status === 'signed-in').length
     return sections(
@@ -70,7 +76,10 @@ export function accountMenu({ account, list, many, picked, groups, tags, draggab
         ...(list.some((a) => a.status === 'signed-out') ? [{ id: 'sign-in', label: 'Sign In Again' }] : []),
         { id: 'deselect', label: 'Deselect All', accelerator: 'CmdOrCtrl+Shift+A' }
       ],
-      slackCount ? [{ id: 'slack-sign-in', label: `Sign In ${slackCount} ${slackCount === 1 ? 'Account' : 'Accounts'} to Slack` }] : [],
+      [
+        ...(slackCount ? [{ id: 'slack-sign-in', label: `Sign In ${slackCount} ${slackCount === 1 ? 'Account' : 'Accounts'} to Slack` }] : []),
+        ...(tokenCount ? [{ id: 'slack-tokens', label: tokensLabel(tokenCount) }] : [])
+      ],
       [{ id: 'pin', label: pinLabel, accelerator: 'CmdOrCtrl+Shift+P' }, ...organise],
       [
         { id: 'copy', label: `Copy ${list.length} Emails` },
@@ -132,6 +141,7 @@ export function sectionMenu(section: GroupModel, groups: AccountGroup[], own: Ac
     { id: 'toggle', label: section.open ? 'Collapse' : 'Expand' },
     { id: 'select', label: 'Select Accounts in Group', enabled: members.length > 0 },
     ...(slackTargets(members).length ? [{ id: 'slack-sign-in', label: 'Sign In to Slack' }] : []),
+    ...(tokenTargets(members).length ? [{ id: 'slack-tokens', label: tokensLabel(tokenTargets(members).length) }] : []),
     ...(own
       ? [
           { type: 'separator' as const },

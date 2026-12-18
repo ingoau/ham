@@ -1005,6 +1005,13 @@ body:has(.overlay, .st-overlay) [data-sonner-toaster] { z-index: 19 !important; 
 .token-value { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 8px; background: var(--tab-bg); font-size: 12.5px; line-height: 1.5; color: var(--text); user-select: text; }
 .token-value.shown { word-break: break-all; max-height: 7.5em; overflow-y: auto; }
 .token-body .icon-btn { flex: none; margin-top: 2px; }
+.sheet-tokens { width: 600px; }
+.token-columns { margin: 0; padding: 0; border: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.token-columns legend { float: left; margin-right: 4px; padding: 0; font-size: 13px; font-weight: 600; }
+.token-column { display: inline-flex; align-items: center; gap: 2px; }
+.token-lines { margin: 0; flex: none; font-family: var(--mono); white-space: pre; overflow: auto; max-height: 12em; }
+.token-lines.shown { word-break: normal; max-height: 12em; }
+.status-chip .spin { margin-right: 4px; vertical-align: -1px; }
 .dialog-actions.split { justify-content: space-between; }
 
 /* A render error: shown instead of the app. */
