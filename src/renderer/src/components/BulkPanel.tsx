@@ -5,6 +5,7 @@ import { Check, ChevronDown, Folder, MoreHorizontal, Search, Tag, Trash2, X } fr
 import { FIELD_GROUPS, HCA_FIELDS, fieldEditable, fieldLabel, type FieldDef } from '@shared/fields'
 import type { Account, AccountTag } from '@shared/types'
 import { bulkJobs, planBulk, type BulkPlan, type Staged } from '../bulk'
+import { tokenTargets } from '../menus'
 import { useTemplates } from '../templates'
 import { gridName, nameless } from '../util'
 import { Avatar } from './Avatar'
@@ -21,6 +22,8 @@ interface Props {
   /** Opens the tag checklist. */
   onTags(): void
   onSignInAgain(): void
+  /** Opens Slack tokens for the selection (shown when some are signed in and on Slack). */
+  onSlackTokens(): void
   /** Asks to sign out of and remove every selected account. */
   onSignOut(): void
   /** Stages the plan's changes as unapplied edits (applied with the toolbar's Apply). */
@@ -88,7 +91,7 @@ function FieldPicker({ field, fields, onPick }: { field: FieldDef; fields: Field
 }
 
 /** The right pane while accounts are selected: who's selected, quick actions, and bulk edit. */
-export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSignInAgain, onSignOut, onStage, staged, fields, customFields, rangeField }: Props) {
+export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSignInAgain, onSlackTokens, onSignOut, onStage, staged, fields, customFields, rangeField }: Props) {
   const startField = rangeField && fieldEditable(rangeField) ? rangeField : undefined
   const [pickedField, setField] = useState<FieldDef>(startField ?? HCA_FIELDS[0])
   // A range moved to another column's cells: follow it.
@@ -114,14 +117,17 @@ export function BulkPanel({ picked, busy, onClear, onPin, onGroup, onTags, onSig
   const label = gone ? 'Can’t change this field' : n === 0 ? 'Add changes' : `Add ${n} ${n === 1 ? 'change' : 'changes'}`
   const allPinned = picked.every((a) => a.pinned)
   const signedOut = picked.filter((a) => a.status === 'signed-out').length
+  const tokenCount = tokenTargets(picked).length
   // Less-used actions, so the rest fit on one row.
   const more = async () => {
     const choice = await window.ham.ui.contextMenu([
       { id: 'pin', label: allPinned ? 'Unpin' : 'Pin' },
-      ...(signedOut > 0 ? [{ id: 'sign-in', label: 'Sign In Again' }] : [])
+      ...(signedOut > 0 ? [{ id: 'sign-in', label: 'Sign In Again' }] : []),
+      ...(tokenCount > 0 ? [{ id: 'slack-tokens', label: `Get Slack Tokens for ${tokenCount} ${tokenCount === 1 ? 'Account' : 'Accounts'}…` }] : [])
     ])
     if (choice === 'pin') onPin(!allPinned)
     else if (choice === 'sign-in') onSignInAgain()
+    else if (choice === 'slack-tokens') onSlackTokens()
   }
 
   return (

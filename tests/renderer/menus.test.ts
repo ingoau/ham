@@ -44,6 +44,7 @@ describe('accountMenu', () => {
       'Deselect All',
       '|',
       'Sign In 1 Account to Slack',
+      'Get Slack Tokens for 1 Account…',
       '|',
       'Pin 3 Accounts',
       'Move to Group',
@@ -78,12 +79,23 @@ describe('accountMenu', () => {
     expect(items.slice(0, 5)).toEqual(['Add to Selection', '|', 'Get Slack Tokens…', 'Sign Out of Slack', '|'])
   })
 
-  it('puts Sign In to Slack in its own group, with a count, for several accounts', () => {
+  it('puts Sign In to Slack and Get Slack Tokens in their own group, with counts, for several accounts', () => {
     const list = [acct({ id: 'a' }), acct({ id: 'b' }), acct({ id: 'c', slack: { linked: true, session: true, profile: {} } })]
     const items = labels(accountMenu({ ...base, many: true, account: list[0], list }))
     const at = items.indexOf('Sign In 2 Accounts to Slack')
     expect(at).toBeGreaterThan(0)
-    expect([items[at - 1], items[at + 1]]).toEqual(['|', '|'])
+    expect(items.slice(at - 1, at + 3)).toEqual(['|', 'Sign In 2 Accounts to Slack', 'Get Slack Tokens for 1 Account…', '|'])
+  })
+
+  it('offers Get Slack Tokens only for accounts signed in and on Slack', () => {
+    const list = [
+      acct({ id: 'a', slack: { linked: true, session: false, profile: {} } }),
+      acct({ id: 'b', status: 'signed-out', slack: { linked: true, session: false, profile: {} } }),
+      acct({ id: 'c', slack: { linked: false, session: false, profile: {} } })
+    ]
+    expect(labels(accountMenu({ ...base, many: true, account: list[0], list }))).toContain('Get Slack Tokens for 1 Account…')
+    const off = list.slice(1)
+    expect(labels(accountMenu({ ...base, many: true, account: off[0], list: off })).some((l) => l.startsWith('Get Slack Tokens'))).toBe(false)
   })
 
   it('offers Remove from Selection for a ticked account', () => {
@@ -125,5 +137,11 @@ describe('sectionMenu', () => {
   it('offers New Group… only when grouped by your own groups', () => {
     expect(labels(sectionMenu(section, [], undefined, true))).toContain('New Group…')
     expect(labels(sectionMenu(section, [], undefined, false))).not.toContain('New Group…')
+  })
+
+  it('offers Get Slack Tokens for the group’s accounts on Slack', () => {
+    const rows = [acct({ slack: { linked: true, session: false, profile: {} } }), acct(), acct({ status: 'signed-out', slack: { linked: true, session: true, profile: {} } })].map((account) => ({ account }))
+    expect(labels(sectionMenu({ ...section, rows } as unknown as GroupModel, [], undefined, false))).toContain('Get Slack Tokens for 1 Account…')
+    expect(labels(sectionMenu(section, [], undefined, false)).some((l) => l.startsWith('Get Slack Tokens'))).toBe(false)
   })
 })

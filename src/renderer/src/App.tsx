@@ -25,12 +25,12 @@ import { useStableCallback } from './hooks'
 import { useLatched } from './latch'
 import { DialogSlot } from './components/DialogSlot'
 import { McpApprovalDialog } from './components/McpApprovalDialog'
-import { accountMenu, chipMenu, choiceFor, groupItems, sectionMenu, slackTargets, swapped, tagItems, tagMenu } from './menus'
+import { accountMenu, chipMenu, choiceFor, groupItems, sectionMenu, slackTargets, swapped, tagItems, tagMenu, tokenTargets } from './menus'
 import { shortcutText } from './shortcuts'
 import { useTemplates } from './templates'
 import { useBulkJob } from './useBulkJob'
 import { usePendingEdits } from './usePendingEdits'
-import { bestName } from './util'
+import { bestName, remembered } from './util'
 import { badgeFor, buildView, type GroupModel, type TemplateValues } from './view'
 import { applyChoice, newViewId, snapshot, viewChoices, type ViewChoice } from './views'
 import { AccountGrid, type GridEdit, type SectionMove } from './components/AccountGrid'
@@ -62,24 +62,6 @@ const NO_ACCOUNTS: Account[] = []
 const NO_GROUPS: AccountGroup[] = []
 const NO_TAGS: AccountTag[] = []
 const NO_TV: TemplateValues = { line1: new Map(), line2: new Map(), group: new Map() }
-
-const remembered = {
-  get: (key: string) => {
-    try {
-      return localStorage.getItem(`ham.${key}`)
-    } catch {
-      return null
-    }
-  },
-  set: (key: string, value: string | null) => {
-    try {
-      if (value === null) localStorage.removeItem(`ham.${key}`)
-      else localStorage.setItem(`ham.${key}`, value)
-    } catch {
-      // storage unavailable: not worth failing over
-    }
-  }
-}
 
 const isEditable = (el: Element | null) =>
   !!el && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el as HTMLElement).isContentEditable)
@@ -428,6 +410,8 @@ export function App() {
         return changePicked(() => setPicked(new Set(members.map((a) => a.id))))
       case 'slack-sign-in':
         return askSignInSlack(members)
+      case 'slack-tokens':
+        return setSheet({ kind: 'bulk-slack-tokens', accounts: tokenTargets(members) })
       case 'rename':
         return own && setSheet({ kind: 'rename-group', group: own })
       case 'up':
@@ -576,7 +560,7 @@ export function App() {
       case 'slack-sign-out':
         return void signOutSlack(account)
       case 'slack-tokens':
-        return setSheet({ kind: 'slack-tokens', account })
+        return setSheet(many ? { kind: 'bulk-slack-tokens', accounts: tokenTargets(list) } : { kind: 'slack-tokens', account })
       case 'refresh':
         if (many) return void refreshMany(list.filter((a) => a.status === 'signed-in'))
         return void window.ham.accounts.refresh(account.id).then((r) => (r.ok ? toast.success('Profile is up to date') : toast.error('Couldn’t refresh')))
@@ -1406,6 +1390,7 @@ export function App() {
           void window.ham.accounts.signInAgain(ids)
           toast.info(`Signing in ${ids.length} ${ids.length === 1 ? 'account' : 'accounts'} again`)
         }}
+        onSlackTokens={() => setSheet({ kind: 'bulk-slack-tokens', accounts: tokenTargets(pickedAccounts) })}
         onSignOut={() => confirmRemove(pickedAccounts)}
         onStage={stageBulk}
         staged={stagedValue}

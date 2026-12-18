@@ -64,3 +64,22 @@ export function daysUntil(iso: string | null): number | null {
   const ms = Date.parse(iso) - Date.now()
   return Number.isNaN(ms) ? null : Math.ceil(ms / 86_400_000)
 }
+
+/** Small per-computer choices, kept in localStorage under `ham.<key>`. Storage can be unavailable: reads then give null and writes do nothing. */
+export const remembered = {
+  get: (key: string) => {
+    try {
+      return localStorage.getItem(`ham.${key}`)
+    } catch {
+      return null
+    }
+  },
+  set: (key: string, value: string | null) => {
+    try {
+      if (value === null) localStorage.removeItem(`ham.${key}`)
+      else localStorage.setItem(`ham.${key}`, value)
+    } catch {
+      // storage unavailable: not worth failing over
+    }
+  }
+}
