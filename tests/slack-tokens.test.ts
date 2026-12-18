@@ -47,6 +47,7 @@ describe('bulk token lines', () => {
     expect(parseTokenColumns([])).toBeNull()
     expect(parseTokenColumns(['xoxd', 'nope'])).toBeNull()
     expect(parseTokenColumns('xoxd')).toBeNull()
+    expect(parseTokenColumns(['xoxd', 'xoxd'])).toBeNull()
   })
 })
 

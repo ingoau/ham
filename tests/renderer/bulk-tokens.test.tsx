@@ -79,4 +79,48 @@ describe('BulkSlackTokensDialog', () => {
     expect(slackTokens).toHaveBeenCalledTimes(4)
     expect(slackTokens.mock.calls.at(-1)?.[0]).toBe(list[1].id)
   })
+
+  it('runs three at a time, and closing starts no more', async () => {
+    const list = Array.from({ length: 6 }, () => acct())
+    const ham = mockHam()
+    const pending: ((r: SlackTokensResult) => void)[] = []
+    const slackTokens = vi.fn((_id: string) => new Promise<SlackTokensResult>((resolve) => pending.push(resolve)))
+    Object.assign(ham.accounts, { slackTokens })
+    const { rerender } = render(<BulkSlackTokensDialog accounts={list} onClose={vi.fn()} />)
+    await waitFor(() => expect(slackTokens).toHaveBeenCalledTimes(3))
+    expect(screen.getByRole('button', { name: 'Copy' }).hasAttribute('disabled')).toBe(true)
+
+    pending[0]({ ok: true, tokens: tokensFor(1) })
+    await waitFor(() => expect(slackTokens).toHaveBeenCalledTimes(4))
+    // Copy waits for every account.
+    expect(screen.getByRole('button', { name: 'Copy' }).hasAttribute('disabled')).toBe(true)
+
+    // Closed: it stays mounted while it animates out, but starts nothing new.
+    rerender(<BulkSlackTokensDialog open={false} accounts={list} onClose={vi.fn()} />)
+    for (const resolve of pending.slice(1)) resolve({ ok: true, tokens: tokensFor(2) })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(slackTokens).toHaveBeenCalledTimes(4)
+  })
+
+  it('keeps a token Slack didn’t give empty while masked', async () => {
+    const ham = mockHam()
+    Object.assign(ham.accounts, { slackTokens: vi.fn(async (): Promise<SlackTokensResult> => ({ ok: true, tokens: { ...tokensFor(1), enterprise: null } })) })
+    localStorage.setItem('ham.tokenColumns', JSON.stringify(['user', 'enterprise', 'xoxd']))
+    render(<BulkSlackTokensDialog accounts={[acct()]} onClose={vi.fn()} />)
+    await screen.findByText('Done')
+    expect(screen.getByLabelText('Tokens').textContent).toBe('U1,,xoxd-…6789')
+  })
+
+  it('lets each kind of column be picked once', async () => {
+    const ham = mockHam()
+    Object.assign(ham.accounts, { slackTokens: vi.fn(async (): Promise<SlackTokensResult> => ({ ok: true, tokens: tokensFor(1) })) })
+    render(<BulkSlackTokensDialog accounts={[acct()]} onClose={vi.fn()} />)
+    await screen.findByText('Done')
+    const first = screen.getByLabelText('Column 1', { exact: true }) as HTMLSelectElement
+    expect([...first.options].filter((o) => o.disabled).map((o) => o.value)).toEqual(['xoxd'])
+    fireEvent.click(screen.getByRole('button', { name: 'Add column' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add column' }))
+    expect(screen.queryByRole('button', { name: 'Add column' })).toBeNull()
+    expect([1, 2, 3, 4].map((i) => (screen.getByLabelText(`Column ${i}`, { exact: true }) as HTMLSelectElement).value)).toEqual(['team', 'xoxd', 'enterprise', 'user'])
+  })
 })

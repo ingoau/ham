@@ -38,6 +38,8 @@ export function BulkSlackTokensDialog({ open = true, accounts, onClose }: Props)
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
+    // Closed (it stays mounted while it animates out): start no more sign-ins.
+    if (!open) return
     let live = true
     const queue = [...round.ids]
     setRows((prev) => ({ ...prev, ...Object.fromEntries(queue.map((id) => [id, { state: 'waiting' } as Row])) }))
@@ -55,7 +57,7 @@ export function BulkSlackTokensDialog({ open = true, accounts, onClose }: Props)
     return () => {
       live = false
     }
-  }, [round])
+  }, [round, open])
 
   useEffect(() => {
     if (!copied) return
@@ -79,7 +81,7 @@ export function BulkSlackTokensDialog({ open = true, accounts, onClose }: Props)
     const r = resultOf(a.id)
     return r && !r.ok && r.reason === 'failed'
   })
-  const preview = toTokenLines(tokens, columns, (v, c) => (shown || c === 'user' ? v : maskToken(v)))
+  const preview = toTokenLines(tokens, columns, (v, c) => (shown || c === 'user' || !v ? v : maskToken(v)))
   const lines = tokens.length === 1 ? '1 line' : `${tokens.length} lines`
 
   const copy = async () => {
@@ -95,7 +97,7 @@ export function BulkSlackTokensDialog({ open = true, accounts, onClose }: Props)
         <Dialog.Content className="sheet sheet-tokens" aria-describedby="bulk-tokens-lead">
           <div className="sheet-head">
             <Dialog.Title>Slack tokens</Dialog.Title>
-            <Dialog.Description className="lead" id="bulk-tokens-lead">
+            <Dialog.Description className="lead" id="bulk-tokens-lead" role="status">
               {running ? `${finished} of ${accounts.length} accounts` : `${accounts.length} ${accounts.length === 1 ? 'account' : 'accounts'}`}
             </Dialog.Description>
           </div>
@@ -114,7 +116,8 @@ export function BulkSlackTokensDialog({ open = true, accounts, onClose }: Props)
                   onChange={(e) => setCols(columns.map((c, j) => (j === i ? (e.target.value as TokenColumn) : c)))}
                 >
                   {TOKEN_COLUMNS.map((c) => (
-                    <option key={c.id} value={c.id}>
+                    // Each kind once: one used in another column can't be picked here.
+                    <option key={c.id} value={c.id} disabled={c.id !== col && columns.includes(c.id)}>
                       {c.label}
                     </option>
                   ))}
@@ -136,7 +139,10 @@ export function BulkSlackTokensDialog({ open = true, accounts, onClose }: Props)
               <button
                 type="button"
                 className="btn btn-small"
-                onClick={() => setCols([...columns, (TOKEN_COLUMNS.find((c) => !columns.includes(c.id)) ?? TOKEN_COLUMNS[0]).id])}
+                onClick={() => {
+                  const next = TOKEN_COLUMNS.find((c) => !columns.includes(c.id))
+                  if (next) setCols([...columns, next.id])
+                }}
               >
                 <Plus size={13} aria-hidden />
                 Add column
@@ -156,7 +162,7 @@ export function BulkSlackTokensDialog({ open = true, accounts, onClose }: Props)
           </ul>
 
           {tokens.length > 0 && (
-            <pre className={`token-value token-lines${shown ? ' shown' : ''}`} aria-label="Tokens">
+            <pre className={`token-value token-lines${shown ? ' shown' : ''}`} role="region" aria-label="Tokens" tabIndex={0}>
               {preview}
             </pre>
           )}
@@ -177,9 +183,9 @@ export function BulkSlackTokensDialog({ open = true, accounts, onClose }: Props)
                   Try {retry.length === 1 ? '1 account' : `${retry.length} accounts`} again
                 </button>
               )}
-              <button type="button" className="btn btn-primary" disabled={tokens.length === 0} onClick={() => void copy()}>
+              <button type="button" className="btn btn-primary" disabled={running || tokens.length === 0} onClick={() => void copy()}>
                 {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
-                {tokens.length > 0 ? `Copy ${lines}` : 'Copy'}
+                {!running && tokens.length > 0 ? `Copy ${lines}` : 'Copy'}
               </button>
             </div>
           </div>

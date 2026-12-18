@@ -138,4 +138,10 @@ describe('sectionMenu', () => {
     expect(labels(sectionMenu(section, [], undefined, true))).toContain('New Group…')
     expect(labels(sectionMenu(section, [], undefined, false))).not.toContain('New Group…')
   })
+
+  it('offers Get Slack Tokens for the group’s accounts on Slack', () => {
+    const rows = [acct({ slack: { linked: true, session: false, profile: {} } }), acct(), acct({ status: 'signed-out', slack: { linked: true, session: true, profile: {} } })].map((account) => ({ account }))
+    expect(labels(sectionMenu({ ...section, rows } as unknown as GroupModel, [], undefined, false))).toContain('Get Slack Tokens for 1 Account…')
+    expect(labels(sectionMenu(section, [], undefined, false)).some((l) => l.startsWith('Get Slack Tokens'))).toBe(false)
+  })
 })

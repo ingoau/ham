@@ -59,9 +59,9 @@ export function tokenCell(t: SlackTokens, column: TokenColumn): string {
 export const toTokenLines = (list: SlackTokens[], columns: TokenColumn[], cell: (value: string, column: TokenColumn) => string = (v) => v) =>
   list.map((t) => columns.map((c) => cell(tokenCell(t, c), c)).join(',')).join('\n')
 
-/** Saved columns, or null if they aren't a usable list. */
+/** Saved columns, or null if they aren't a usable list (known columns, each once). */
 export function parseTokenColumns(raw: unknown): TokenColumn[] | null {
   if (!Array.isArray(raw) || raw.length === 0) return null
   const ids = new Set<string>(TOKEN_COLUMNS.map((c) => c.id))
-  return raw.every((c) => typeof c === 'string' && ids.has(c)) ? (raw as TokenColumn[]) : null
+  return raw.every((c) => typeof c === 'string' && ids.has(c)) && new Set(raw).size === raw.length ? (raw as TokenColumn[]) : null
 }
