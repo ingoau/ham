@@ -148,10 +148,17 @@ export class AccountService {
    * forgotten). The list, names, groups and tags stay, so each can sign in again.
    */
   async signOutAll(): Promise<void> {
-    for (const a of [...this.store.accounts]) {
+    const all = [...this.store.accounts]
+    // Stop every sign-in first: one further down the list mustn't start, or send its email, meanwhile.
+    for (const a of all) {
       this.queue.forget(a.id)
       this.slack.forget(a.id)
+      if (a.status !== 'signed-in') this.update(a.id, { status: 'signed-out', pending: null, attemptPath: null })
+    }
+    for (const a of all) {
       const backend = this.records.backend(a.partition)
+      // A hidden Slack sign-in carries on while HAM is locked: it mustn't set a session after the clear.
+      this.records.closeSlack(a.partition)
       if (a.status === 'signed-in') await backend.signOut().catch(() => false)
       await backend.clearLocalData().catch(() => undefined)
       this.update(a.id, { status: 'signed-out', pending: null, attemptPath: null, slack: { ...a.slack, session: false } })
@@ -238,10 +245,12 @@ export class AccountService {
   }
 
   /** Fold a Slack read into the account's latest Slack info (and the app's field list). */
-  private applySlackRead(id: string, read: SlackOutcome): StoredAccount | null {
+  private async applySlackRead(id: string, backend: AuthBackend, read: SlackOutcome): Promise<StoredAccount | null> {
+    // A new sign-in may have cleared the session while Slack answered.
+    const cleared = read.kind === 'ok' && !(await backend.hasSlackSession())
     const a = this.store.find(id)
     if (!a) return null
-    if (read.kind === 'signed-out') return this.update(id, { slack: { ...a.slack, session: false } })
+    if (cleared || read.kind === 'signed-out') return this.update(id, { slack: { ...a.slack, session: false } })
     if (read.kind !== 'ok') return a
     this.setSlackFields(read.fields)
     const slack: SlackInfo = { ...a.slack, linked: true, session: true, id: read.userId, profile: read.profile, users: read.users, fetchedAt: new Date().toISOString() }
@@ -265,10 +274,7 @@ export class AccountService {
         if (a.slack.session) this.setSlack(id, { session: false })
         return
       }
-      const read = await backend.readSlack(fresh)
-      // A new sign-in may have cleared the session while Slack answered.
-      if (read.kind === 'ok' && !(await backend.hasSlackSession())) return this.setSlack(id, { session: false })
-      this.applySlackRead(id, read)
+      await this.applySlackRead(id, backend, await backend.readSlack(fresh))
     })
   }
 
@@ -297,8 +303,9 @@ export class AccountService {
       const problem = this.slackChangeProblem(a, changes)
       if (problem) return { ok: false, reason: 'rejected', message: problem }
       if (Object.keys(changes).length === 0) return { ok: true, account: toPublic(a) }
-      const result = await this.records.backend(a.partition).saveSlack(changes)
-      const next = this.applySlackRead(id, result)
+      const backend = this.records.backend(a.partition)
+      const result = await backend.saveSlack(changes)
+      const next = await this.applySlackRead(id, backend, result)
       if (!next) return { ok: false, reason: 'rejected', message: 'Account not found' }
       switch (result.kind) {
         case 'ok':

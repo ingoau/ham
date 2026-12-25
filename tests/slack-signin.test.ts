@@ -157,6 +157,17 @@ describe('reading a Slack profile', () => {
   })
 })
 
+describe('saving a Slack profile', () => {
+  it('leaves the session cleared when the save ends after a new sign-in cleared it', async () => {
+    const { store, service } = setup([{ id: 'a', slack: { session: true } }])
+    const backend = service.backendFor('a')!
+    // The partition was cleared while Slack answered: no cookie by now.
+    backend.saveSlack = async () => ({ kind: 'ok', userId: 'U1', profile: { title: 'late' }, fields: [], users: {} })
+    await service.saveSlack('a', { title: 'late' })
+    expect(store.find('a')?.slack).toEqual({ linked: true, session: false, profile: {} })
+  })
+})
+
 describe('Slack sign-in after sign-out', () => {
   it('a manual sign-in that joined an automatic one stays out after signing out of Slack', async () => {
     const { service, signIn, store } = setup([{ id: 'a' }], true)

@@ -244,12 +244,14 @@ export function closeAllSlack() {
   open.clear()
 }
 
-/** Close the partition's Slack window and stop any hidden sign-in (before signing out of Slack). */
-export function closeSlack(partition: string) {
+/** Close the partition's Slack window and stop any hidden sign-in (before signing out of Slack). Whether a window was open. */
+export function closeSlack(partition: string): boolean {
   const win = open.get(partition)
-  if (win && !win.isDestroyed()) win.destroy()
+  const wasOpen = !!win && !win.isDestroyed()
+  if (wasOpen) win.destroy()
   open.delete(partition)
   hidden.get(partition)?.cancel()
+  return wasOpen
 }
 
 function lockDown(wc: WebContents, opts: GuardOptions) {

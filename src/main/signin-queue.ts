@@ -42,6 +42,8 @@ function mmss(ms: number): string {
 
 export class SignInQueue {
   private readonly busy = new Set<string>()
+  /** Bumped by forget, so a sign-in cancelled while its cookies are being cleared stops there. */
+  private readonly gens = new Map<string, number>()
   private readonly perEmail = new Map<string, SlidingWindow>()
   private readonly loginLimit: SlidingWindow
   private readonly checkLimit: SlidingWindow
@@ -74,6 +76,7 @@ export class SignInQueue {
 
   /** Drop what the queue keeps for an account that's being removed or cancelled. */
   forget(id: string) {
+    this.gens.set(id, (this.gens.get(id) ?? 0) + 1)
     this.inbox?.forget(id)
     this.retries.delete(id)
   }
@@ -237,13 +240,14 @@ export class SignInQueue {
     this.saveLogs()
     this.busy.add(id)
     const second = a.pending?.second ?? 'totp'
+    const gen = this.gens.get(id)
     let sent = false
     try {
       const backend = this.records.backend(a.partition)
       // A clean cookie jar, so an expired session or old attempt can't interfere.
       await this.records.clear(id, a.partition)
       // Cancelled or removed meanwhile: don't send the email.
-      if (this.store.find(id)?.status !== 'queued') return this.refund(a.email, at)
+      if (this.gens.get(id) !== gen) return this.refund(a.email, at)
       this.update(id, { status: 'sending', pending: { ...freshPending(), second } })
       sent = true
       const outcome = await backend.startLogin(a.email)

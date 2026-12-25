@@ -20,7 +20,7 @@ vi.mock('electron', () => ({
   session: {}
 }))
 
-const { launchSlack, closeSlack } = vi.hoisted(() => ({ launchSlack: vi.fn(), closeSlack: vi.fn() }))
+const { launchSlack, closeSlack } = vi.hoisted(() => ({ launchSlack: vi.fn(), closeSlack: vi.fn(() => true) }))
 vi.mock('../src/main/slack', async (original) => ({ ...(await original<typeof import('../src/main/slack')>()), launchSlack, closeSlack }))
 
 const { bool, bounds, handlerFor, num, str, strArr } = await import('../src/main/ipc-input')
@@ -252,6 +252,15 @@ describe('opening Slack', () => {
     window.onSignedIn()
     await vi.waitFor(() => expect(closeSlack).toHaveBeenCalledWith('persist:a'))
     expect(send).toHaveBeenCalledWith(signInAgain)
+  })
+
+  it('says nothing about that cookie if the window was closed already', async () => {
+    const { opened, live, send } = setup('signed-out', true)
+    live.slack = false
+    closeSlack.mockReturnValueOnce(false)
+    ;(await opened()).onSignedIn()
+    await vi.waitFor(() => expect(closeSlack).toHaveBeenCalled())
+    expect(send).not.toHaveBeenCalled()
   })
 
   it('leaves the window open for an account that can still sign in to Slack through Hack Club', async () => {

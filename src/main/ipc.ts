@@ -148,8 +148,7 @@ export function registerIpc(ctx: IpcContext) {
             // Slack has ended the session behind the cookie, and it takes Hack Club's to start another.
             const now = accounts.list().find((a) => a.id === id)
             if (now?.status !== 'signed-out' || now.slack.session) return
-            closeSlack(partition)
-            signedOut()
+            if (closeSlack(partition)) signedOut()
           })
         },
         onSignedOut: async () => {
