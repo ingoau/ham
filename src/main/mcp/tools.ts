@@ -10,7 +10,7 @@ import type { CallToolResult, ServerNotification, ServerRequest } from '@modelco
 import { z } from 'zod'
 import { allFields, fieldValue, templatePath } from '@shared/fields'
 import { matchesFilter, viewFilter } from '@shared/filter'
-import { MCP_TOKEN_FILE_MINUTES, NO_TAGS, STATUS_FILTERS, TAG_COLORS, slackIdOf, type Account, type AccountGroup, type AccountTag, type SlackFieldDef, type SlackTokensResult, type StatusFilter, type TagColor, type ViewSettings } from '@shared/types'
+import { MCP_TOKEN_FILE_MINUTES, NO_TAGS, STATUS_FILTERS, TAG_COLORS, canOpenSlack, slackIdOf, type Account, type AccountGroup, type AccountTag, type SlackFieldDef, type SlackTokensResult, type StatusFilter, type TagColor, type ViewSettings } from '@shared/types'
 import { buildExport } from '../account-export'
 import type { AccountService } from '../accounts'
 import type { ApprovalAnswer } from './approvals'
@@ -31,7 +31,7 @@ export interface ToolDeps {
   /** Open HAM's window on an account. */
   showAccount(id: string): void
   /** The window-only actions, as HAM's own UI runs them. */
-  launchSlack(id: string): Promise<void>
+  launchSlack(id: string): Promise<boolean>
   openDashboard(id: string): Promise<boolean>
   signOutSlack(id: string): Promise<void>
   remove(id: string): Promise<{ serverSignedOut: boolean; removed: boolean }>
@@ -587,8 +587,8 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
     },
     async ({ account }) => {
       const a = find(account)
-      if (a.status !== 'signed-in') throw new ToolError(`${a.email} is signed out of Hack Club. Sign it in first.`)
-      await deps.launchSlack(a.id)
+      if (!canOpenSlack(a)) throw new ToolError(`${a.email} is signed out of Hack Club and Slack. Sign it in first.`)
+      if (!(await deps.launchSlack(a.id))) throw new ToolError(`Slack didn’t open for ${a.email}. Sign it in to Hack Club again first.`)
       return { result: text(`Opened Slack for ${a.email}.`), detail: a.email }
     }
   )

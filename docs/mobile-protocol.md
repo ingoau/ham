@@ -77,7 +77,7 @@ The desktop decides each edit like this:
 - `sessions` is present only when `locked` is false. It's keyed by account id, and for each account holds:
   - Hack Club Auth: the `session_token` cookie from `auth.hackclub.com` (host-only), and nothing else from that host.
   - Slack: every cookie whose domain is `slack.com` or ends in `.slack.com`.
-  - Accounts that aren't signed in are left out. The phone replaces its cookie jars for the accounts listed and keeps its jars for the others.
+  - Accounts signed in to neither are left out (a Slack session outlives Hack Club's). The phone replaces its cookie jars for the accounts listed and keeps its jars for the others.
 - `addresses` and `port` are where to reach the desktop next time.
 
 While HAM is locked:

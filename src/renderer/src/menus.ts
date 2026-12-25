@@ -1,6 +1,6 @@
 // Native context menus for accounts, sections and tags: the items only. App
 // shows them (window.ham.ui.contextMenu) and acts on the chosen id.
-import { isPending, slackIdOf, type Account, type AccountGroup, type AccountTag, type ContextMenuItem } from '@shared/types'
+import { canOpenSlack, isPending, slackIdOf, type Account, type AccountGroup, type AccountTag, type ContextMenuItem } from '@shared/types'
 import type { GroupModel } from './view'
 
 /** Accounts a Slack sign-in would do something for: signed in to Hack Club, not to Slack. */
@@ -98,12 +98,8 @@ export function accountMenu({ account, list, many, picked, groups, tags, draggab
     ],
     // Hack Club Auth and Slack in one group, Slack's own items after Open Slack. The panel's footer has the two Open buttons.
     [
-      ...(signedIn && open
-        ? [
-            { id: 'dashboard', label: 'Open Hack Club Auth' },
-            { id: 'slack', label: 'Open Slack' }
-          ]
-        : []),
+      ...(open && signedIn ? [{ id: 'dashboard', label: 'Open Hack Club Auth' }] : []),
+      ...(open && canOpenSlack(account) ? [{ id: 'slack', label: 'Open Slack' }] : []),
       ...(signedIn && onSlack(account) ? [{ id: 'slack-tokens', label: 'Get Slack Tokens…' }] : []),
       ...(account.slack.session ? [{ id: 'slack-sign-out', label: 'Sign Out of Slack' }] : [])
     ],

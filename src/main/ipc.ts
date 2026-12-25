@@ -110,8 +110,6 @@ export function registerIpc(ctx: IpcContext) {
     'accounts.remove': async (raw: unknown) => {
       const id = str(raw)
       ctx.dashboard()?.forget(id)
-      const partition = accounts.partitionOf(id)
-      if (partition) closeSlack(partition)
       return accounts.remove(id)
     },
     'accounts.refresh': (id: unknown) => accounts.refresh(str(id)),
@@ -122,15 +120,22 @@ export function registerIpc(ctx: IpcContext) {
         phone: str(profile?.phone)
       }),
     'accounts.saveSlack': (id: unknown, changes: unknown) => accounts.saveSlack(str(id), cleanSlackChanges(changes)),
-    'accounts.launchSlack': async (raw: unknown) => {
+    'accounts.launchSlack': async (raw: unknown): Promise<boolean> => {
       const id = str(raw)
       const account = accounts.list().find((a) => a.id === id)
       const partition = accounts.partitionOf(id)
       const backend = accounts.backendFor(id)
-      if (!account || !partition || !backend || account.status !== 'signed-in') return
+      if (!account || !partition || !backend) return false
       const hasSession = await backend.hasSlackSession()
       // HAM may have locked meanwhile.
-      if (lock.isLocked()) return
+      if (lock.isLocked()) return false
+      const signedOut = () => ctx.send({ type: 'toast', text: `${account.email} is signed out. Sign in again to open Slack.`, kind: 'error' })
+      // Slack opens on its own session; only signing in to it needs Hack Club's.
+      if (!hasSession && account.status !== 'signed-in') {
+        accounts.setSlack(id, { session: false })
+        signedOut()
+        return false
+      }
       launchSlack({
         partition,
         email: account.email,
@@ -139,13 +144,19 @@ export function registerIpc(ctx: IpcContext) {
         onSignedIn: () => {
           if (mock) MockBackend.markSlackSession(partition)
           accounts.setSlack(id, { linked: true, session: true, keepSignedOut: false })
-          void accounts.refreshSlack(id, true)
+          void accounts.refreshSlack(id, true).then(() => {
+            // Slack has ended the session behind the cookie, and it takes Hack Club's to start another.
+            const now = accounts.list().find((a) => a.id === id)
+            if (now?.status !== 'signed-out' || now.slack.session) return
+            if (closeSlack(partition)) signedOut()
+          })
         },
-        onSignedOut: () => {
-          accounts.markSignedOut(id)
-          ctx.send({ type: 'toast', text: `${account.email} is signed out. Sign in again to open Slack.`, kind: 'error' })
+        onSignedOut: async () => {
+          if (await hcaEnded(id)) signedOut()
+          else ctx.send({ type: 'toast', text: `Couldn’t open Slack for ${account.email}. Try again.`, kind: 'error' })
         }
       })
+      return true
     },
     'accounts.signInSlack': (id: unknown) => accounts.signInSlack(str(id)),
     'accounts.signOutSlack': async (raw: unknown) => {
@@ -349,6 +360,16 @@ export function registerIpc(ctx: IpcContext) {
     }
   }
 
+  /**
+   * Whether Hack Club has ended the account's session, marking it signed out if so.
+   * Slack's sign-in only guesses: an error page there looks the same.
+   */
+  async function hcaEnded(id: string): Promise<boolean> {
+    if ((await accounts.backendFor(id)?.readProfile())?.kind !== 'signed-out') return false
+    accounts.markSignedOut(id)
+    return true
+  }
+
   async function slackTokens(id: string): Promise<SlackTokensResult> {
     const account = accounts.list().find((a) => a.id === id)
     const partition = accounts.partitionOf(id)
@@ -361,8 +382,7 @@ export function registerIpc(ctx: IpcContext) {
     try {
       return { ok: true, tokens: await fetchSlackTokens(partition) }
     } catch (err) {
-      if (err instanceof TokensSignedOut) {
-        accounts.markSignedOut(id)
+      if (err instanceof TokensSignedOut && (await hcaEnded(id))) {
         return { ok: false, reason: 'signed-out', message: `${account.email} is signed out. Sign in again to get Slack tokens.` }
       }
       return { ok: false, reason: 'failed', message: err instanceof TokensFailed ? err.message : 'Couldn’t get Slack tokens. Try again.' }
@@ -394,7 +414,7 @@ export function registerIpc(ctx: IpcContext) {
   const run = handlers as unknown as Record<InvokeMethod, (...args: unknown[]) => unknown>
   return {
     slackTokens: (id: string) => run['accounts.slackTokens'](id) as Promise<SlackTokensResult>,
-    launchSlack: async (id: string) => void (await run['accounts.launchSlack'](id)),
+    launchSlack: (id: string) => run['accounts.launchSlack'](id) as Promise<boolean>,
     signOutSlack: async (id: string) => void (await run['accounts.signOutSlack'](id)),
     remove: (id: string) => run['accounts.remove'](id) as Promise<{ serverSignedOut: boolean; removed: boolean }>,
     openDashboard: async (id: string) => {

@@ -229,11 +229,80 @@ describe('removing during a sign-in', () => {
     expect(store.find('a')!.status).toBe('signed-out')
     expect(be.signOut).not.toHaveBeenCalled()
   })
+
+  it('drops the Slack session, and closes its window, with the cookies a new sign-in clears', async () => {
+    const slack = { linked: true, session: true, id: 'U1', profile: { display_name: 'ada' } }
+    const { store, be, service } = setup([account('a', { status: 'signed-out', slack })])
+    const closeSlack = vi.fn(() => expect(be.clearLocalData).not.toHaveBeenCalled())
+    service.setCloseSlack(closeSlack)
+    service.signInAgain(['a'])
+    await settle()
+    expect(closeSlack).toHaveBeenCalledWith(store.find('a')!.partition)
+    expect(store.find('a')).toMatchObject({ status: 'waiting', slack: { ...slack, session: false } })
+    closeSlack.mockImplementation(() => {})
+    await service.remove('a')
+    expect(store.find('a')).toMatchObject({ status: 'signed-out', slack: { ...slack, session: false } })
+  })
+
+  it('keeps the Slack session when the sign-in is cancelled before it started', async () => {
+    const slack = { linked: true, session: true, profile: {} }
+    const { store, be, service } = setup([account('a', { status: 'queued', slack })])
+    const closeSlack = vi.fn()
+    service.setCloseSlack(closeSlack)
+    expect(await service.remove('a')).toEqual({ serverSignedOut: true, removed: false })
+    expect(be.clearLocalData).not.toHaveBeenCalled()
+    expect(closeSlack).not.toHaveBeenCalled()
+    expect(store.find('a')).toMatchObject({ status: 'signed-out', slack })
+  })
+
+  // Clearing takes a while, and the sign-in's own clear finishes before the cancel's.
+  const slowClear = (be: ReturnType<typeof fakeBackend>) => be.clearLocalData.mockImplementation(() => new Promise<void>((r) => setTimeout(r, 100)))
+
+  it.each([true, false])('sends no email when cancelled while the cookies are being cleared, and gives the slot back (Slack session: %s)', async (session) => {
+    const slack = { linked: true, session, profile: {} }
+    const { store, be, service } = setup([account('a', { status: 'signed-out', slack })])
+    slowClear(be)
+    service.signInAgain(['a'])
+    await vi.advanceTimersByTimeAsync(50)
+    expect(store.find('a')!.status).toBe('queued')
+    const cancelled = service.remove('a')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(await cancelled).toEqual({ serverSignedOut: true, removed: false })
+    expect(be.startLogin).not.toHaveBeenCalled()
+    expect(store.find('a')).toMatchObject({ status: 'signed-out', pending: null, slack: { ...slack, session: false } })
+    expect(store.loginLog).toHaveLength(0)
+  })
+
+  it('sends no email to a new account removed, or signed out with the rest, while its cookies are being cleared', async () => {
+    const { store, be, service } = setup()
+    slowClear(be)
+    const [a, b] = service.add(['a@example.com', 'b@example.com']).added
+    await vi.advanceTimersByTimeAsync(50)
+    const removed = service.remove(a)
+    const out = service.signOutAll()
+    await vi.advanceTimersByTimeAsync(1_000)
+    await Promise.all([removed, out])
+    expect(be.startLogin).not.toHaveBeenCalled()
+    expect(store.find(a)).toBeUndefined()
+    expect(store.find(b)?.status).toBe('signed-out')
+    expect(store.loginLog).toHaveLength(0)
+  })
+
+  it('closes the Slack window of an account that’s removed', async () => {
+    const { store, service } = setup([account('a')])
+    const closeSlack = vi.fn()
+    service.setCloseSlack(closeSlack)
+    const { partition } = store.find('a')!
+    await service.remove('a')
+    expect(closeSlack).toHaveBeenCalledWith(partition)
+  })
 })
 
 describe('attempts', () => {
   it('doesn’t sign in an account that was signed out while its code was checked', async () => {
     const { store, be, service } = setup([account('a', { status: 'signed-out' }), account('b')])
+    const closeSlack = vi.fn()
+    service.setCloseSlack(closeSlack)
     service.signInAgain(['a'])
     await settle()
     expect(store.find('a')!.status).toBe('waiting')
@@ -241,7 +310,9 @@ describe('attempts', () => {
     be.verifyEmailCode.mockReturnValueOnce(check.promise)
     const submitted = service.submitEmailCode('a', '123456')
     await settle()
+    closeSlack.mockClear()
     await service.signOutAll()
+    expect(closeSlack).toHaveBeenCalledTimes(2)
     expect(store.find('b')!.status).toBe('signed-out')
     be.signOut.mockClear()
     check.resolve({ kind: 'done' })

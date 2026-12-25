@@ -3,6 +3,7 @@ import { ExternalLink, ListFilter, MessageSquare, MoreHorizontal, Plus, RotateCw
 import { Toaster, toast } from 'sonner'
 import { FIXED_FIELDS, checkValue, fieldValue, isSlackField, slackCustomFields, type FieldDef } from '@shared/fields'
 import {
+  canOpenSlack,
   isPending,
   slackIdOf,
   type Account,
@@ -1278,7 +1279,7 @@ export function App() {
     if (key === 'a') openHca(a)
     else if (key === 'e') setSheet({ kind: 'local-name', account: a })
     else if (key === 'x') togglePick(a.id, false)
-    else if (a.status !== 'signed-in') toast.info('Sign in to open Slack')
+    else if (!canOpenSlack(a)) toast.info('Sign in to open Slack')
     else launchSlack(a)
     return true
   }
@@ -1474,20 +1475,20 @@ export function App() {
         )}
       </div>
       <footer className="panel-footer" aria-label="Account actions">
+        {/* The two places the account opens in its own window. Slack's session outlives Hack Club's, so it can be the only one. */}
+        {canOpenSlack(selected) && (
+          <button className="btn btn-small" onClick={() => launchSlack(selected)} title={`Open Slack (${shortcutText('slack', mac)})`}>
+            <MessageSquare size={12} aria-hidden />
+            Slack
+            <ExternalLink size={11} aria-hidden className="muted" />
+          </button>
+        )}
         {signedIn && (
-          <>
-            {/* The two places the account opens in its own window. */}
-            <button className="btn btn-small" onClick={() => launchSlack(selected)} title={`Open Slack (${shortcutText('slack', mac)})`}>
-              <MessageSquare size={12} aria-hidden />
-              Slack
-              <ExternalLink size={11} aria-hidden className="muted" />
-            </button>
-            <button className="btn btn-small" onClick={() => openHca(selected)} title={`Open Hack Club Auth (${shortcutText('hca', mac)})`}>
-              <ShieldCheck size={12} aria-hidden />
-              Hack Club Auth
-              <ExternalLink size={11} aria-hidden className="muted" />
-            </button>
-          </>
+          <button className="btn btn-small" onClick={() => openHca(selected)} title={`Open Hack Club Auth (${shortcutText('hca', mac)})`}>
+            <ShieldCheck size={12} aria-hidden />
+            Hack Club Auth
+            <ExternalLink size={11} aria-hidden className="muted" />
+          </button>
         )}
         <span className="spacer" />
         {/* A new account has no session yet, so it's removed (after the confirm); signing in again is only cancelled. */}

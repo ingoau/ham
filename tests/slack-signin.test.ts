@@ -141,6 +141,33 @@ describe('Slack sign-in races', () => {
   })
 })
 
+describe('reading a Slack profile', () => {
+  it('ignores an answer that arrives after the session was cleared', async () => {
+    const { store, service } = setup([{ id: 'a', status: 'signed-out', slack: { session: true } }])
+    sessions['p-a'] = true
+    let answer: (v: unknown) => void = () => {}
+    vi.spyOn(service.backendFor('a')!, 'readSlack').mockReturnValueOnce(new Promise((r) => (answer = r as typeof answer)))
+    const read = service.refreshSlack('a')
+    await new Promise((r) => setTimeout(r))
+    sessions['p-a'] = false
+    service.setSlack('a', { session: false })
+    answer({ kind: 'ok', userId: 'U1', profile: { display_name: 'late' }, fields: [], users: {} })
+    await read
+    expect(store.find('a')?.slack).toEqual({ linked: true, session: false, profile: {} })
+  })
+})
+
+describe('saving a Slack profile', () => {
+  it('leaves the session cleared when the save ends after a new sign-in cleared it', async () => {
+    const { store, service } = setup([{ id: 'a', slack: { session: true } }])
+    const backend = service.backendFor('a')!
+    // The partition was cleared while Slack answered: no cookie by now.
+    backend.saveSlack = async () => ({ kind: 'ok', userId: 'U1', profile: { title: 'late' }, fields: [], users: {} })
+    await service.saveSlack('a', { title: 'late' })
+    expect(store.find('a')?.slack).toEqual({ linked: true, session: false, profile: {} })
+  })
+})
+
 describe('Slack sign-in after sign-out', () => {
   it('a manual sign-in that joined an automatic one stays out after signing out of Slack', async () => {
     const { service, signIn, store } = setup([{ id: 'a' }], true)

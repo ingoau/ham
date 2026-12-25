@@ -274,7 +274,7 @@ describe('MCP server', () => {
       slackTokens: vi.fn(async () => ({ ok: true as const, tokens })),
       tokenFiles: new TokenFiles(60_000, root),
       showAccount: vi.fn(),
-      launchSlack: vi.fn(async () => undefined),
+      launchSlack: vi.fn(async () => true),
       openDashboard: vi.fn(async () => true),
       signOutSlack: vi.fn(async () => undefined),
       remove: vi.fn(async () => ({ serverSignedOut: true, removed: true }))
@@ -351,6 +351,23 @@ describe('MCP server', () => {
     const missing = await client.callTool({ name: 'get_account', arguments: { account: 'nobody@example.com' } })
     expect(missing.isError).toBe(true)
     expect(service.status().recent[0]).toMatchObject({ client: 'test-agent', tool: 'get_account', ok: false })
+  })
+
+  it('opens Slack for a signed-out account only while it has a Slack session', async () => {
+    const client = await connect()
+    const openSlack = () => client.callTool({ name: 'open_slack', arguments: { account: 'b' } })
+    const refused = await openSlack()
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toMatch(/signed out of Hack Club and Slack/)
+    expect(deps.launchSlack).not.toHaveBeenCalled()
+    list = list.map((a) => (a.id === 'b' ? { ...a, slack: { ...a.slack, session: true } } : a))
+    expect((await openSlack()).isError).toBeFalsy()
+    expect(deps.launchSlack).toHaveBeenCalledWith('b')
+    // The session turned out to be gone: it doesn't claim to have opened.
+    vi.mocked(deps.launchSlack).mockResolvedValueOnce(false)
+    const gone = await openSlack()
+    expect(gone.isError).toBe(true)
+    expect(textOf(gone)).toMatch(/didn’t open/)
   })
 
   it('previews and saves update_accounts', async () => {

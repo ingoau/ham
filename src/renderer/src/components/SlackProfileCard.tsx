@@ -173,7 +173,7 @@ export const SlackProfileCard = forwardRef<SlackProfileHandle, Props>(function S
         resetTo(r.account)
         onSaved('Saved to Slack', 'success')
       }
-      else if (r.reason === 'slack-signed-out') onSaved('Slack signed this account out. Open Slack to sign in again.', 'error')
+      else if (r.reason === 'slack-signed-out') onSaved(`Slack signed this account out. ${account.status === 'signed-in' ? 'Open Slack to sign in again' : 'Sign in again to open Slack'}.`, 'error')
       else setErrors([r.message])
     } finally {
       setSaving(false)

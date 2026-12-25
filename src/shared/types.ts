@@ -80,6 +80,9 @@ export interface SlackInfo {
 export const slackIdOf = (account: Pick<Account, 'slack'>): string | undefined =>
   account.slack.linked === false && !account.slack.session ? undefined : account.slack.id || undefined
 
+/** Whether Slack can open for the account: with its own Slack session, which outlives Hack Club's, or by signing in through Hack Club. */
+export const canOpenSlack = (account: Pick<Account, 'status' | 'slack'>): boolean => account.status === 'signed-in' || account.slack.session
+
 /** A fresh Slack sign-in's web client credentials, for use outside HAM. HAM doesn't keep them. */
 export interface SlackTokens {
   userId: string

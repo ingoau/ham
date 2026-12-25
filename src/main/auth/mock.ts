@@ -183,6 +183,10 @@ export class MockBackend implements AuthBackend {
   async clearLocalData(): Promise<void> {
     this.pendingEmail = null
     this.saveAttempt(null)
+    const db = loadDb()
+    if (!db.slack?.[this.partition]) return
+    db.slack[this.partition] = false
+    saveDb(db)
   }
 
   attemptPath(): string | null {
