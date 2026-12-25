@@ -168,6 +168,47 @@ describe('saving a Slack profile', () => {
   })
 })
 
+describe('Slack after signing in to Hack Club again', () => {
+  /** An account signing in with a Slack session kept from before. `live`: Slack still takes it. */
+  async function signInAgain(live: boolean) {
+    const s = setup([{ id: 'a', status: 'signed-out', slack: { session: true } }], true)
+    sessions['p-a'] = true
+    const backend = s.service.backendFor('a')!
+    const signOutSlack = vi.spyOn(backend, 'signOutSlack')
+    Object.assign(backend, {
+      clearLocalData: async (keepSlack: boolean) => void (sessions['p-a'] &&= keepSlack),
+      startLogin: async () => ({ kind: 'code' }),
+      verifyEmailCode: async () => ({ kind: 'done' }),
+      attemptPath: () => '/login/x',
+      sessionExpiry: async () => null,
+      slackId: async () => 'U1'
+    })
+    if (!live) vi.spyOn(backend, 'readSlack').mockResolvedValueOnce({ kind: 'signed-out' })
+    s.service.signInAgain(['a'])
+    await vi.waitFor(() => expect(s.store.find('a')?.status).toBe('waiting'))
+    expect(await s.service.submitEmailCode('a', '123456')).toEqual({ ok: true })
+    return { ...s, signOutSlack }
+  }
+
+  it('keeps using a session Slack still takes', async () => {
+    const { store, service, signIn, signOutSlack } = await signInAgain(true)
+    await vi.waitFor(() => expect(store.find('a')?.slack.fetchedAt).toBeTruthy())
+    await new Promise((r) => setTimeout(r, 20))
+    expect(store.find('a')).toMatchObject({ status: 'signed-in', slack: { session: true } })
+    expect(signOutSlack).not.toHaveBeenCalled()
+    expect(signIn).not.toHaveBeenCalled()
+    service.stop()
+  })
+
+  it('drops one Slack has ended, so automatic sign-in can start a new one', async () => {
+    const { store, service, signIn, signOutSlack } = await signInAgain(false)
+    await vi.waitFor(() => expect(signIn).toHaveBeenCalledWith('p-a'))
+    expect(signOutSlack).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(store.find('a')?.slack.session).toBe(true))
+    service.stop()
+  })
+})
+
 describe('Slack sign-in after sign-out', () => {
   it('a manual sign-in that joined an automatic one stays out after signing out of Slack', async () => {
     const { service, signIn, store } = setup([{ id: 'a' }], true)

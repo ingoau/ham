@@ -55,8 +55,8 @@ export interface AuthBackend {
   signOut(): Promise<boolean>
   /** When the session cookie expires, as an ISO date. */
   sessionExpiry(): Promise<string | null>
-  /** Wipe every cookie and cached file in this account's partition. */
-  clearLocalData(): Promise<void>
+  /** Wipe every cookie and cached file in this account's partition, or everything but Slack's. */
+  clearLocalData(keepSlack?: boolean): Promise<void>
   /** The current login attempt's path (e.g. "/login/AbC123"), to persist across restarts. */
   attemptPath(): string | null
   /** Pick up a persisted attempt after a restart. Resolves false if it has expired. */

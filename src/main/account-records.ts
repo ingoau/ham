@@ -50,11 +50,17 @@ export class AccountRecords {
     return b
   }
 
-  /** Clear an account's partition for a new sign-in. Its Slack session goes too, and with it any Slack window. */
+  /**
+   * Clear an account's partition for a new sign-in, or after a cancelled one. Its Slack session
+   * outlives Hack Club's, so it stays, unless Slack has said it ended: that cookie would only be
+   * in the way of a new one.
+   */
   async clear(id: string, partition: string) {
-    this.closeSlack(partition)
-    await this.backend(partition).clearLocalData()
-    this.setSlack(id, { session: false })
+    const backend = this.backend(partition)
+    const keepSlack = this.store.find(id)?.slack.session === true && (await backend.hasSlackSession())
+    if (!keepSlack) this.closeSlack(partition)
+    await backend.clearLocalData(keepSlack)
+    if (!keepSlack) this.setSlack(id, { session: false })
   }
 
   dropBackend(partition: string) {

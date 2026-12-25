@@ -21,6 +21,8 @@ import {
 const AUTH_URL = 'https://app.slack.com/auth?app=client'
 const SIGNED_OUT_ERRORS = new Set(['invalid_auth', 'not_authed', 'token_revoked', 'token_expired', 'account_inactive', 'user_removed_from_team'])
 const MAX_RETRY_WAIT = 30_000
+/** How long signing out may take in all: removing an account waits for it. */
+const SIGN_OUT_TIMEOUT = 10_000
 
 /** Slack's session has ended: the account needs to open Slack again. */
 export class SlackSignedOut extends Error {}
@@ -49,16 +51,16 @@ export class SlackApi {
 
   private async fetch(url: string, init: RequestInit = {}): Promise<Response> {
     try {
-      return await this.ses.fetch(url, { ...init, signal: AbortSignal.timeout(30_000), cache: 'no-store' } as RequestInit)
+      return await this.ses.fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(30_000), cache: 'no-store' } as RequestInit)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       throw new SlackNetworkError(/TimeoutError|aborted/i.test(msg) ? 'Slack took too long to respond' : "Can't reach Slack. Check your internet connection.")
     }
   }
 
-  private async getAuth(): Promise<SlackAuth> {
+  private async getAuth(signal?: AbortSignal): Promise<SlackAuth> {
     if (this.auth) return this.auth
-    const res = await this.fetch(AUTH_URL)
+    const res = await this.fetch(AUTH_URL, { signal })
     // Only a page without tokens means signed out; an error page is Slack having a moment.
     if (!res.ok) throw new SlackNetworkError(`Slack isn’t responding (${res.status}). Try again in a minute.`)
     const auth = parseClientAuth(await res.text())
@@ -101,8 +103,9 @@ export class SlackApi {
   /** End the Slack session on Slack's side, if there is one (best effort: HAM clears the cookies either way). */
   async signOut(): Promise<void> {
     try {
-      const auth = await this.getAuth()
-      await this.fetch(`${auth.api}api/auth.signout`, { method: 'POST', body: new URLSearchParams({ token: auth.token }) })
+      const signal = AbortSignal.timeout(SIGN_OUT_TIMEOUT)
+      const auth = await this.getAuth(signal)
+      await this.fetch(`${auth.api}api/auth.signout`, { method: 'POST', body: new URLSearchParams({ token: auth.token }), signal })
     } catch {
       // already signed out, or Slack is unreachable
     } finally {

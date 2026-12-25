@@ -11,18 +11,21 @@ interface Props {
   onCancel(): void
 }
 
+/** Removing ends both sessions, and Slack's can outlive Hack Club's. */
+const signsOut = (a: Account) => a.status === 'signed-in' || a.slack.session
+
 function copy(accounts: Account[]) {
   if (accounts.length === 1) {
     const [a] = accounts
-    return a.status === 'signed-in'
+    return signsOut(a)
       ? { title: `Sign out and remove ${a.email}?`, action: 'Sign out and remove' }
       : { title: `Remove ${a.email}?`, action: 'Remove' }
   }
-  const signedIn = accounts.filter((a) => a.status === 'signed-in').length
+  const signingOut = accounts.some(signsOut)
   const n = accounts.length
   return {
-    title: signedIn ? `Sign out and remove ${n} accounts?` : `Remove ${n} accounts?`,
-    action: signedIn ? `Sign out and remove ${n} accounts` : `Remove ${n} accounts`
+    title: signingOut ? `Sign out and remove ${n} accounts?` : `Remove ${n} accounts?`,
+    action: signingOut ? `Sign out and remove ${n} accounts` : `Remove ${n} accounts`
   }
 }
 
@@ -30,7 +33,7 @@ export function SignOutDialog({ open = true, accounts, onConfirm, onCancel }: Pr
   const [busy, setBusy] = useState(false)
   const { title, action } = copy(accounts)
   const many = accounts.length > 1
-  const signingOut = accounts.some((a) => a.status === 'signed-in')
+  const signingOut = accounts.some(signsOut)
 
   return (
     <AlertDialog.Root open={open} onOpenChange={(open) => !open && !busy && onCancel()}>

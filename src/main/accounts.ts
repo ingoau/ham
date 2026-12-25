@@ -36,11 +36,8 @@ export class AccountService {
       this.records,
       {
         slackStatus: (id, backend) => this.slackStatus(id, backend),
-        signedIn: (id) => {
-          // Slack can be slow or rate limited: don't hold up the sign-in for it.
-          void this.refreshSlack(id)
-          this.slack.autoSignIn([id])
-        }
+        // Slack can be slow or rate limited: don't hold up the sign-in for it.
+        signedIn: (id) => void this.slackAfterSignIn(id)
       },
       toast
     )
@@ -119,7 +116,7 @@ export class AccountService {
   // --- removing ------------------------------------------------------------
 
   /**
-   * Remove an account. Signed-in accounts are signed out on the server first.
+   * Remove an account, signing it out of Hack Club and Slack on their side first.
    * A pending sign-in of an existing account is cancelled back to signed out.
    */
   async remove(id: string): Promise<{ serverSignedOut: boolean; removed: boolean }> {
@@ -129,13 +126,12 @@ export class AccountService {
     this.slack.forget(id)
     const backend = this.records.backend(a.partition)
     if (a.status !== 'signed-in' && a.status !== 'signed-out' && !a.fresh) {
-      // Still in the queue, so nothing has been cleared yet: a Slack session from before stays.
-      if (a.status !== 'queued' || !a.slack.session) await this.records.clear(id, a.partition)
+      await this.records.clear(id, a.partition)
       this.update(id, { status: 'signed-out', pending: null, attemptPath: null })
       return { serverSignedOut: true, removed: false }
     }
     this.records.closeSlack(a.partition)
-    const serverSignedOut = a.status === 'signed-in' ? await backend.signOut() : true
+    const [serverSignedOut] = await Promise.all([a.status === 'signed-in' ? backend.signOut() : true, this.endSlack(backend)])
     await backend.clearLocalData()
     this.records.dropBackend(a.partition)
     this.store.remove(id)
@@ -159,9 +155,18 @@ export class AccountService {
       const backend = this.records.backend(a.partition)
       // A hidden Slack sign-in carries on while HAM is locked: it mustn't set a session after the clear.
       this.records.closeSlack(a.partition)
-      if (a.status === 'signed-in') await backend.signOut().catch(() => false)
+      await Promise.all([a.status === 'signed-in' && backend.signOut().catch(() => false), this.endSlack(backend)])
       await backend.clearLocalData().catch(() => undefined)
       this.update(a.id, { status: 'signed-out', pending: null, attemptPath: null, slack: { ...a.slack, session: false } })
+    }
+  }
+
+  /** End the partition's Slack session on Slack's side, if it has one. Best effort: its data is cleared either way. */
+  private async endSlack(backend: AuthBackend): Promise<void> {
+    try {
+      if (await backend.hasSlackSession()) await backend.signOutSlack()
+    } catch (err) {
+      console.error('[slack] sign-out failed', err)
     }
   }
 
@@ -276,6 +281,21 @@ export class AccountService {
       }
       await this.applySlackRead(id, backend, await backend.readSlack(fresh))
     })
+  }
+
+  /** After a Hack Club sign-in: check the Slack session it kept, if any, then sign in to Slack if that's automatic. */
+  private async slackAfterSignIn(id: string) {
+    await this.refreshSlack(id)
+    await this.records.slackLocked(id, async () => {
+      const a = this.store.find(id)
+      if (!a || a.slack.session) return
+      const backend = this.records.backend(a.partition)
+      // Slack had ended it. Its cookie would pass for a session, and stop a new sign-in.
+      if (!(await backend.hasSlackSession())) return
+      this.records.closeSlack(a.partition)
+      await backend.signOutSlack()
+    })
+    this.slack.autoSignIn([id])
   }
 
   /** A reason these changes can't be saved, or null. */

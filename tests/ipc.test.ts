@@ -182,7 +182,7 @@ describe('registerIpc', () => {
 })
 
 describe('opening Slack', () => {
-  type Status = 'signed-in' | 'signed-out' | 'queued'
+  type Status = 'signed-in' | 'signed-out' | 'queued' | 'waiting'
   function setup(status: Status, hasSession: boolean) {
     launchSlack.mockClear()
     closeSlack.mockClear()
@@ -242,8 +242,8 @@ describe('opening Slack', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
-  it('closes the window of a signed-out account when Slack no longer takes its cookie', async () => {
-    const { opened, live, send } = setup('signed-out', true)
+  it.each(['signed-out', 'waiting'] as const)('closes the window of a %s account when Slack no longer takes its cookie', async (status) => {
+    const { opened, live, send } = setup(status, true)
     const window = await opened()
     window.onSignedIn()
     await new Promise((r) => setTimeout(r))

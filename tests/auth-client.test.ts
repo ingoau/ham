@@ -7,12 +7,22 @@ const net = vi.hoisted(() => ({
   log: [] as string[],
   NetworkError: class NetworkError extends Error {}
 }))
+const browser = vi.hoisted(() => ({ cookies: [] as { name: string; domain: string; path: string }[], cleared: [] as string[] }))
 
 vi.mock('electron', () => ({
   session: {
     fromPartition: () => ({
-      cookies: { get: async () => [] },
-      clearStorageData: async () => {},
+      cookies: {
+        get: async () => browser.cookies,
+        remove: async (url: string, name: string) => {
+          const u = new URL(url)
+          browser.cookies = browser.cookies.filter((c) => !(c.name === name && c.domain.replace(/^\./, '') === u.hostname && c.path === u.pathname))
+        }
+      },
+      clearStorageData: async (options?: { origin: string }) => {
+        browser.cleared.push(options?.origin ?? 'everything')
+        if (!options) browser.cookies = []
+      },
       clearCache: async () => {}
     })
   }
@@ -179,5 +189,26 @@ describe('verifying codes', () => {
 
   it('without an attempt, says it has expired', async () => {
     expect(await new AuthClient('p').verifyEmailCode('123456')).toEqual({ kind: 'unexpected', message: 'This sign-in has expired. Start again.' })
+  })
+})
+
+describe('clearing the partition', () => {
+  const cookie = (name: string, domain: string, path = '/') => ({ name, domain, path })
+  const slack = [cookie('d', '.slack.com'), cookie('b', '.slack.com'), cookie('x', 'app.slack.com', '/client')]
+  beforeEach(() => {
+    browser.cookies = [cookie('session_token', 'auth.hackclub.com'), cookie('_session', 'auth.hackclub.com', '/login'), cookie('cf', '.hackclub.com'), cookie('d', 'notslack.com'), ...slack]
+    browser.cleared = []
+  })
+
+  it('wipes everything', async () => {
+    await new AuthClient('persist:x').clearLocalData()
+    expect(browser.cookies).toEqual([])
+    expect(browser.cleared).toEqual(['everything'])
+  })
+
+  it('leaves only Slack’s cookies and storage when keeping Slack', async () => {
+    await new AuthClient('persist:x').clearLocalData(true)
+    expect(browser.cookies).toEqual(slack)
+    expect(browser.cleared).toEqual([ORIGIN])
   })
 })
