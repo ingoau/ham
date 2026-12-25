@@ -20,8 +20,8 @@ vi.mock('electron', () => ({
   session: {}
 }))
 
-const launchSlack = vi.hoisted(() => vi.fn())
-vi.mock('../src/main/slack', async (original) => ({ ...(await original<typeof import('../src/main/slack')>()), launchSlack }))
+const { launchSlack, closeSlack } = vi.hoisted(() => ({ launchSlack: vi.fn(), closeSlack: vi.fn() }))
+vi.mock('../src/main/slack', async (original) => ({ ...(await original<typeof import('../src/main/slack')>()), launchSlack, closeSlack }))
 
 const { bool, bounds, handlerFor, num, str, strArr } = await import('../src/main/ipc-input')
 const { registerIpc } = await import('../src/main/ipc')
@@ -182,39 +182,99 @@ describe('registerIpc', () => {
 })
 
 describe('opening Slack', () => {
-  function setup(status: 'signed-in' | 'signed-out', hasSession: boolean) {
+  type Status = 'signed-in' | 'signed-out' | 'queued'
+  function setup(status: Status, hasSession: boolean) {
     launchSlack.mockClear()
+    closeSlack.mockClear()
     const wc = {}
+    const account = { id: 'a', email: 'a@example.com', status: status as string, slack: { session: true } }
+    /** What Slack and Hack Club say about their sessions. */
+    const live = { slack: hasSession, hca: 'ok' }
     const accounts = {
-      list: () => [{ id: 'a', email: 'a@example.com', status }],
+      list: () => [account],
       partitionOf: () => 'persist:a',
-      backendFor: () => ({ hasSlackSession: async () => hasSession }),
-      setSlack: vi.fn()
+      backendFor: () => ({ hasSlackSession: async () => hasSession, readProfile: async () => ({ kind: live.hca }) }),
+      setSlack: vi.fn((_id: string, patch: object) => void Object.assign(account.slack, patch)),
+      refreshSlack: vi.fn(async () => void (account.slack.session = live.slack)),
+      markSignedOut: vi.fn()
     }
     const lock = { locked: false, isLocked: () => lock.locked }
     const send = vi.fn()
     registerIpc({ mock: false, store: {}, accounts, lock, mainWindow: () => ({ webContents: wc }), send } as unknown as IpcContext)
     const handle = electron.handlers.get(IPC.invoke)!
-    return { launch: () => handle({ sender: wc }, 'accounts.launchSlack', 'a') as Promise<unknown>, accounts, lock, send }
+    const launch = () => handle({ sender: wc }, 'accounts.launchSlack', 'a') as Promise<boolean>
+    /** Launch, then hand back the callbacks the window was given. */
+    const opened = async () => {
+      await launch()
+      return launchSlack.mock.lastCall![0] as { onSignedIn(): void; onSignedOut(): Promise<void> }
+    }
+    return { launch, opened, account, accounts, live, lock, send }
   }
+  const signInAgain = expect.objectContaining({ kind: 'error', text: 'a@example.com is signed out. Sign in again to open Slack.' })
 
   it.each([
     ['signed-in', true],
     ['signed-in', false],
-    ['signed-out', true]
+    ['signed-out', true],
+    ['queued', true]
   ] as const)('opens for a %s account (Slack session: %s)', async (status, hasSession) => {
     const { launch, send } = setup(status, hasSession)
-    await launch()
+    expect(await launch()).toBe(true)
     expect(launchSlack).toHaveBeenCalledWith(expect.objectContaining({ partition: 'persist:a', email: 'a@example.com', hasSession }))
     expect(send).not.toHaveBeenCalled()
   })
 
   it('says a signed-out account whose Slack session has gone needs signing in', async () => {
     const { launch, accounts, send } = setup('signed-out', false)
-    await launch()
+    expect(await launch()).toBe(false)
     expect(launchSlack).not.toHaveBeenCalled()
     expect(accounts.setSlack).toHaveBeenCalledWith('a', { session: false })
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'toast', kind: 'error' }))
+    expect(send).toHaveBeenCalledWith(signInAgain)
+  })
+
+  it('opens nothing if HAM locked meanwhile', async () => {
+    const { launch, accounts, lock, send } = setup('signed-out', false)
+    const pending = launch()
+    lock.locked = true
+    await expect(pending).rejects.toThrow('HAM is locked')
+    expect(launchSlack).not.toHaveBeenCalled()
+    expect(accounts.setSlack).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('closes the window of a signed-out account when Slack no longer takes its cookie', async () => {
+    const { opened, live, send } = setup('signed-out', true)
+    const window = await opened()
+    window.onSignedIn()
+    await new Promise((r) => setTimeout(r))
+    expect(closeSlack).not.toHaveBeenCalled()
+    live.slack = false
+    window.onSignedIn()
+    await vi.waitFor(() => expect(closeSlack).toHaveBeenCalledWith('persist:a'))
+    expect(send).toHaveBeenCalledWith(signInAgain)
+  })
+
+  it('leaves the window open for an account that can still sign in to Slack through Hack Club', async () => {
+    const { opened, live, send } = setup('signed-in', true)
+    live.slack = false
+    ;(await opened()).onSignedIn()
+    await new Promise((r) => setTimeout(r))
+    expect(closeSlack).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('only marks the account signed out when Hack Club says so too', async () => {
+    const { opened, accounts, live, send } = setup('signed-in', false)
+    const window = await opened()
+    // An error page, say.
+    live.hca = 'unexpected'
+    await window.onSignedOut()
+    expect(accounts.markSignedOut).not.toHaveBeenCalled()
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'error', text: 'Couldn’t open Slack for a@example.com. Try again.' }))
+    live.hca = 'signed-out'
+    await window.onSignedOut()
+    expect(accounts.markSignedOut).toHaveBeenCalledWith('a')
+    expect(send).toHaveBeenLastCalledWith(signInAgain)
   })
 })
 

@@ -32,6 +32,8 @@ export function toPublic(a: StoredAccount): Account {
 export class AccountRecords {
   private readonly backends = new Map<string, AuthBackend>()
   private readonly slackQueue = new Map<string, Promise<unknown>>()
+  /** Closes a partition's Slack window and stops its hidden sign-in (see slack.ts). */
+  closeSlack: (partition: string) => void = () => {}
 
   constructor(
     readonly store: Store,
@@ -46,6 +48,13 @@ export class AccountRecords {
       this.backends.set(partition, b)
     }
     return b
+  }
+
+  /** Clear an account's partition for a new sign-in. Its Slack session goes too, and with it any Slack window. */
+  async clear(id: string, partition: string) {
+    this.closeSlack(partition)
+    await this.backend(partition).clearLocalData()
+    this.setSlack(id, { session: false })
   }
 
   dropBackend(partition: string) {

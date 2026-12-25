@@ -241,9 +241,9 @@ export class SignInQueue {
     try {
       const backend = this.records.backend(a.partition)
       // A clean cookie jar, so an expired session or old attempt can't interfere.
-      await backend.clearLocalData()
-      // That cleared any Slack session too.
-      this.records.setSlack(id, { session: false })
+      await this.records.clear(id, a.partition)
+      // Cancelled or removed meanwhile: don't send the email.
+      if (this.store.find(id)?.status !== 'queued') return this.refund(a.email, at)
       this.update(id, { status: 'sending', pending: { ...freshPending(), second } })
       sent = true
       const outcome = await backend.startLogin(a.email)

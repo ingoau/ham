@@ -274,7 +274,7 @@ describe('MCP server', () => {
       slackTokens: vi.fn(async () => ({ ok: true as const, tokens })),
       tokenFiles: new TokenFiles(60_000, root),
       showAccount: vi.fn(),
-      launchSlack: vi.fn(async () => undefined),
+      launchSlack: vi.fn(async () => true),
       openDashboard: vi.fn(async () => true),
       signOutSlack: vi.fn(async () => undefined),
       remove: vi.fn(async () => ({ serverSignedOut: true, removed: true }))
@@ -363,6 +363,11 @@ describe('MCP server', () => {
     list = list.map((a) => (a.id === 'b' ? { ...a, slack: { ...a.slack, session: true } } : a))
     expect((await openSlack()).isError).toBeFalsy()
     expect(deps.launchSlack).toHaveBeenCalledWith('b')
+    // The session turned out to be gone: it doesn't claim to have opened.
+    vi.mocked(deps.launchSlack).mockResolvedValueOnce(false)
+    const gone = await openSlack()
+    expect(gone.isError).toBe(true)
+    expect(textOf(gone)).toMatch(/didn’t open/)
   })
 
   it('previews and saves update_accounts', async () => {

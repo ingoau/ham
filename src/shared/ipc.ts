@@ -46,7 +46,8 @@ export interface HamApi {
     save(accountId: string, profile: ProfileInput): Promise<SaveResult>
     /** Save changed Slack profile values (keyed like SlackProfile) with the account's Slack session. */
     saveSlack(accountId: string, changes: SlackProfile): Promise<SlackSaveResult>
-    launchSlack(accountId: string): Promise<void>
+    /** Open Slack in its own window. False if it couldn't: the account needs signing in again. */
+    launchSlack(accountId: string): Promise<boolean>
     /** Sign in to Slack in a hidden window (SAML through Hack Club), which closes once Slack has signed in. */
     signInSlack(accountId: string): Promise<SlackSignInResult>
     /** Sign out of Slack only; the Hack Club session stays. */

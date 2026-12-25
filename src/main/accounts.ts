@@ -55,6 +55,10 @@ export class AccountService {
     this.slack.setSignIn(fn)
   }
 
+  setCloseSlack(fn: (partition: string) => void) {
+    this.records.closeSlack = fn
+  }
+
   list(): Account[] {
     return this.store.accounts.map(toPublic)
   }
@@ -125,11 +129,12 @@ export class AccountService {
     this.slack.forget(id)
     const backend = this.records.backend(a.partition)
     if (a.status !== 'signed-in' && a.status !== 'signed-out' && !a.fresh) {
-      await backend.clearLocalData()
-      this.setSlack(id, { session: false })
+      // Still in the queue, so nothing has been cleared yet: a Slack session from before stays.
+      if (a.status !== 'queued' || !a.slack.session) await this.records.clear(id, a.partition)
       this.update(id, { status: 'signed-out', pending: null, attemptPath: null })
       return { serverSignedOut: true, removed: false }
     }
+    this.records.closeSlack(a.partition)
     const serverSignedOut = a.status === 'signed-in' ? await backend.signOut() : true
     await backend.clearLocalData()
     this.records.dropBackend(a.partition)
@@ -260,7 +265,10 @@ export class AccountService {
         if (a.slack.session) this.setSlack(id, { session: false })
         return
       }
-      this.applySlackRead(id, await backend.readSlack(fresh))
+      const read = await backend.readSlack(fresh)
+      // A new sign-in may have cleared the session while Slack answered.
+      if (read.kind === 'ok' && !(await backend.hasSlackSession())) return this.setSlack(id, { session: false })
+      this.applySlackRead(id, read)
     })
   }
 

@@ -46,6 +46,9 @@ describe('accountMenu', () => {
     // Slack's session outlives Hack Club's.
     expect(opens({ status: 'signed-out', slack: slack(true) })).toEqual(['Open Slack'])
     expect(opens({ status: 'signed-out', slack: slack(false) })).toEqual([])
+    // Waiting its turn to sign in again: nothing has been cleared yet.
+    expect(opens({ status: 'queued', slack: slack(true) })).toEqual(['Open Slack'])
+    expect(opens({ status: 'waiting', slack: slack(false) })).toEqual([])
   })
 
   it('orders several accounts the same way', () => {

@@ -18,7 +18,7 @@ import { TemplateWindow } from './mcp/template-window'
 import { TokenFiles } from './mcp/token-files'
 import { buildMenu } from './menu'
 import { RemoteService } from './remote/service'
-import { cancelHiddenSlack, closeAllSlack, signInSlackHidden } from './slack'
+import { cancelHiddenSlack, closeAllSlack, closeSlack, signInSlackHidden } from './slack'
 import { isBackgroundWindow } from './windows'
 import { cancelSlackTokenRuns } from './slack-tokens'
 import { Store } from './store'
@@ -402,6 +402,7 @@ function start() {
       MOCK
     )
     accounts.setInbox(inbox)
+    accounts.setCloseSlack(closeSlack)
     accounts.setSlackSignIn(
       MOCK
         ? async (partition) => {
