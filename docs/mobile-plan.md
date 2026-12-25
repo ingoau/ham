@@ -48,9 +48,9 @@ The phone **never signs out**. When it sees a session has ended, it shows the ac
 ### A lost phone
 
 - **Remove** the device on the desktop. That stops future syncs, but the phone still holds its copies.
-- **Sign those accounts out** on the desktop. HAM's sign-out ends the shared session on Hack Club Auth's side (`accounts.ts:132`), so the phone's copy dies too. Then sign them in again.
+- **Sign those accounts out** on the desktop. HAM's sign-out ends the shared session on Hack Club Auth's side (`AccountService.remove`), so the phone's copy dies too. Then sign them in again.
 - **Fallback:** any account the desktop can't sign out at that moment can be ended from Hack Club Auth's Sessions page.
-- For Slack, signing out of Slack on the desktop clears only the desktop's cookies, not the session itself. Whether that also kills the phone's copy depends on the Slack check (Milestone 0).
+- For Slack, **Sign Out of Slack** or removing the account on the desktop ends the session on Slack's side, if Slack can be reached. Signing in to Hack Club again doesn't end it. Whether ending it also kills the phone's copy depends on the Slack check (Milestone 0).
 
 ## Connection and security
 

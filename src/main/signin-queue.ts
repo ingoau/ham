@@ -244,7 +244,7 @@ export class SignInQueue {
     let sent = false
     try {
       const backend = this.records.backend(a.partition)
-      // A clean cookie jar, so an expired session or old attempt can't interfere.
+      // No Hack Club cookies, so an expired session or old attempt can't interfere.
       await this.records.clear(id, a.partition)
       // Cancelled or removed meanwhile: don't send the email.
       if (this.gens.get(id) !== gen) return this.refund(a.email, at)
@@ -446,7 +446,7 @@ export class SignInQueue {
     const now = this.store.find(id)
     if (!now || (now.status !== 'waiting' && now.status !== 'needs2fa')) {
       await backend.signOut().catch(() => false)
-      await backend.clearLocalData().catch(() => undefined)
+      await this.records.clear(id, a.partition).catch(() => undefined)
       return
     }
     if (read.kind !== 'ok' || !slack) {

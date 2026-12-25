@@ -53,7 +53,7 @@ import { SlackProfileCard, type SlackProfileHandle } from './components/SlackPro
 import { setSlackCompletions } from './components/TemplateInput'
 import { SignOutDialog } from './components/SignOutDialog'
 import { StatusChip } from './components/StatusChip'
-import { statusLabel } from './status'
+import { hasSession, statusLabel } from './status'
 import { TagDot } from './components/Tags'
 import { TemplateColumnDialog } from './components/TemplateColumnDialog'
 import { Toolbar } from './components/Toolbar'
@@ -724,7 +724,7 @@ export function App() {
     if (fully && !removed && serverSignedOut) ({ serverSignedOut, removed } = await window.ham.accounts.remove(account.id))
     setConfirmSignOut(null)
     if (!removed) return
-    if (account.status === 'signed-in') {
+    if (hasSession(account)) {
       if (serverSignedOut) toast.success(`Signed out of ${account.email}`)
       else toast.info(`Removed ${account.email}`, { description: "HAM couldn't reach the server, so the session will expire on its own." })
     }
@@ -740,7 +740,7 @@ export function App() {
 
   /** Sign out of and remove several accounts in the background, a few at a time, with a progress pill. */
   const removeMany = async (list: Account[]) => {
-    const signedIn = list.filter((a) => a.status === 'signed-in').length
+    const signedIn = list.filter(hasSession).length
     const signingOut = signedIn > 0
     const outcome = await bulk.run({
       label: signingOut ? 'Signing out' : 'Removing',

@@ -534,7 +534,7 @@ export function registerTools(server: McpServer, deps: ToolDeps, client: () => s
     {
       title: 'Sign out and remove accounts',
       description:
-        'Sign accounts out of Hack Club and remove them from HAM, with their local name, tags and Slack session. An account part-way through signing in is only stopped (back to signed out).',
+        'Sign accounts out of Hack Club and Slack and remove them from HAM, with their local name and tags. An account part-way through signing in is only stopped (back to signed out).',
       destructive: true,
       input: { accounts: accountRefs }
     },

@@ -318,18 +318,15 @@ export class AuthClient implements AuthBackend {
 
   async signOutSlack(): Promise<void> {
     await this.slack.signOut()
-    const cookies = await this.ses.cookies.get({})
-    await Promise.all(
-      cookies
-        .filter((c) => isSlackDomain(c.domain ?? ''))
-        .map((c) => this.ses.cookies.remove(`https://${(c.domain ?? '').replace(/^\./, '')}${c.path ?? '/'}`, c.name).catch(() => undefined))
-    )
-    await Promise.all(
-      SLACK_ORIGINS.map((origin) =>
-        this.ses.clearStorageData({ origin, storages: ['localstorage', 'indexdb', 'serviceworkers', 'cachestorage', 'filesystem'] }).catch(() => undefined)
-      )
-    )
+    await this.removeCookies(isSlackDomain).catch(() => undefined)
+    await Promise.all(SLACK_ORIGINS.map((origin) => this.ses.clearStorageData({ origin, storages: SITE_STORAGES }).catch(() => undefined)))
     this.slack.reset()
+  }
+
+  /** Remove the partition's cookies whose domain matches. */
+  private async removeCookies(matches: (domain: string) => boolean) {
+    const cookies = (await this.ses.cookies.get({})).filter((c) => matches(c.domain ?? ''))
+    await Promise.all(cookies.map((c) => this.ses.cookies.remove(`https://${(c.domain ?? '').replace(/^\./, '')}${c.path ?? '/'}`, c.name)))
   }
 
   /** The current CSRF token, fetching the home page if there isn't one yet. */
@@ -338,16 +335,23 @@ export class AuthClient implements AuthBackend {
     return this.csrf
   }
 
-  async clearLocalData(): Promise<void> {
+  async clearLocalData(keepSlack = false): Promise<void> {
     this.csrf = null
     this.attemptPathValue = null
-    this.slack.reset()
-    await this.ses.clearStorageData()
+    if (keepSlack) {
+      await this.removeCookies((domain) => !isSlackDomain(domain))
+      await this.ses.clearStorageData({ origin: AUTH_ORIGIN, storages: SITE_STORAGES })
+    } else {
+      this.slack.reset()
+      await this.ses.clearStorageData()
+    }
     await this.ses.clearCache()
   }
 }
 
 const SLACK_ORIGINS = ['https://app.slack.com', 'https://hackclub.slack.com', 'https://hackclub.enterprise.slack.com', 'https://slack.com']
+/** What a site keeps besides cookies. */
+const SITE_STORAGES: ('localstorage' | 'indexdb' | 'serviceworkers' | 'cachestorage' | 'filesystem')[] = ['localstorage', 'indexdb', 'serviceworkers', 'cachestorage', 'filesystem']
 const isSlackDomain = (domain: string) => /(^|\.)slack\.com$/i.test(domain.replace(/^\./, ''))
 
 function expired(): VerifyOutcome {
