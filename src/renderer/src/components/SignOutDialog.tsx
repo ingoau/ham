@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import type { Account } from '@shared/types'
-import { statusLabel } from '../status'
+import { hasSession, statusLabel } from '../status'
 
 interface Props {
   open?: boolean
@@ -11,17 +11,14 @@ interface Props {
   onCancel(): void
 }
 
-/** Removing ends both sessions, and Slack's can outlive Hack Club's. */
-const signsOut = (a: Account) => a.status === 'signed-in' || a.slack.session
-
 function copy(accounts: Account[]) {
   if (accounts.length === 1) {
     const [a] = accounts
-    return signsOut(a)
+    return hasSession(a)
       ? { title: `Sign out and remove ${a.email}?`, action: 'Sign out and remove' }
       : { title: `Remove ${a.email}?`, action: 'Remove' }
   }
-  const signingOut = accounts.some(signsOut)
+  const signingOut = accounts.some(hasSession)
   const n = accounts.length
   return {
     title: signingOut ? `Sign out and remove ${n} accounts?` : `Remove ${n} accounts?`,
@@ -33,7 +30,7 @@ export function SignOutDialog({ open = true, accounts, onConfirm, onCancel }: Pr
   const [busy, setBusy] = useState(false)
   const { title, action } = copy(accounts)
   const many = accounts.length > 1
-  const signingOut = accounts.some(signsOut)
+  const signingOut = accounts.some(hasSession)
 
   return (
     <AlertDialog.Root open={open} onOpenChange={(open) => !open && !busy && onCancel()}>

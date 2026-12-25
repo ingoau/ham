@@ -48,6 +48,9 @@ export function statusLabel(a: Pick<Account, 'status' | 'pending'>): string {
   }
 }
 
+/** Whether removing the account signs it out of anything: Hack Club, or Slack, whose session can outlive it. */
+export const hasSession = (a: Pick<Account, 'status' | 'slack'>): boolean => a.status === 'signed-in' || a.slack.session
+
 /** Slack's state for an account, or null while it's unknown. */
 export function slackStateLabel(a: Pick<Account, 'slack'>): string | null {
   if (a.slack.session) return SLACK_STATE.on

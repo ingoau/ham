@@ -53,7 +53,8 @@ function setup(accounts: { id: string; status?: 'signed-in' | 'signed-out'; slac
       attemptPath: null
     })
   }
-  const service = new AccountService(store, fakeBackend, () => {}, () => {})
+  const toast = vi.fn()
+  const service = new AccountService(store, fakeBackend, () => {}, toast)
   let running = 0
   let most = 0
   const signIn = vi.fn<SlackSignIn>(async (partition) => {
@@ -65,7 +66,7 @@ function setup(accounts: { id: string; status?: 'signed-in' | 'signed-out'; slac
     return 'signed-in'
   })
   service.setSlackSignIn(signIn)
-  return { store, service, signIn, most: () => most }
+  return { store, service, signIn, toast, most: () => most }
 }
 
 describe('Slack sign-in', () => {
@@ -142,6 +143,13 @@ describe('Slack sign-in races', () => {
 })
 
 describe('reading a Slack profile', () => {
+  it.each(['signed-out', 'stuck', 'failed', 'needs2fa'] as const)('notices when Slack ends the session of a %s account', async (status) => {
+    const { store, service } = setup([{ id: 'a', slack: { session: true } }])
+    store.upsert({ ...store.find('a')!, status })
+    await service.refreshAll(true)
+    expect(store.find('a')).toMatchObject({ status, slack: { session: false } })
+  })
+
   it('ignores an answer that arrives after the session was cleared', async () => {
     const { store, service } = setup([{ id: 'a', status: 'signed-out', slack: { session: true } }])
     sessions['p-a'] = true
@@ -183,27 +191,33 @@ describe('Slack after signing in to Hack Club again', () => {
       sessionExpiry: async () => null,
       slackId: async () => 'U1'
     })
+    // Slack's window is open throughout.
+    const closeSlack = vi.fn(() => true)
+    s.service.setCloseSlack(closeSlack)
     if (!live) vi.spyOn(backend, 'readSlack').mockResolvedValueOnce({ kind: 'signed-out' })
     s.service.signInAgain(['a'])
     await vi.waitFor(() => expect(s.store.find('a')?.status).toBe('waiting'))
     expect(await s.service.submitEmailCode('a', '123456')).toEqual({ ok: true })
-    return { ...s, signOutSlack }
+    return { ...s, signOutSlack, closeSlack }
   }
 
   it('keeps using a session Slack still takes', async () => {
-    const { store, service, signIn, signOutSlack } = await signInAgain(true)
+    const { store, service, signIn, signOutSlack, closeSlack } = await signInAgain(true)
     await vi.waitFor(() => expect(store.find('a')?.slack.fetchedAt).toBeTruthy())
     await new Promise((r) => setTimeout(r, 20))
     expect(store.find('a')).toMatchObject({ status: 'signed-in', slack: { session: true } })
     expect(signOutSlack).not.toHaveBeenCalled()
+    expect(closeSlack).not.toHaveBeenCalled()
     expect(signIn).not.toHaveBeenCalled()
     service.stop()
   })
 
   it('drops one Slack has ended, so automatic sign-in can start a new one', async () => {
-    const { store, service, signIn, signOutSlack } = await signInAgain(false)
+    const { store, service, signIn, signOutSlack, closeSlack, toast } = await signInAgain(false)
     await vi.waitFor(() => expect(signIn).toHaveBeenCalledWith('p-a'))
     expect(signOutSlack).toHaveBeenCalledTimes(1)
+    expect(closeSlack).toHaveBeenCalledTimes(1)
+    expect(toast).toHaveBeenCalledWith('Slack signed a@example.com out. Open Slack to sign in again.', 'info')
     await vi.waitFor(() => expect(store.find('a')?.slack.session).toBe(true))
     service.stop()
   })

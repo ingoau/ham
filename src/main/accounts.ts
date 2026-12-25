@@ -28,7 +28,7 @@ export class AccountService {
     private readonly store: Store,
     makeBackend: BackendFactory,
     onChange: () => void,
-    toast: Toast
+    private readonly toast: Toast
   ) {
     this.records = new AccountRecords(store, makeBackend, onChange)
     this.slack = new SlackSessions(this.records, (id, fresh) => this.refreshSlack(id, fresh))
@@ -52,7 +52,7 @@ export class AccountService {
     this.slack.setSignIn(fn)
   }
 
-  setCloseSlack(fn: (partition: string) => void) {
+  setCloseSlack(fn: (partition: string) => boolean) {
     this.records.closeSlack = fn
   }
 
@@ -126,12 +126,15 @@ export class AccountService {
     this.slack.forget(id)
     const backend = this.records.backend(a.partition)
     if (a.status !== 'signed-in' && a.status !== 'signed-out' && !a.fresh) {
-      await this.records.clear(id, a.partition)
+      // Out of the queue first, so it can't start while the partition is cleared.
       this.update(id, { status: 'signed-out', pending: null, attemptPath: null })
+      await this.records.clear(id, a.partition)
       return { serverSignedOut: true, removed: false }
     }
     this.records.closeSlack(a.partition)
     const [serverSignedOut] = await Promise.all([a.status === 'signed-in' ? backend.signOut() : true, this.endSlack(backend)])
+    // Slack may have been opened while the server was slow.
+    this.records.closeSlack(a.partition)
     await backend.clearLocalData()
     this.records.dropBackend(a.partition)
     this.store.remove(id)
@@ -202,8 +205,8 @@ export class AccountService {
     this.lastRefreshAll = Date.now()
     this.markExpired()
     const signedIn = this.store.accounts.filter((a) => a.status === 'signed-in')
-    // A Slack session outlives the Hack Club one, so signed-out accounts can still read Slack.
-    const slackOnly = this.store.accounts.filter((a) => a.status === 'signed-out' && a.slack.session)
+    // A Slack session outlives the Hack Club one, so accounts signed out, or part-way through signing in, can still read Slack.
+    const slackOnly = this.store.accounts.filter((a) => a.status !== 'signed-in' && a.slack.session)
     await Promise.allSettled([...signedIn.map((a) => this.refresh(a.id)), ...slackOnly.map((a) => this.refreshSlack(a.id))])
   }
 
@@ -292,7 +295,7 @@ export class AccountService {
       const backend = this.records.backend(a.partition)
       // Slack had ended it. Its cookie would pass for a session, and stop a new sign-in.
       if (!(await backend.hasSlackSession())) return
-      this.records.closeSlack(a.partition)
+      if (this.records.closeSlack(a.partition)) this.toast(`Slack signed ${a.email} out. Open Slack to sign in again.`, 'info')
       await backend.signOutSlack()
     })
     this.slack.autoSignIn([id])
