@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ContextMenuItem } from '../../src/shared/types'
+import type { Account, ContextMenuItem } from '../../src/shared/types'
 import { accountMenu, sectionMenu } from '../../src/renderer/src/menus'
 import type { GroupModel } from '../../src/renderer/src/view'
 import { acct } from './helpers'
@@ -34,6 +34,18 @@ describe('accountMenu', () => {
       '|',
       'Remove…'
     ])
+  })
+
+  it('offers Open Slack while signed in or with a Slack session, and Open Hack Club Auth only while signed in', () => {
+    const opens = (patch: Partial<Account>) => {
+      const a = acct(patch)
+      return labels(accountMenu({ ...base, account: a, list: [a] })).filter((l) => l.startsWith('Open '))
+    }
+    const slack = (session: boolean) => ({ linked: true, session, profile: {} })
+    expect(opens({ slack: slack(false) })).toEqual(['Open Hack Club Auth', 'Open Slack'])
+    // Slack's session outlives Hack Club's.
+    expect(opens({ status: 'signed-out', slack: slack(true) })).toEqual(['Open Slack'])
+    expect(opens({ status: 'signed-out', slack: slack(false) })).toEqual([])
   })
 
   it('orders several accounts the same way', () => {

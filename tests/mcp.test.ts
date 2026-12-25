@@ -353,6 +353,18 @@ describe('MCP server', () => {
     expect(service.status().recent[0]).toMatchObject({ client: 'test-agent', tool: 'get_account', ok: false })
   })
 
+  it('opens Slack for a signed-out account only while it has a Slack session', async () => {
+    const client = await connect()
+    const openSlack = () => client.callTool({ name: 'open_slack', arguments: { account: 'b' } })
+    const refused = await openSlack()
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toMatch(/signed out of Hack Club and Slack/)
+    expect(deps.launchSlack).not.toHaveBeenCalled()
+    list = list.map((a) => (a.id === 'b' ? { ...a, slack: { ...a.slack, session: true } } : a))
+    expect((await openSlack()).isError).toBeFalsy()
+    expect(deps.launchSlack).toHaveBeenCalledWith('b')
+  })
+
   it('previews and saves update_accounts', async () => {
     const client = await connect()
     const preview = await client.callTool({ name: 'update_accounts', arguments: { accounts: ['a'], set: { local: 'Mine' }, preview: true } })

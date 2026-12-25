@@ -126,6 +126,7 @@ export class AccountService {
     const backend = this.records.backend(a.partition)
     if (a.status !== 'signed-in' && a.status !== 'signed-out' && !a.fresh) {
       await backend.clearLocalData()
+      this.setSlack(id, { session: false })
       this.update(id, { status: 'signed-out', pending: null, attemptPath: null })
       return { serverSignedOut: true, removed: false }
     }

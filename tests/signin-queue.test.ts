@@ -229,6 +229,24 @@ describe('removing during a sign-in', () => {
     expect(store.find('a')!.status).toBe('signed-out')
     expect(be.signOut).not.toHaveBeenCalled()
   })
+
+  it('drops the Slack session with the cookies a new sign-in clears', async () => {
+    const slack = { linked: true, session: true, id: 'U1', profile: { display_name: 'ada' } }
+    const { store, service } = setup([account('a', { status: 'signed-out', slack })])
+    service.signInAgain(['a'])
+    await settle()
+    expect(store.find('a')).toMatchObject({ status: 'waiting', slack: { ...slack, session: false } })
+    await service.remove('a')
+    expect(store.find('a')).toMatchObject({ status: 'signed-out', slack: { ...slack, session: false } })
+  })
+
+  it('drops the Slack session when a queued sign-in is cancelled', async () => {
+    const slack = { linked: true, session: true, profile: {} }
+    const { store, be, service } = setup([account('a', { status: 'queued', slack })])
+    await service.remove('a')
+    expect(be.clearLocalData).toHaveBeenCalledTimes(1)
+    expect(store.find('a')).toMatchObject({ status: 'signed-out', slack: { linked: true, session: false } })
+  })
 })
 
 describe('attempts', () => {

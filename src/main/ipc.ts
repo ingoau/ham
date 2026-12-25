@@ -127,10 +127,16 @@ export function registerIpc(ctx: IpcContext) {
       const account = accounts.list().find((a) => a.id === id)
       const partition = accounts.partitionOf(id)
       const backend = accounts.backendFor(id)
-      if (!account || !partition || !backend || account.status !== 'signed-in') return
+      if (!account || !partition || !backend) return
       const hasSession = await backend.hasSlackSession()
       // HAM may have locked meanwhile.
       if (lock.isLocked()) return
+      const signedOut = () => ctx.send({ type: 'toast', text: `${account.email} is signed out. Sign in again to open Slack.`, kind: 'error' })
+      // Slack opens on its own session; only signing in to it needs Hack Club's.
+      if (!hasSession && account.status !== 'signed-in') {
+        accounts.setSlack(id, { session: false })
+        return signedOut()
+      }
       launchSlack({
         partition,
         email: account.email,
@@ -143,7 +149,7 @@ export function registerIpc(ctx: IpcContext) {
         },
         onSignedOut: () => {
           accounts.markSignedOut(id)
-          ctx.send({ type: 'toast', text: `${account.email} is signed out. Sign in again to open Slack.`, kind: 'error' })
+          signedOut()
         }
       })
     },

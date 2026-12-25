@@ -20,6 +20,9 @@ vi.mock('electron', () => ({
   session: {}
 }))
 
+const launchSlack = vi.hoisted(() => vi.fn())
+vi.mock('../src/main/slack', async (original) => ({ ...(await original<typeof import('../src/main/slack')>()), launchSlack }))
+
 const { bool, bounds, handlerFor, num, str, strArr } = await import('../src/main/ipc-input')
 const { registerIpc } = await import('../src/main/ipc')
 const { IPC } = await import('../src/shared/ipc')
@@ -175,6 +178,43 @@ describe('registerIpc', () => {
     expect(dashboard.popOut).toHaveBeenCalledWith('')
     call('dashboard.popOut', 'a')
     expect(dashboard.popOut).toHaveBeenCalledWith('a')
+  })
+})
+
+describe('opening Slack', () => {
+  function setup(status: 'signed-in' | 'signed-out', hasSession: boolean) {
+    launchSlack.mockClear()
+    const wc = {}
+    const accounts = {
+      list: () => [{ id: 'a', email: 'a@example.com', status }],
+      partitionOf: () => 'persist:a',
+      backendFor: () => ({ hasSlackSession: async () => hasSession }),
+      setSlack: vi.fn()
+    }
+    const lock = { locked: false, isLocked: () => lock.locked }
+    const send = vi.fn()
+    registerIpc({ mock: false, store: {}, accounts, lock, mainWindow: () => ({ webContents: wc }), send } as unknown as IpcContext)
+    const handle = electron.handlers.get(IPC.invoke)!
+    return { launch: () => handle({ sender: wc }, 'accounts.launchSlack', 'a') as Promise<unknown>, accounts, lock, send }
+  }
+
+  it.each([
+    ['signed-in', true],
+    ['signed-in', false],
+    ['signed-out', true]
+  ] as const)('opens for a %s account (Slack session: %s)', async (status, hasSession) => {
+    const { launch, send } = setup(status, hasSession)
+    await launch()
+    expect(launchSlack).toHaveBeenCalledWith(expect.objectContaining({ partition: 'persist:a', email: 'a@example.com', hasSession }))
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('says a signed-out account whose Slack session has gone needs signing in', async () => {
+    const { launch, accounts, send } = setup('signed-out', false)
+    await launch()
+    expect(launchSlack).not.toHaveBeenCalled()
+    expect(accounts.setSlack).toHaveBeenCalledWith('a', { session: false })
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'toast', kind: 'error' }))
   })
 })
 

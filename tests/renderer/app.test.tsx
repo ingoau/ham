@@ -262,6 +262,28 @@ describe('App: account keys outside the grid', () => {
     expect(launchSlack).toHaveBeenCalledTimes(1)
   })
 
+  it('opens Slack, not Hack Club Auth, on a signed-out account that still has a Slack session', async () => {
+    const [b, c] = [{ ...bo(), status: 'signed-out' as const }, cy()]
+    const launchSlack = vi.fn(async () => undefined)
+    const ham = await mount([b, c], { launchSlack })
+    const popOut = vi.fn(async () => undefined)
+    Object.assign(ham, { dashboard: { popOut } })
+    const footer = () => [...document.querySelectorAll('.panel-footer button')].map((el) => el.textContent)
+    open(b)
+    leaveGrid()
+    expect(footer()).toContain('Slack')
+    expect(footer()).not.toContain('Hack Club Auth')
+    press('a')
+    expect(popOut).not.toHaveBeenCalled()
+    press('s')
+    expect(launchSlack).toHaveBeenCalledWith(b.id)
+    // Signed out of both: neither button.
+    press('j')
+    expect(heading()).toBe('Cy Fox')
+    expect(footer()).not.toContain('Slack')
+    expect(footer()).not.toContain('Hack Club Auth')
+  })
+
   it('jumps to the first and last account with G, Shift+G, Home and End', async () => {
     const [a, b, c] = [ann(), bo(), cy()]
     await mount([a, b, c])
